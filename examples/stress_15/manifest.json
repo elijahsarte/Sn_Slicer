@@ -1,0 +1,1596 @@
+{
+  "schema": 1,
+  "units": "mm",
+  "seed": "deterministic analytic geometry",
+  "generator": "tools/generate_stress_15.py",
+  "model_count": 15,
+  "models": [
+    {
+      "id": "01",
+      "file": "01.stl",
+      "name": "Twelve independent mixed outriggers",
+      "description": "Twelve separately rooted radial branches, three height bands, alternating square braces and doubly curved hooks. No branch-to-branch connections.",
+      "targets": [
+        "independent attached branches",
+        "parallel eligibility",
+        "cubic/rotary alternation"
+      ],
+      "evaluation_notes": "Candidate parallel branches; certify actual decomposition and intermediate frame changes first.",
+      "encoding": "binary STL",
+      "dimensions_mm": [
+        63.20000076293945,
+        63.0,
+        60.5
+      ],
+      "bounds_mm": [
+        [
+          -31.600000381469727,
+          -31.5,
+          0.0
+        ],
+        [
+          31.600000381469727,
+          31.5,
+          60.5
+        ]
+      ],
+      "volume_mm3": 16544.702017904354,
+      "surface_area_mm2": 10911.827111509054,
+      "triangles": 17908,
+      "vertices": 8956,
+      "euler_characteristic": 2,
+      "genus": 0,
+      "watertight": true,
+      "winding_consistent": true,
+      "connected_solids": 1,
+      "stl_volume_relative_error": 7.081269621675351e-09,
+      "sha256": "f1cae1ec6186391c590e4b2d603ef8e527a0bc0122f867aa16e5548f468f1c45",
+      "bytes": 895484,
+      "generation_seconds": 0.8007803000000422,
+      "source_translation_mm": [
+        -0.0,
+        -0.0,
+        -0.0
+      ],
+      "surface_simplification_tolerance_mm": 0.002,
+      "construction_checks": {
+        "disjoint_outboard_components_after_core": 12
+      },
+      "slicing_status": "not certified; geometry validation only"
+    },
+    {
+      "id": "02",
+      "file": "02.stl",
+      "name": "Three-generation asymmetric tree",
+      "description": "Three ternary branching generations (27 terminal cubes), curved tapered limbs, square collars and a cylindrical trunk.",
+      "targets": [
+        "recursive chunk dependencies",
+        "27 terminal branches",
+        "tapered nonplanar curves"
+      ],
+      "evaluation_notes": "Children depend on completed parent limbs; sibling preparation can be independent.",
+      "encoding": "full-precision ASCII STL",
+      "dimensions_mm": [
+        107.83362920785936,
+        114.82429559036609,
+        86.6972093953174
+      ],
+      "bounds_mm": [
+        [
+          -53.91681460392968,
+          -57.412147795183046,
+          0.0
+        ],
+        [
+          53.91681460392968,
+          57.412147795183046,
+          86.6972093953174
+        ]
+      ],
+      "volume_mm3": 10374.29997108774,
+      "surface_area_mm2": 9961.411603206358,
+      "triangles": 46622,
+      "vertices": 23313,
+      "euler_characteristic": 2,
+      "genus": 0,
+      "watertight": true,
+      "winding_consistent": true,
+      "connected_solids": 1,
+      "stl_volume_relative_error": 0.0,
+      "sha256": "14872099844deddb785d68a8347e85145dd5ebd6d84af8bc4028ad6f1eb627de",
+      "bytes": 13377681,
+      "generation_seconds": 5.070188800003962,
+      "source_translation_mm": [
+        -8.251996989176376,
+        -0.41875991876804974,
+        -0.0
+      ],
+      "surface_simplification_tolerance_mm": 0.002,
+      "construction_checks": {},
+      "slicing_status": "not certified; geometry validation only"
+    },
+    {
+      "id": "03",
+      "file": "03.stl",
+      "name": "Four-way fork and rejoin",
+      "description": "Four curved buttresses leave one trunk, rejoin above it and carry a circular crown with square cross braces.",
+      "targets": [
+        "shared-substrate dependencies",
+        "parallel rejection/control",
+        "loops and merged crowns"
+      ],
+      "evaluation_notes": "Do not assume rejoining branches or the shared crown are independent from their prerequisites.",
+      "encoding": "binary STL",
+      "dimensions_mm": [
+        45.21123504638672,
+        45.21123504638672,
+        70.5999984741211
+      ],
+      "bounds_mm": [
+        [
+          -22.60561752319336,
+          -22.60561752319336,
+          0.0
+        ],
+        [
+          22.60561752319336,
+          22.60561752319336,
+          70.5999984741211
+        ]
+      ],
+      "volume_mm3": 14781.118310874159,
+      "surface_area_mm2": 10038.392795249452,
+      "triangles": 25894,
+      "vertices": 12935,
+      "euler_characteristic": -12,
+      "genus": 7,
+      "watertight": true,
+      "winding_consistent": true,
+      "connected_solids": 1,
+      "stl_volume_relative_error": 6.071711288527364e-08,
+      "sha256": "4082f040d6c6bc5c15afb166114bf241f663c51ec695491502542d5882288953",
+      "bytes": 1294784,
+      "generation_seconds": 1.4732909000013024,
+      "source_translation_mm": [
+        1.7763568394002505e-15,
+        3.552713678800501e-15,
+        -0.0
+      ],
+      "surface_simplification_tolerance_mm": 0.002,
+      "construction_checks": {},
+      "slicing_status": "not certified; geometry validation only"
+    },
+    {
+      "id": "04",
+      "file": "04.stl",
+      "name": "Descending compound hooks",
+      "description": "Four hooks curve simultaneously outward and downward, then become straight square beams ending in cubic terminals.",
+      "targets": [
+        "reentrant chunks",
+        "underside access",
+        "strategy changes inside one feature"
+      ],
+      "evaluation_notes": "Independent hook candidates share the central stem; geometry availability does not establish collision clearance.",
+      "encoding": "binary STL",
+      "dimensions_mm": [
+        78.0,
+        78.0,
+        60.0
+      ],
+      "bounds_mm": [
+        [
+          -39.0,
+          -39.0,
+          0.0
+        ],
+        [
+          39.0,
+          39.0,
+          60.0
+        ]
+      ],
+      "volume_mm3": 10743.141331699795,
+      "surface_area_mm2": 6997.368153308155,
+      "triangles": 14984,
+      "vertices": 7494,
+      "euler_characteristic": 2,
+      "genus": 0,
+      "watertight": true,
+      "winding_consistent": true,
+      "connected_solids": 1,
+      "stl_volume_relative_error": 5.6613120743967546e-09,
+      "sha256": "835157b43e0dfaee44433b602481ed92c074418bae2494399ee06b46a9324a19",
+      "bytes": 749284,
+      "generation_seconds": 0.6243872000050033,
+      "source_translation_mm": [
+        -0.0,
+        -0.0,
+        -0.0
+      ],
+      "surface_simplification_tolerance_mm": 0.002,
+      "construction_checks": {},
+      "slicing_status": "not certified; geometry validation only"
+    },
+    {
+      "id": "05",
+      "file": "05.stl",
+      "name": "Clearance ladder",
+      "description": "Four arch/C-channel stations with entrance widths 3.5, 6, 10 and 16 mm, square walls, return lips and crowns.",
+      "targets": [
+        "nozzle and arm interference",
+        "alternate approach directions",
+        "bounded safe failure"
+      ],
+      "evaluation_notes": "Compare identical paths with compact versus bulky head envelopes; report rejection rather than dropping blocked material.",
+      "encoding": "binary STL",
+      "dimensions_mm": [
+        88.0,
+        32.0,
+        33.0
+      ],
+      "bounds_mm": [
+        [
+          -44.0,
+          -16.0,
+          0.0
+        ],
+        [
+          44.0,
+          16.0,
+          33.0
+        ]
+      ],
+      "volume_mm3": 24493.55130615065,
+      "surface_area_mm2": 17435.707535355832,
+      "triangles": 15566,
+      "vertices": 7761,
+      "euler_characteristic": -22,
+      "genus": 12,
+      "watertight": true,
+      "winding_consistent": true,
+      "connected_solids": 1,
+      "stl_volume_relative_error": 1.278640490558531e-09,
+      "sha256": "4ef7ff1a563be07a81ff5031971b01392710e98cc642b0698879e51899f024ee",
+      "bytes": 778384,
+      "generation_seconds": 0.75592609999876,
+      "source_translation_mm": [
+        -0.0,
+        -0.0,
+        -0.0
+      ],
+      "surface_simplification_tolerance_mm": 0.002,
+      "construction_checks": {},
+      "slicing_status": "not certified; geometry validation only"
+    },
+    {
+      "id": "06",
+      "file": "06.stl",
+      "name": "Curvature and hard-corner discriminator",
+      "description": "Circle-to-twisted-superellipse loft, low-amplitude ripples, real polygonal gear teeth, square crown, keyway and axial bore.",
+      "targets": [
+        "rotary/conventional detection",
+        "intent preservation",
+        "smoothing and sharp teeth"
+      ],
+      "evaluation_notes": "Circular/curved runs should not turn the deliberately sharp gear teeth and long flat edges into implied smooth curves.",
+      "encoding": "binary STL",
+      "dimensions_mm": [
+        34.0,
+        34.0,
+        66.0
+      ],
+      "bounds_mm": [
+        [
+          -17.0,
+          -17.0,
+          0.0
+        ],
+        [
+          17.0,
+          17.0,
+          66.0
+        ]
+      ],
+      "volume_mm3": 28231.964858832198,
+      "surface_area_mm2": 9146.071557117068,
+      "triangles": 26404,
+      "vertices": 13202,
+      "euler_characteristic": 0,
+      "genus": 1,
+      "watertight": true,
+      "winding_consistent": true,
+      "connected_solids": 1,
+      "stl_volume_relative_error": 2.71540084578388e-09,
+      "sha256": "9cb40f2d3588c1b3eba3c6900c2731daf096cc6bed8136d080e0ea09dc640fa8",
+      "bytes": 1320284,
+      "generation_seconds": 1.0320468999998411,
+      "source_translation_mm": [
+        -0.0,
+        -0.0,
+        -0.0
+      ],
+      "surface_simplification_tolerance_mm": 0.002,
+      "construction_checks": {},
+      "slicing_status": "not certified; geometry validation only"
+    },
+    {
+      "id": "07",
+      "file": "07.stl",
+      "name": "Double helical winding tower",
+      "description": "Two three-turn helices interleave around a square mast with quarter-turn cubic knuckles and periodic braces.",
+      "targets": [
+        "continuous rotary following",
+        "joint winding limits",
+        "rectangular interruptions"
+      ],
+      "evaluation_notes": "Both helices share their mast and braces; determine independent domains rather than counting visible strands.",
+      "encoding": "binary STL",
+      "dimensions_mm": [
+        42.0,
+        42.0,
+        84.0
+      ],
+      "bounds_mm": [
+        [
+          -21.0,
+          -21.0,
+          0.0
+        ],
+        [
+          21.0,
+          21.0,
+          84.0
+        ]
+      ],
+      "volume_mm3": 16930.573298781255,
+      "surface_area_mm2": 13933.461467232559,
+      "triangles": 34356,
+      "vertices": 17168,
+      "euler_characteristic": -10,
+      "genus": 6,
+      "watertight": true,
+      "winding_consistent": true,
+      "connected_solids": 1,
+      "stl_volume_relative_error": 4.163705028442153e-08,
+      "sha256": "97af2aac6d22cbf76f012fc69e15b7d15c3bd04eb35f0837816aa323121e01a4",
+      "bytes": 1717884,
+      "generation_seconds": 1.3738347999969847,
+      "source_translation_mm": [
+        -0.0,
+        -0.0,
+        -0.0
+      ],
+      "surface_simplification_tolerance_mm": 0.002,
+      "construction_checks": {},
+      "slicing_status": "not certified; geometry validation only"
+    },
+    {
+      "id": "08",
+      "file": "08.stl",
+      "name": "Nine-tree tilted grove",
+      "description": "Nine two-generation ternary trees, individually tilted in X/Y on one plinth, with 81 terminal cubes.",
+      "targets": [
+        "parallel workload and scheduling",
+        "many independent roots",
+        "transformed local beds"
+      ],
+      "evaluation_notes": "Nine separate subtrees are geometric candidates; parent limbs inside each tree retain dependencies.",
+      "encoding": "binary STL",
+      "dimensions_mm": [
+        150.0,
+        150.0,
+        43.73808670043945
+      ],
+      "bounds_mm": [
+        [
+          -75.0,
+          -75.0,
+          0.0
+        ],
+        [
+          75.0,
+          75.0,
+          43.73808670043945
+        ]
+      ],
+      "volume_mm3": 101099.98499584351,
+      "surface_area_mm2": 61325.30407185329,
+      "triangles": 118954,
+      "vertices": 59371,
+      "euler_characteristic": -106,
+      "genus": 54,
+      "watertight": true,
+      "winding_consistent": true,
+      "connected_solids": 1,
+      "stl_volume_relative_error": 5.164289806385183e-10,
+      "sha256": "358d4efdb61b05021ea9d5aaf433e5a13d62a5bcf0fa4d2695a041ca88908d97",
+      "bytes": 5947784,
+      "generation_seconds": 6.665307200004463,
+      "source_translation_mm": [
+        -0.0,
+        -0.0,
+        -0.0
+      ],
+      "surface_simplification_tolerance_mm": 0.002,
+      "construction_checks": {
+        "independent_above_base_subtrees": 9,
+        "minimum_xy_envelope_clearance_mm": 6.088353607983347
+      },
+      "slicing_status": "not certified; geometry validation only"
+    },
+    {
+      "id": "09",
+      "file": "09.stl",
+      "name": "Gyroid inside an interrupted cubic cage",
+      "description": "A clipped gyroid sheet joined to a box frame and base, with flat window cuts and top/bottom rails.",
+      "targets": [
+        "high-genus fields",
+        "thin curved walls",
+        "many intersecting contours"
+      ],
+      "evaluation_notes": "Connected gyroid regions are not independent merely because a horizontal slice has separate islands.",
+      "encoding": "binary STL",
+      "dimensions_mm": [
+        54.0,
+        54.0,
+        49.5
+      ],
+      "bounds_mm": [
+        [
+          -27.0,
+          -27.0,
+          0.0
+        ],
+        [
+          27.0,
+          27.0,
+          49.5
+        ]
+      ],
+      "volume_mm3": 46919.4215541826,
+      "surface_area_mm2": 41291.514660076224,
+      "triangles": 424406,
+      "vertices": 211885,
+      "euler_characteristic": -318,
+      "genus": 160,
+      "watertight": true,
+      "winding_consistent": true,
+      "connected_solids": 1,
+      "stl_volume_relative_error": 2.631112993366612e-10,
+      "sha256": "2e7b8255ba25c10965b0bce8dc1a5f0d33f30db020c6a8f9ca7ef908e5fee75e",
+      "bytes": 21220384,
+      "generation_seconds": 28.788402300000598,
+      "source_translation_mm": [
+        -0.0,
+        -0.0,
+        -0.0
+      ],
+      "surface_simplification_tolerance_mm": 0.002,
+      "construction_checks": {
+        "implicit_junction_fillets": [
+          {
+            "edges": 37,
+            "radius_mm": 0.02,
+            "edge_endpoints_mm": [
+              [
+                [
+                  -22.0,
+                  -16.575342465753426,
+                  16.863013698630134
+                ],
+                [
+                  -21.698630136986303,
+                  -16.4066304111322,
+                  16.561643835616437
+                ]
+              ],
+              [
+                [
+                  -22.0,
+                  -16.575342465753426,
+                  33.73972602739725
+                ],
+                [
+                  -21.698630136986303,
+                  -16.365410425629346,
+                  33.43835616438356
+                ]
+              ],
+              [
+                [
+                  -22.0,
+                  -15.972602739726028,
+                  33.13698630136986
+                ],
+                [
+                  -21.698630136986303,
+                  -16.365410425629346,
+                  33.43835616438356
+                ]
+              ],
+              [
+                [
+                  -14.465753424657535,
+                  21.698630136986296,
+                  18.958638134499523
+                ],
+                [
+                  -14.164383561643836,
+                  22.0,
+                  18.671232876712327
+                ]
+              ],
+              [
+                [
+                  -22.0,
+                  0.30136986301369717,
+                  34.342465753424655
+                ],
+                [
+                  -21.698630136986303,
+                  0.466190652670281,
+                  34.04109589041096
+                ]
+              ],
+              [
+                [
+                  -19.89041095890411,
+                  21.698630136986296,
+                  27.292385089755122
+                ],
+                [
+                  -20.0,
+                  21.808219178082187,
+                  27.225913799333583
+                ]
+              ],
+              [
+                [
+                  -15.068493150684933,
+                  21.698630136986296,
+                  35.715958903816166
+                ],
+                [
+                  -14.767123287671232,
+                  22.0,
+                  35.54794520547945
+                ]
+              ],
+              [
+                [
+                  -11.45205479452055,
+                  21.698630136986296,
+                  35.91698942709624
+                ],
+                [
+                  -11.753424657534246,
+                  22.0,
+                  36.150684931506845
+                ]
+              ],
+              [
+                [
+                  -6.6301369863013715,
+                  21.698630136986296,
+                  27.53711860938137
+                ],
+                [
+                  -6.3287671232876725,
+                  22.0,
+                  27.712328767123285
+                ]
+              ],
+              [
+                [
+                  -3.753620586852918,
+                  21.698630136986296,
+                  28.61643835616439
+                ],
+                [
+                  -3.9178082191780845,
+                  22.0,
+                  28.91780821917808
+                ]
+              ],
+              [
+                [
+                  -3.0136986301369864,
+                  21.6986301369863,
+                  27.339953341378475
+                ],
+                [
+                  -3.3150684931506866,
+                  22.0,
+                  27.109589041095887
+                ]
+              ],
+              [
+                [
+                  -6.027397260273974,
+                  21.698630136986296,
+                  44.30490608068561
+                ],
+                [
+                  -5.726027397260275,
+                  22.0,
+                  44.58904109589041
+                ]
+              ],
+              [
+                [
+                  -3.738914242671793,
+                  21.698630136986296,
+                  44.8904109589041
+                ],
+                [
+                  -3.9178082191780845,
+                  22.0,
+                  44.58904109589041
+                ]
+              ],
+              [
+                [
+                  11.753424657534246,
+                  22.0,
+                  9.027397260273972
+                ],
+                [
+                  11.549180348237618,
+                  21.6986301369863,
+                  9.328767123287673
+                ]
+              ],
+              [
+                [
+                  11.549180348237618,
+                  21.6986301369863,
+                  9.328767123287673
+                ],
+                [
+                  11.753424657534246,
+                  22.0,
+                  9.63013698630137
+                ]
+              ],
+              [
+                [
+                  13.201471978003433,
+                  21.698630136986296,
+                  11.136986301369863
+                ],
+                [
+                  12.958904109589042,
+                  22.0,
+                  10.835616438356164
+                ]
+              ],
+              [
+                [
+                  13.201471978003433,
+                  21.698630136986296,
+                  11.136986301369863
+                ],
+                [
+                  12.958904109589042,
+                  22.0,
+                  11.438356164383562
+                ]
+              ],
+              [
+                [
+                  4.717995219504479,
+                  21.6986301369863,
+                  17.767123287671236
+                ],
+                [
+                  4.520547945205479,
+                  22.0,
+                  17.465753424657535
+                ]
+              ],
+              [
+                [
+                  4.773994443267708,
+                  21.698630136986296,
+                  18.36986301369863
+                ],
+                [
+                  4.520547945205479,
+                  22.0,
+                  18.671232876712327
+                ]
+              ],
+              [
+                [
+                  2.410958904109587,
+                  21.698630136986292,
+                  18.898969547304343
+                ],
+                [
+                  2.712328767123285,
+                  22.0,
+                  18.671232876712327
+                ]
+              ],
+              [
+                [
+                  3.05003423626874,
+                  21.698630136986296,
+                  19.575342465753423
+                ],
+                [
+                  3.315068493150683,
+                  22.0,
+                  19.273972602739725
+                ]
+              ],
+              [
+                [
+                  3.05003423626874,
+                  21.698630136986296,
+                  19.575342465753423
+                ],
+                [
+                  3.315068493150683,
+                  22.0,
+                  19.876712328767123
+                ]
+              ],
+              [
+                [
+                  13.863013698630134,
+                  21.698630136986296,
+                  10.392087745475372
+                ],
+                [
+                  13.561643835616437,
+                  22.0,
+                  10.232876712328768
+                ]
+              ],
+              [
+                [
+                  19.28767123287671,
+                  21.698630136986296,
+                  18.84615007287848
+                ],
+                [
+                  19.58904109589041,
+                  22.0,
+                  18.671232876712327
+                ]
+              ],
+              [
+                [
+                  19.998074130637825,
+                  21.698630136986296,
+                  20.178082191780824
+                ],
+                [
+                  20.0,
+                  21.701626414409784,
+                  20.181078469204312
+                ]
+              ],
+              [
+                [
+                  3.021117871412831,
+                  21.698630136986296,
+                  36.45205479452055
+                ],
+                [
+                  3.315068493150683,
+                  22.0,
+                  36.150684931506845
+                ]
+              ],
+              [
+                [
+                  4.740476593931243,
+                  21.698630136986296,
+                  34.64383561643836
+                ],
+                [
+                  4.520547945205479,
+                  22.0,
+                  34.342465753424655
+                ]
+              ],
+              [
+                [
+                  4.727335213047924,
+                  21.698630136986292,
+                  35.24657534246575
+                ],
+                [
+                  4.520547945205479,
+                  22.0,
+                  35.54794520547945
+                ]
+              ],
+              [
+                [
+                  5.424657534246574,
+                  21.698630136986296,
+                  35.8673300775923
+                ],
+                [
+                  5.123287671232877,
+                  22.0,
+                  36.150684931506845
+                ]
+              ],
+              [
+                [
+                  11.53025822592888,
+                  21.698630136986296,
+                  26.20547945205479
+                ],
+                [
+                  11.753424657534246,
+                  22.0,
+                  25.904109589041095
+                ]
+              ],
+              [
+                [
+                  11.511430466607866,
+                  21.698630136986296,
+                  26.80821917808219
+                ],
+                [
+                  11.753424657534246,
+                  22.0,
+                  27.109589041095887
+                ]
+              ],
+              [
+                [
+                  12.958904109589042,
+                  22.0,
+                  27.712328767123285
+                ],
+                [
+                  13.220374583122341,
+                  21.698630136986296,
+                  28.013698630136986
+                ]
+              ],
+              [
+                [
+                  10.849315068493146,
+                  21.698630136986292,
+                  44.36082123813316
+                ],
+                [
+                  11.150684931506845,
+                  22.0,
+                  44.58904109589041
+                ]
+              ],
+              [
+                [
+                  11.545386850544084,
+                  21.698630136986296,
+                  43.6849315068493
+                ],
+                [
+                  11.753424657534246,
+                  22.0,
+                  43.986301369863014
+                ]
+              ],
+              [
+                [
+                  21.698630136986296,
+                  0.13272231226874498,
+                  40.671232876712324
+                ],
+                [
+                  22.0,
+                  0.30136986301369717,
+                  40.97260273972603
+                ]
+              ],
+              [
+                [
+                  13.863013698630134,
+                  21.698630136986296,
+                  27.392087657676356
+                ],
+                [
+                  13.561643835616437,
+                  22.0,
+                  27.109589041095887
+                ]
+              ],
+              [
+                [
+                  19.28767123287671,
+                  21.698630136986296,
+                  35.846150101953974
+                ],
+                [
+                  19.58904109589041,
+                  22.0,
+                  35.54794520547945
+                ]
+              ]
+            ],
+            "volume_change_mm3": 0.021966692547721323
+          }
+        ],
+        "implicit_crop_artifacts": [
+          {
+            "signed_volume_mm3": 0.00023718725372984077,
+            "bounds_mm": [
+              21.528572695857946,
+              4.0,
+              29.738730030413407,
+              21.781817914792065,
+              4.031337823148762,
+              29.94443467984156
+            ],
+            "action": "removed unattached crop speck"
+          },
+          {
+            "signed_volume_mm3": 0.00011138106109662496,
+            "bounds_mm": [
+              -3.684501792125711,
+              -21.76669357294763,
+              20.97602185640062,
+              -3.5272396430145427,
+              -21.586440322528656,
+              21.0
+            ],
+            "action": "removed unattached crop speck"
+          },
+          {
+            "signed_volume_mm3": -0.083032729700775,
+            "bounds_mm": [
+              -20.0,
+              -20.0,
+              4.0,
+              -19.635897518011454,
+              -18.28598405707275,
+              4.442268934638247
+            ],
+            "action": "filled closed pocket"
+          },
+          {
+            "signed_volume_mm3": -0.11128698305694222,
+            "bounds_mm": [
+              -20.0,
+              12.995745997990763,
+              4.0,
+              -19.63710364142207,
+              15.731999484066304,
+              4.4448166363435
+            ],
+            "action": "filled closed pocket"
+          },
+          {
+            "signed_volume_mm3": -0.11153055014726071,
+            "bounds_mm": [
+              -20.0,
+              -4.011356077334418,
+              4.0,
+              -19.639213093247836,
+              -1.2760782556734875,
+              4.443445575734451
+            ],
+            "action": "filled closed pocket"
+          }
+        ]
+      },
+      "slicing_status": "not certified; geometry validation only"
+    },
+    {
+      "id": "10",
+      "file": "10.stl",
+      "name": "Trefoil and three square piers",
+      "description": "A genuine closed trefoil tube attached to three rectangular piers and reinforced by cubic nodes.",
+      "targets": [
+        "multiply connected topology",
+        "curved substrate fields",
+        "collision-routing alternatives"
+      ],
+      "evaluation_notes": "The knot reconnects distant regions: a useful control against unsafe independence claims.",
+      "encoding": "binary STL",
+      "dimensions_mm": [
+        54.0,
+        54.0,
+        34.99848937988281
+      ],
+      "bounds_mm": [
+        [
+          -27.0,
+          -27.0,
+          0.0
+        ],
+        [
+          27.0,
+          27.0,
+          34.99848937988281
+        ]
+      ],
+      "volume_mm3": 15674.973592153096,
+      "surface_area_mm2": 10584.224192850364,
+      "triangles": 26104,
+      "vertices": 13048,
+      "euler_characteristic": -4,
+      "genus": 3,
+      "watertight": true,
+      "winding_consistent": true,
+      "connected_solids": 1,
+      "stl_volume_relative_error": 4.118890669974789e-09,
+      "sha256": "af43f798960e552ef650591113daac5c0bee4327dd8110f86c55ac960f563d05",
+      "bytes": 1305284,
+      "generation_seconds": 1.0193113999994239,
+      "source_translation_mm": [
+        -0.0,
+        -0.0,
+        -0.0
+      ],
+      "surface_simplification_tolerance_mm": 0.002,
+      "construction_checks": {},
+      "slicing_status": "not certified; geometry validation only"
+    },
+    {
+      "id": "11",
+      "file": "11.stl",
+      "name": "Curved-substrate petal crown",
+      "description": "Eight doubly curved petals grow from an ellipsoidal crown on a square stem, ending in rectangular blocks; an axial bore remains open.",
+      "targets": [
+        "nonplanar attachment charts",
+        "single-chart limitations",
+        "compound hooks"
+      ],
+      "evaluation_notes": "Targets the curved-attachment limitation diagnosed on Benchy. A precise chart failure is valid test evidence, not proof of machine impossibility.",
+      "encoding": "binary STL",
+      "dimensions_mm": [
+        78.5647964477539,
+        76.5647964477539,
+        43.0
+      ],
+      "bounds_mm": [
+        [
+          -39.28239822387695,
+          -38.28239822387695,
+          0.0
+        ],
+        [
+          39.28239822387695,
+          38.28239822387695,
+          43.0
+        ]
+      ],
+      "volume_mm3": 20915.341169775897,
+      "surface_area_mm2": 10776.338011899374,
+      "triangles": 24964,
+      "vertices": 12484,
+      "euler_characteristic": 2,
+      "genus": 0,
+      "watertight": true,
+      "winding_consistent": true,
+      "connected_solids": 1,
+      "stl_volume_relative_error": 1.0501847571626752e-08,
+      "sha256": "03173e56707a67231d412f39e926def5f610fb301ba004ff328d29fa7ff534de",
+      "bytes": 1248284,
+      "generation_seconds": 1.0308048000006238,
+      "source_translation_mm": [
+        -0.0,
+        -0.0,
+        -0.0
+      ],
+      "surface_simplification_tolerance_mm": 0.002,
+      "construction_checks": {},
+      "slicing_status": "not certified; geometry validation only"
+    },
+    {
+      "id": "12",
+      "file": "12.stl",
+      "name": "Nested winding shells",
+      "description": "Three 1.8 mm concentric shells of different heights, eight-direction rectangular ribs and interrupted square top tabs.",
+      "targets": [
+        "repeated full rotary contours",
+        "yaw versus head spin",
+        "unwind/reorientation costs"
+      ],
+      "evaluation_notes": "Keep geometry/quality fixed when comparing fast-bed, fast-head and untimed profiles; inspect winding resets and actual commanded axes.",
+      "encoding": "binary STL",
+      "dimensions_mm": [
+        64.0,
+        64.0,
+        75.0
+      ],
+      "bounds_mm": [
+        [
+          -32.0,
+          -32.0,
+          0.0
+        ],
+        [
+          32.0,
+          32.0,
+          75.0
+        ]
+      ],
+      "volume_mm3": 46994.909621486906,
+      "surface_area_mm2": 42957.480126778464,
+      "triangles": 8664,
+      "vertices": 4270,
+      "euler_characteristic": -62,
+      "genus": 32,
+      "watertight": true,
+      "winding_consistent": true,
+      "connected_solids": 1,
+      "stl_volume_relative_error": 8.036710254450939e-09,
+      "sha256": "de4c4525a58695e87d138068df21aee5a2e4afd7bd2cdee400c2e6c353173b58",
+      "bytes": 433284,
+      "generation_seconds": 0.4141875999994227,
+      "source_translation_mm": [
+        -0.0,
+        -0.0,
+        -0.0
+      ],
+      "surface_simplification_tolerance_mm": 0.002,
+      "construction_checks": {},
+      "slicing_status": "not certified; geometry validation only"
+    },
+    {
+      "id": "13",
+      "file": "13.stl",
+      "name": "Diagonal-axis compound elbow",
+      "description": "Two bent beams lie around the y=x diagonal axis, with square collars, common stem and large terminal blocks.",
+      "targets": [
+        "oblique rotation axes",
+        "few-control time advantage",
+        "equivalent orientation quality"
+      ],
+      "evaluation_notes": "Compare the same target orientation with ordinary A/B combinations and the added diagonal bed rotation; require equivalent verified geometry.",
+      "encoding": "binary STL",
+      "dimensions_mm": [
+        37.14394760131836,
+        36.61268997192383,
+        77.43877410888672
+      ],
+      "bounds_mm": [
+        [
+          -18.57197380065918,
+          -18.306344985961914,
+          0.0
+        ],
+        [
+          18.57197380065918,
+          18.306344985961914,
+          77.43877410888672
+        ]
+      ],
+      "volume_mm3": 8560.025133761179,
+      "surface_area_mm2": 5681.801131646969,
+      "triangles": 12900,
+      "vertices": 6452,
+      "euler_characteristic": 2,
+      "genus": 0,
+      "watertight": true,
+      "winding_consistent": true,
+      "connected_solids": 1,
+      "stl_volume_relative_error": 2.291760767878747e-08,
+      "sha256": "5b538aa63bfea0325a0a54b75b4a8e83ff0a767128eb50d824e0a9566d97d379",
+      "bytes": 645084,
+      "generation_seconds": 0.6021678000033717,
+      "source_translation_mm": [
+        0.6156279296167675,
+        -0.3499999639732607,
+        -0.0
+      ],
+      "surface_simplification_tolerance_mm": 0.002,
+      "construction_checks": {},
+      "slicing_status": "not certified; geometry validation only"
+    },
+    {
+      "id": "14",
+      "file": "14.stl",
+      "name": "24 mm pitch screw ribbon",
+      "description": "An exact three-turn, 24 mm pitch helicoidal square-section ribbon with a cylindrical mast, radial braces and quarter-turn teeth.",
+      "targets": [
+        "coupled transform chains",
+        "time/transform-count ranking",
+        "sharp/curved composites"
+      ],
+      "evaluation_notes": "The extra screw control rotates Z and translates Z by q*24/360 together. A matching helix can potentially be followed with fewer changing controls.",
+      "encoding": "binary STL",
+      "dimensions_mm": [
+        48.0,
+        48.0,
+        81.0
+      ],
+      "bounds_mm": [
+        [
+          -24.0,
+          -24.0,
+          0.0
+        ],
+        [
+          24.0,
+          24.0,
+          81.0
+        ]
+      ],
+      "volume_mm3": 21216.164503281096,
+      "surface_area_mm2": 14956.009167209184,
+      "triangles": 6152,
+      "vertices": 3072,
+      "euler_characteristic": -4,
+      "genus": 3,
+      "watertight": true,
+      "winding_consistent": true,
+      "connected_solids": 1,
+      "stl_volume_relative_error": 3.4761947006152417e-09,
+      "sha256": "c8cb0640fb27740a7d1f394bc7ee8d4d0eb46c6a7a199c29149374c45e100944",
+      "bytes": 307684,
+      "generation_seconds": 0.23963240000011865,
+      "source_translation_mm": [
+        -0.0,
+        -0.0,
+        -0.0
+      ],
+      "surface_simplification_tolerance_mm": 0.002,
+      "construction_checks": {},
+      "slicing_status": "not certified; geometry validation only"
+    },
+    {
+      "id": "15",
+      "file": "15.stl",
+      "name": "Joined forest cathedral",
+      "description": "Four third-generation trees, windowed cubic towers, a gyroid core, bowed buttresses and a warped toroidal crown join into one solid.",
+      "targets": [
+        "all features combined",
+        "high branching and genus",
+        "resource and search limits"
+      ],
+      "evaluation_notes": "Combines independent candidates with deliberate cross-links and shared upper geometry; bounded failure must retain exact state.",
+      "encoding": "full-precision ASCII STL",
+      "dimensions_mm": [
+        144.5967323712293,
+        146.53176290140232,
+        109.0
+      ],
+      "bounds_mm": [
+        [
+          -72.29836618561465,
+          -73.26588145070116,
+          0.0
+        ],
+        [
+          72.29836618561465,
+          73.26588145070116,
+          109.0
+        ]
+      ],
+      "volume_mm3": 123206.58880434494,
+      "surface_area_mm2": 81366.99397206205,
+      "triangles": 308540,
+      "vertices": 154108,
+      "euler_characteristic": -162,
+      "genus": 82,
+      "watertight": true,
+      "winding_consistent": true,
+      "connected_solids": 1,
+      "stl_volume_relative_error": 0.0,
+      "sha256": "02be170fd3e6b1df51875e2c3bf44ab85ceec230992019cfdc32d9b54fd16eb0",
+      "bytes": 87449594,
+      "generation_seconds": 53.10669350000535,
+      "source_translation_mm": [
+        0.05146449046839052,
+        -0.8656938050509595,
+        -0.0
+      ],
+      "surface_simplification_tolerance_mm": 0.002,
+      "construction_checks": {
+        "implicit_junction_fillets": [
+          {
+            "edges": 17,
+            "radius_mm": 0.02,
+            "edge_endpoints_mm": [
+              [
+                [
+                  -12.0,
+                  -7.2,
+                  25.4
+                ],
+                [
+                  -11.7,
+                  -6.9,
+                  25.141644097970424
+                ]
+              ],
+              [
+                [
+                  -12.0,
+                  -6.6000000000000005,
+                  25.4
+                ],
+                [
+                  -11.7,
+                  -6.9,
+                  25.141644097970424
+                ]
+              ],
+              [
+                [
+                  -12.0,
+                  -7.2,
+                  26.6
+                ],
+                [
+                  -11.7,
+                  -7.427083401894016,
+                  26.9
+                ]
+              ],
+              [
+                [
+                  -12.0,
+                  -7.2,
+                  40.4
+                ],
+                [
+                  -11.79329636531636,
+                  -7.391145697259663,
+                  40.60670363468364
+                ]
+              ],
+              [
+                [
+                  -12.0,
+                  -1.200000000000001,
+                  46.4
+                ],
+                [
+                  -11.7,
+                  -0.7534711728017088,
+                  46.1
+                ]
+              ],
+              [
+                [
+                  -12.0,
+                  -0.5999999999999996,
+                  46.4
+                ],
+                [
+                  -11.7,
+                  -0.7534711728017088,
+                  46.1
+                ]
+              ],
+              [
+                [
+                  -12.0,
+                  -7.2,
+                  54.8
+                ],
+                [
+                  -11.700000000000005,
+                  -7.379271193479365,
+                  55.10000000000001
+                ]
+              ],
+              [
+                [
+                  -11.7,
+                  6.2876344385204295,
+                  24.5
+                ],
+                [
+                  -12.0,
+                  6.0,
+                  24.8
+                ]
+              ],
+              [
+                [
+                  -12.0,
+                  6.599999999999998,
+                  25.4
+                ],
+                [
+                  -11.7,
+                  6.8999999999999995,
+                  25.1855333342977
+                ]
+              ],
+              [
+                [
+                  -12.0,
+                  7.199999999999999,
+                  25.4
+                ],
+                [
+                  -11.7,
+                  6.8999999999999995,
+                  25.1855333342977
+                ]
+              ],
+              [
+                [
+                  -11.7,
+                  6.400240296258754,
+                  26.3
+                ],
+                [
+                  -12.0,
+                  6.599999999999998,
+                  26.0
+                ]
+              ],
+              [
+                [
+                  -12.0,
+                  5.399999999999999,
+                  39.8
+                ],
+                [
+                  -11.7,
+                  5.699999999999999,
+                  39.98902295490383
+                ]
+              ],
+              [
+                [
+                  -11.699999999999998,
+                  6.23595333777631,
+                  38.3
+                ],
+                [
+                  -12.0,
+                  6.0,
+                  38.6
+                ]
+              ],
+              [
+                [
+                  -11.700000000000001,
+                  6.3014741262030345,
+                  40.099999999999994
+                ],
+                [
+                  -12.0,
+                  6.599999999999998,
+                  39.8
+                ]
+              ],
+              [
+                [
+                  -12.0,
+                  6.0,
+                  52.4
+                ],
+                [
+                  -11.7,
+                  6.187490720771426,
+                  52.1
+                ]
+              ],
+              [
+                [
+                  12.0,
+                  0.5999999999999996,
+                  41.0
+                ],
+                [
+                  11.7,
+                  0.9000000000000004,
+                  41.16778167893847
+                ]
+              ],
+              [
+                [
+                  12.0,
+                  5.399999999999999,
+                  62.0
+                ],
+                [
+                  11.700000000000001,
+                  5.099999999999998,
+                  62.186380526292545
+                ]
+              ]
+            ],
+            "volume_change_mm3": 0.008894741928088479
+          }
+        ],
+        "implicit_crop_artifacts": [
+          {
+            "signed_volume_mm3": 0.16823720984747864,
+            "bounds_mm": [
+              7.800000000000001,
+              -12.0,
+              64.4,
+              9.0,
+              -11.4,
+              65.0
+            ],
+            "action": "removed unattached crop speck"
+          },
+          {
+            "signed_volume_mm3": 0.11839184839018538,
+            "bounds_mm": [
+              -6.124777404895871,
+              -12.0,
+              64.4,
+              -5.117904120733024,
+              -11.4,
+              65.0
+            ],
+            "action": "removed unattached crop speck"
+          }
+        ]
+      },
+      "slicing_status": "not certified; geometry validation only"
+    }
+  ],
+  "profile_checks": {
+    "scope": "analytic endpoint/transform and timing witnesses, not collision-checked printer programs",
+    "executed_print_simulation": false,
+    "planner_optimality_proven": false,
+    "yaw_choices": [
+      {
+        "profile": "01",
+        "bed_only_seconds": 0.5,
+        "head_only_seconds": 4.0,
+        "endpoint_errors": [
+          {
+            "position_mm": 0.0,
+            "normal_deg": 0.0,
+            "tangent_deg": 0.0
+          },
+          {
+            "position_mm": 0.0,
+            "normal_deg": 0.0,
+            "tangent_deg": 1.2074182697257333e-06
+          }
+        ]
+      },
+      {
+        "profile": "02",
+        "bed_only_seconds": 4.0,
+        "head_only_seconds": 0.5,
+        "endpoint_errors": [
+          {
+            "position_mm": 0.0,
+            "normal_deg": 0.0,
+            "tangent_deg": 0.0
+          },
+          {
+            "position_mm": 0.0,
+            "normal_deg": 0.0,
+            "tangent_deg": 1.2074182697257333e-06
+          }
+        ]
+      }
+    ],
+    "diagonal_choice": {
+      "angle_deg": 65,
+      "ordinary_ABC_deg": [
+        56.596801265758,
+        39.85570743161874,
+        -22.090192874856314
+      ],
+      "maximum_component_matrix_error": 1.1102230246251565e-16,
+      "ordinary_seconds": 1.41492003164395,
+      "diagonal_seconds": 0.65,
+      "ordinary_changed_controls": 3,
+      "diagonal_changed_controls": 1
+    },
+    "screw_choice": {
+      "pitch_mm": 24,
+      "turns": 3,
+      "samples": 73,
+      "maximum_helix_cancellation_error_mm": 5.684341886080802e-14,
+      "changing_control": "Screw"
+    }
+  }
+}

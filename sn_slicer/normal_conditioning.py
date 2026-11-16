@@ -1,0 +1,32 @@
+"""Condition interpolation of build-coordinate normals on a shared hemisphere.
+
+Original mathematics, not notebook extraction. This changes a geometric proposal,
+never the permitted nozzle domain or any physical acceptance criterion.
+"""
+import numpy as np
+from scipy.optimize import minimize
+from .math3d import unit
+
+
+def condition_forward_normals(vertices,cells,normals,averaged):
+    dots=np.einsum('ij,ikj->ik',normals,averaged[cells])
+    selected=np.unique(cells[dots<.5]);improved=0
+    if not len(selected):return averaged,improved
+    order=np.argsort(cells.ravel(),kind='stable')
+    offsets=np.r_[0,np.cumsum(np.bincount(cells.ravel(),minlength=len(vertices)))]
+    for vertex in selected:
+        adjacent=np.unique(normals[order[offsets[vertex]:offsets[vertex+1]]//4],axis=0)
+        value=averaged[vertex];old=float(np.min(adjacent@value))
+        linear=np.column_stack((adjacent,-np.ones(len(adjacent))))
+        # Maximize the minimum incident-cell forward cosine in the unit ball:
+        # max t, n_c.v >= t for every incident cell, v.v <= 1.
+        # A cosine below .5 only triggers improvement; it never rejects a chart.
+        result=minimize(lambda x:-x[3],np.r_[value,old],jac=lambda x:np.array([0.,0.,0.,-1.]),
+            constraints=[{'type':'ineq','fun':lambda x:adjacent@x[:3]-x[3],'jac':lambda x:linear},
+                         {'type':'ineq','fun':lambda x:1-x[:3]@x[:3],'jac':lambda x:np.r_[-2*x[:3],0.]}],
+            bounds=[(-1.,1.)]*4,method='SLSQP',options={'ftol':1e-11,'maxiter':100})
+        if result.success and np.linalg.norm(result.x[:3])>1e-12:
+            candidate=unit(result.x[:3]);new=float(np.min(adjacent@candidate))
+            if new>max(old,1e-6)+1e-9:
+                averaged[vertex]=candidate;improved+=1
+    return averaged,improved

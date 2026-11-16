@@ -1,0 +1,105 @@
+import numpy as np
+import pytest
+import trimesh
+
+from sn_slicer.audit import Audit, PlanningError
+from sn_slicer.chunks import Chunk
+from sn_slicer.config import Settings, default_machine
+from sn_slicer.conventional import PathSegment
+from sn_slicer.field import MappedPath
+from sn_slicer.geometry import Document
+from sn_slicer.math3d import unit
+from sn_slicer.planner import Planner
+
+
+@pytest.fixture
+def build(tmp_path):
+    mesh = trimesh.creation.box([4, 4, 1]); mesh.apply_translation([0, 0, .5])
+    settings = Settings(record_state=False, record_replay=False, visual_enabled=False)
+    audit = Audit(settings, tmp_path)
+    try:
+        planner = Planner(Document(mesh, "test", "test", np.zeros(3)), default_machine(), settings, audit)
+        yield planner, Chunk("chunk-001", mesh, np.eye(4)), np.pi*(planner.machine.filament_diameter/2)**2
+    finally:
+        audit.close()
+
+
+def mapped_path(source, mapped=None):
+    points = np.asarray(source if mapped is None else mapped, dtype=float)
+    return MappedPath(points, np.tile([0., 0., 1.], (len(points), 1)), np.ones(len(points)), np.asarray(source, dtype=float))
+
+
+def test_logged_benchy_fragment_emits_no_travel_or_extrusion(build):
+    planner, chunk, area = build
+    # Saved run 20261103T175648-8edf7404, events 88381-88386.
+    source = np.array([[-.4254806379042453, -5.7070166611428785, 11.200000000000001],
+                       [-.4254806379042453, -5.707016661142878, 11.200000000000001]])
+    mapped = mapped_path(source, [[-.41349418837781626, -5.708875695040382, 11.166310541865373],
+                                  [-.41349418837781626, -5.708875695040382, 11.166310541865371]])
+    assert not planner._plan_path(chunk, PathSegment(source, 27, "infill", 11.2), mapped, area, 573)
+    assert not planner.plan.instructions
+    assert not planner.world.centers
+
+
+def test_duplicate_samples_keep_real_extrusion_and_arrival_direction(build):
+    planner, chunk, area = build
+    points = np.array([[0, 0, .4], [0, 0, .4], [1, 0, .4], [1, 0, .4], [2, 0, .4], [2, 0, .4]])
+    assert planner._plan_path(chunk, PathSegment(points, 0, "infill", .4), mapped_path(points), area, 0)
+    extrusion = [i for i in planner.plan.instructions if i.kind == "extrude"]
+    assert len(extrusion) == 2
+    np.testing.assert_allclose([i.point for i in extrusion], [[1, 0, .4], [2, 0, .4]])
+    assert sum(i.extrusion for i in extrusion) == pytest.approx(2*.4*.45/area)
+
+
+def test_collapsed_real_path_fails_before_any_motion(build):
+    planner, chunk, area = build
+    points = np.array([[0, 0, .4], [1, 0, .4]])
+    with pytest.raises(PlanningError) as error:
+        planner._plan_path(chunk, PathSegment(points, 0, "wall", .4), mapped_path(points, [points[0]]*2), area, 0)
+    assert error.value.code == "MAPPED_PATH_COLLAPSE"
+    assert error.value.details["source_length_mm"] == 1.
+    assert not planner.plan.instructions
+
+
+def test_scale_safe_normalization_and_invalid_vectors():
+    directions = unit([[1e-300, 1e-300, 0], [1e300, 1e300, 0]])
+    np.testing.assert_allclose(directions, np.tile([2**-.5, 2**-.5, 0.], (2, 1)))
+    for invalid in ([0., 0., 0.], [np.inf, 1., 0.], [np.nan, 1., 0.]):
+        with pytest.raises(ValueError, match="Cannot normalize"):
+            unit(invalid)
+
+
+def test_isolated_tiny_intervals_preserve_all_filament_in_real_checked_moves(build):
+    planner,chunk,area=build
+    x=np.array([0.,4e-9,.5,.5+4e-9,1.,1.+4e-9,1.5,1.5+4e-9])
+    points=np.column_stack((x,np.zeros(len(x)),np.full(len(x),.4)))
+    assert planner._plan_path(chunk,PathSegment(points,0,'infill',.4),mapped_path(points),area,0)
+    extrusions=[i for i in planner.plan.instructions if i.kind=='extrude']
+    assert len(extrusions)==3
+    assert sum(i.extrusion for i in extrusions)==pytest.approx(x[-1]*.4*.45/area,abs=1e-15)
+    np.testing.assert_allclose(extrusions[-1].point,points[-1],atol=1e-8,rtol=0)
+
+
+@pytest.mark.parametrize('kind',['connected_arc','source_collapse','excess_flow'])
+def test_roundoff_cannot_hide_meaningful_collapsed_geometry_or_flow(build,kind):
+    from sn_slicer.path_roundoff import conserve_roundoff
+    planner,_,_=build
+    lengths=np.r_[np.full(4,4e-9),1.]
+    source=lengths.copy();amounts=source*.1
+    if kind=='source_collapse':lengths=np.array([0.,1.]);source=np.array([1.,1.]);amounts=source*.1
+    if kind=='excess_flow':lengths=np.array([4e-9,1.]);source=lengths.copy();amounts=np.array([1e-5,.1])
+    with pytest.raises(PlanningError,match='collapsed'):
+        conserve_roundoff(lengths,source,amounts,.1,planner.settings,'wall',planner.audit)
+
+
+def test_roundoff_accepts_nonunit_field_cross_section_but_conserves_its_flow(build):
+    from sn_slicer.path_roundoff import conserve_roundoff
+    planner,_,_=build
+    lengths=np.array([1.,6.606132552699291e-9,1.])
+    source=np.array([1.,5.777893368620033e-10,1.])
+    amounts=np.array([.13,8.478243252500642e-10,.13])
+    usable,result,transfers=conserve_roundoff(lengths,source,amounts,.0748,planner.settings,'wall',planner.audit)
+    np.testing.assert_array_equal(usable,[True,False,True])
+    assert result.sum()==pytest.approx(amounts.sum(),abs=1e-16)
+    assert result[1]==0 and result[2]>amounts[2]
+    assert transfers[2][0]['boundary_filament_per_mm']==.13

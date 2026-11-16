@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+runs/
+sliced_models/
+dist/
+build/
+/Old
+/artifacts/
+/outputs/
+/_skipped.face
+/_skipped.node
+artifacts/

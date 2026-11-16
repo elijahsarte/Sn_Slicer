@@ -1,0 +1,135 @@
+"""Constant-section regions inside an already decomposed chunk.
+
+Uses the same closed-solid predicates, local section frames, polygon topology,
+and finite geometric tolerance as chunk preparation. No voxel approximation.
+"""
+from dataclasses import dataclass
+
+import numpy as np
+from shapely.geometry import MultiLineString, Polygon
+
+from .geometry import polygons, section
+
+
+@dataclass
+class HomogeneousRegion:
+    bottom: float
+    top: float
+    reference_height: float
+    section: object
+    tolerance: float
+    first_layer: int
+    last_layer: int
+
+    def record(self):
+        return {"bottom_mm": self.bottom, "top_mm": self.top,
+                "reference_height_mm": self.reference_height,
+                "first_layer": self.first_layer, "last_layer": self.last_layer,
+                "area_mm2": self.section.area,
+                "islands": len(polygons(self.section)),
+                "holes": sum(len(p.interiors) for p in polygons(self.section)),
+                "maximum_boundary_tolerance_mm": self.tolerance}
+
+
+def _topology(geometry):
+    return sorted(len(p.interiors) for p in polygons(geometry))
+
+
+def _same_section(a, b, tolerance):
+    return (not a.is_empty and not b.is_empty and a.is_valid and b.is_valid
+            and _topology(a) == _topology(b)
+            and a.boundary.hausdorff_distance(b.boundary) <= tolerance
+            and a.buffer(tolerance).covers(b) and b.buffer(tolerance).covers(a))
+
+
+def homogeneous_regions(mesh, settings, audit):
+    """Prove S(t) is the same polygon for all planes normal to local build Z.
+
+    Chunk attachment framing has already mapped its primary printing axis to
+    local Z. This tests mathematical sections, not generated paths or machine
+    instructions. Inspect every vertex-height interval, including changes
+    between printing layers; machine eligibility is a separate decision.
+    """
+    if not mesh.is_volume or not np.isfinite(mesh.vertices).all():
+        return []
+    tolerance = min(1e-6, settings.chord_tolerance*1e-3,
+                    settings.line_width*1e-4)
+    levels = np.unique(mesh.vertices[:, 2])
+    if len(levels) > 4096:
+        audit.emit("homogeneity", "Homogeneity analysis reached its vertex-plane budget",
+                   data={"regions": [], "vertex_planes": len(levels), "limit": 4096})
+        return []
+    triangles = mesh.triangles
+    low, high = triangles[:, :, 2].min(axis=1), triangles[:, :, 2].max(axis=1)
+    xy = triangles[:, :, :2]
+    edges = np.roll(xy, -1, axis=1)-xy
+    lengths = np.linalg.norm(edges, axis=2)
+    longest = lengths.argmax(axis=1)
+    starts = xy[np.arange(len(xy)), longest]
+    ends = np.roll(xy, -1, axis=1)[np.arange(len(xy)), longest]
+    a, b = xy[:, 1]-xy[:, 0], xy[:, 2]-xy[:, 0]
+    lateral = np.abs(a[:, 0]*b[:, 1]-a[:, 1]*b[:, 0])/np.maximum(lengths.max(axis=1), 1e-30)
+    regions, pending = [], None
+    for bottom, top in zip(levels[:-1], levels[1:]):
+        audit.checkpoint()
+        if top-bottom <= 2*tolerance:
+            continue
+        middle = bottom+(top-bottom)/2
+        active = (low < middle) & (high > middle)
+        if not active.any() or np.any(lateral[active] > tolerance):
+            if pending is not None:
+                regions.append(pending)
+                pending = None
+            continue
+        geometry = section(mesh, middle)
+        if geometry.is_empty:
+            if pending is not None:
+                regions.append(pending)
+                pending = None
+            continue
+        if pending is not None and _same_section(pending.section, geometry, 4*tolerance):
+            pending.top = float(top)
+        else:
+            if pending is not None:
+                regions.append(pending)
+            pending = HomogeneousRegion(float(bottom), float(top), float(middle),
+                                        geometry, 4*tolerance, -1, -1)
+    if pending is not None:
+        regions.append(pending)
+    result = []
+    h, base = settings.layer_height, mesh.bounds[0, 2]
+    for region in regions:
+        if region.top-region.bottom < 4*h:
+            continue
+        active = (low < region.top-tolerance) & (high > region.bottom+tolerance)
+        if np.any(lateral[active & (high-low > 2*tolerance)] > tolerance):
+            continue
+        # Every side triangle is contained in a narrow strip around its longest
+        # projected edge. Cover the entire edge, not just its vertices.
+        outline = region.section.boundary.buffer(3*tolerance)
+        if not outline.covers(MultiLineString(np.stack((starts[active], ends[active]), axis=1).tolist())):
+            continue
+        # Horizontal internal faces can introduce a shelf or a hidden cavity.
+        horizontal = (high-low <= 2*tolerance) & (low > region.bottom+tolerance) & (high < region.top-tolerance)
+        if horizontal.any():
+            if any(not outline.covers(Polygon(triangle)) for triangle in xy[horizontal]):
+                continue
+        # Include only full layers contained by the region. Entry/exit layers
+        # remain ordinary planning boundaries.
+        region.first_layer = int(np.ceil((region.bottom-base+tolerance)/h))
+        region.last_layer = int(np.floor((region.top-base-tolerance)/h))-1
+        if settings.infill != 1:
+            region.first_layer += settings.solid_layers
+            region.last_layer -= settings.solid_layers
+        if region.last_layer-region.first_layer >= 3:
+            result.append(region)
+    audit.emit("homogeneity", "Checked constant-section regions inside the chunk",
+               data={"vertex_planes": len(levels), "regions": [r.record() for r in result],
+                     'printing_axis': 'chunk-local Z (attachment-frame primary build axis)',
+                     'criterion': 'equivalent complete mathematical cross-sections normal to the printing axis',
+                     "proof": "all vertex-height intervals, polygon islands and holes, full projected side edges, internal horizontal faces"})
+    return result
+
+
+def region_at(regions, height):
+    return next((r for r in regions if r.bottom+r.tolerance < height < r.top-r.tolerance), None)

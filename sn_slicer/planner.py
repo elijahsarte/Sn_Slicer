@@ -1,0 +1,1930 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import asdict, dataclass, field, replace
+from pathlib import Path
+import re
+import time
+
+import numpy as np
+
+from .audit import PlanningError, json_value
+from .chunks import decompose
+from .collision import CollisionWorld
+from .contours import classify_contour, local_intent
+from .geometry import allowed_path, section
+from .kinematics import Kinematics
+from .math3d import PATH_POSITION_EPSILON, angle, transform_points, unit
+from .routing import find_route
+from .preparation import certify_chunks, chunk_paths, has_curvature, prepare_parallel, prepare_remaining, read_paths
+from .support import MaterialSupport, support_proposal
+from .algorithm import ALGORITHM_REVISION, ALGORITHM_CHANGE_LOG
+from .circle_path import fit_circle,circle_fraction,circle_length
+
+
+@dataclass
+class Instruction:
+    kind: str
+    joints: list[float]
+    point: list[float]
+    normal: list[float]
+    seconds: float
+    extrusion: float = 0
+    chunk: str = ""
+    layer: int = -1
+    mode: str = "conventional"
+    role: str = ""
+    bead_height: float | None = None
+
+
+@dataclass
+class Plan:
+    machine: dict
+    settings: dict
+    source: str
+    source_sha256: str
+    instructions: list[Instruction] = field(default_factory=list)
+    complete: bool = False
+    stats: dict = field(default_factory=dict)
+    schema: int = 1
+    preview: bool = False
+
+    def to_dict(self):
+        return json_value(asdict(self))
+
+
+def hash_prepared_path(digest, chunk, path, mapped):
+    digest.update(json.dumps([chunk.id, path.layer, path.role, path.thickness], separators=(",", ":")).encode())
+    for value in (chunk.to_part, path.points, path.extrusion, mapped.points, mapped.normals, mapped.volume_scales, mapped.source_points):
+        hash_array(digest, [] if value is None else value, "<f8")
+    if path.widths is not None:
+        digest.update(b'variable-widths');hash_array(digest,path.widths,'<f8')
+    if mapped.thickness_scales is not None:
+        digest.update(b'physical-layer-spacing');hash_array(digest,mapped.thickness_scales,'<f8')
+
+
+def hash_array(digest, value, dtype):
+    array = np.ascontiguousarray(value, dtype=dtype)
+    digest.update(str(array.shape).encode())
+    digest.update(array.tobytes())
+
+
+def hash_path_block(digest, block):
+    digest.update(b'canonical-section-instruction-block-v3')
+    digest.update(json.dumps(block, sort_keys=True, separators=(',', ':')).encode())
+
+
+class Planner:
+    def __init__(self, document, machine, settings, audit, component_meshes=None):
+        self.document, self.machine, self.settings, self.audit = document, machine, settings, audit
+        audit.set_state("document", {"source": document.source, "sha256": document.digest, "translation": document.translation, "units": document.units, "vertices": document.mesh.vertices, "faces": document.mesh.faces})
+        audit.set_state("machine", machine.model_dump())
+        audit.set_state("settings", settings.model_dump())
+        self.kinematics = Kinematics(machine)
+        self.world = CollisionWorld(self.kinematics, settings, audit, component_meshes)
+        self.support = MaterialSupport(settings, self.world.meshes.get(machine.bed))
+        self.world.register_material_geometry(self.support)
+        self._supported_path = None
+        self._layer_thickness = settings.layer_height
+        self._path_beads = []
+        self.q = self.kinematics.home.copy()
+        self.plan = Plan(machine.model_dump(), settings.model_dump(), document.source, document.digest)
+        self.current_point = transform_points(np.linalg.inv(self.kinematics.forward(self.q).frames[machine.bed]), self.kinematics.forward(self.q).tip)
+        self.fallback_count = 0
+        self._fallback_reported = set()
+        self._context = {"chunk": "", "layer": -1, "role": ""}
+        self._path_index = -1
+        self._retracted = False
+        self._field_active = False
+        self._contour_fallback = False
+        self._source_calculation = None
+        self._verify_prefix = None
+        self._bulk_cycles = []
+        self._curve=None
+        self._target_start_normal=None
+        self._path_support=None
+        self._schedule_interleaved=False
+        self._quality_reported=set()
+        audit.set_state("component_meshes", {name: {"vertices": mesh.vertices, "faces": mesh.faces} for name, mesh in self.world.meshes.items()})
+
+    def _append(self, q, point, normal, kind, mode, extrusion=0, seconds=None, decision=None, bead_height=None):
+        requested_time = seconds or 0
+        joint_times = self.kinematics.joint_durations(self.q, q)
+        seconds = max(1e-4, max(joint_times, default=0), requested_time)
+        instruction = Instruction(kind, np.asarray(q).tolist(), np.asarray(point).tolist(), np.asarray(normal).tolist(), seconds, float(extrusion), mode=mode, bead_height=bead_height, **self._context)
+        rotating = [axis.name for axis, before, after in zip(self.machine.axes, self.q, q)
+                    if any(operation.kind == 'rotate' for operation in axis.transforms) and abs(after-before) > 1e-6]
+        index = len(self.plan.instructions)
+        if self._verify_prefix is not None and index < len(self._verify_prefix):
+            saved = self._verify_prefix[index]
+            labels = lambda i: (i.kind, i.chunk, i.layer, i.mode, i.role)
+            numbers = lambda i: [*i.joints, *i.point, *i.normal, i.seconds, i.extrusion]
+            if labels(saved) != labels(instruction) or not np.allclose(numbers(saved), numbers(instruction), rtol=1e-11, atol=1e-10):
+                raise PlanningError("RESUME_PREFIX_MISMATCH", "The saved program differs from the reproduced prefix. Start a fresh slice with the current engine.", instruction=index+1, expected=asdict(saved), actual=asdict(instruction))
+        axes = [a.name for a in self.machine.axes]
+        math = {"joint_coordinates": dict(zip(axes, q)), "seconds": seconds, "relative_filament_mm": extrusion}
+        if self.settings.instruction_math:
+            # Inverse-time feed follows the export convention adapted from
+            # main.ipynb cell 17, lines 118-123.
+            pose = self.kinematics.forward(q)
+            bed = pose.frames[self.machine.bed]
+            part_tip = transform_points(np.linalg.inv(bed), pose.tip)
+            length = float(np.linalg.norm(np.asarray(point)-self.current_point))
+            area = np.pi*(self.machine.filament_diameter/2)**2
+            math["instruction_calculations"] = {
+                "kinematics": {"equations": ["q(u) = q0 + u*(q1 - q0)", "TCP_world = T_tool(q1) * TCP_local", "TCP_part = inverse(T_bed(q1)) * TCP_world"],
+                               "q0": self.q, "q1": q, "tool_matrix": pose.frames[self.machine.tool], "bed_matrix": bed,
+                               "tcp_local": self.machine.tcp, "tcp_world": pose.tip, "tcp_part": part_tip, "target_part": point,
+                               "endpoint_error_mm": float(np.linalg.norm(part_tip-point))},
+                "timing": {"equations": ["d_j = abs(q1_j - q0_j); v_j = configured speed or 40",
+                                         "t_j = 0 for d_j < 1e-7; otherwise setup_j + d_j/v_j without acceleration",
+                                         "With acceleration: setup_j + 2*sqrt(d_j/a_j) when d_j < v_j^2/a_j, else setup_j + d_j/v_j + v_j/a_j",
+                                         "t = max(0.0001, max(t_j), t_requested); G93 F = 60/t"],
+                           "requested_time_equation": "abs(E)/20" if kind in ("retract", "unretract") else "executed_arc_length/speed" if kind == "extrude" else "norm(target - start)/speed",
+                           "requested_seconds": requested_time, "move_length_mm": length,
+                           "requested_speed_mm_s": self.settings.print_speed if kind == "extrude" else self.settings.travel_speed if kind in ("travel", "transform") else 20,
+                           "axes": {axis.name: {"delta": abs(end-start), "speed": axis.speed or 40,
+                                                "acceleration": axis.acceleration, "setup_seconds": axis.setup_seconds, "seconds": duration}
+                                    for axis, start, end, duration in zip(self.machine.axes, self.q, q, joint_times)},
+                           "seconds": seconds, "inverse_time_feed": 60/seconds},
+                "filament": {"equation": "A_filament = pi*(diameter/2)^2; V_command = E*A_filament",
+                             "area_mm2": area, "E_mm": extrusion, "signed_volume_mm3": extrusion*area},
+            }
+            if decision is not None:
+                math["instruction_calculations"]["motion_selection"] = decision
+            if kind == "extrude" and self._source_calculation is not None:
+                math["instruction_calculations"]["source_extrusion"] = self._source_calculation
+        self.plan.instructions.append(instruction)
+        self.q = np.array(q, copy=True)
+        self.current_point = np.array(point, copy=True)
+        self.audit.set_state("planner", {"joints": self.q, "point": self.current_point, "context": self._context, "retracted": self._retracted, "field_active": self._field_active, "contour_fallback": self._contour_fallback, "instruction_count": len(self.plan.instructions)})
+        self.audit.emit("instruction", f"{kind} · {mode} · {self._context['chunk']}", data={"index": len(self.plan.instructions)-1, "instruction": asdict(instruction), "rotating_axes": rotating}, math=math, visual={"instruction": asdict(instruction), "index": len(self.plan.instructions)-1})
+        if self._verify_prefix is not None and len(self.plan.instructions) == len(self._verify_prefix):
+            self.audit.emit("resume", "Saved instruction prefix verified. Continuing slicing.", data={"instructions": len(self.plan.instructions)})
+            self._verify_prefix = None
+
+    @staticmethod
+    def _selection_math(candidate):
+        return {"equations": ["position error = norm(TCP_world - T_bed * target)",
+                              "orientation error = angle(tool_up_world, R_bed * target_normal)",
+                              "rotary tangent error = angle(tool_tangent_world, R_bed * target_tangent)"],
+                "arrival_joints": candidate.pose.q, "score": candidate.score,
+                "position_error_mm": candidate.position_error, "orientation_error_deg": candidate.orientation_error,
+                "tangent_error_deg": candidate.tangent_error, "rotary_constraint": candidate.rotary}
+
+    def _candidates(self, point, normal, tangent, rotary, broad=False, numerical=False):
+        candidates = self.kinematics.solve(point, normal, tangent, self.q, self.settings, self.audit, rotary=rotary, broad=broad,force_numeric=numerical)
+        if not candidates and not broad:
+            candidates = self.kinematics.solve(point, normal, tangent, self.q, self.settings, self.audit, rotary=rotary, broad=True,force_numeric=numerical)
+        return candidates
+
+    def _optional_numerical_candidates(self,point,normal,tangent,rotary):
+        try:
+            with self.audit.optional_search_deadline():
+                return self._candidates(point,normal,tangent,rotary,broad=True,numerical=True)
+        except PlanningError as exc:
+            if exc.code!='SEGMENT_TIME_LIMIT':raise
+            self.audit.checkpoint()
+            return []
+
+    def _preferred_clearance_candidates(self,point,normal,tangent,rotary,mode,deposition=False):
+        """Search the zero geometric-cost family before accepting a worse one."""
+        from .quality import ideal_geometry, candidate_quality,canonical_normal_preference
+        from .wrist import upright_wrist
+        from .normal_clearance import bed_arm_normal_obstruction
+        from .kinematics import Candidate
+        preferred=[];aligned_support={}
+        if not self.kinematics.wrist_sequence:return preferred
+        constrained=rotary and not self.settings.allow_planar_fallback
+        selected='planar_fallback' if rotary and not constrained and mode!='quality_fallback' else mode
+        try:
+            with self.audit.optional_search_deadline(6.):
+                n=unit(normal);toward=np.array([0.,0.,1.])-n*n[2]
+                from itertools import zip_longest
+                def viable(target):
+                    self.audit.checkpoint()
+                    # Rbed*n=ez and an upright head imply carriage Z=P.n-TCPz,
+                    # independent of yaw. This only prunes this exact upright
+                    # family; general postures remain in the ordinary search.
+                    z=float(np.dot(point,target)-self.machine.tcp[2])
+                    if not self.kinematics.minimum[2]-1e-7<=z<=self.kinematics.maximum[2]+1e-7:return False
+                    if bed_arm_normal_obstruction(self.kinematics,self.world,point,target,0.):return False
+                    return not deposition or self.world.axisymmetric_tool_material_clear(point,target,point) is not False
+                streams=[]
+                if deposition:
+                    references=[n]
+                    if self._target_start_normal is not None and angle(n,self._target_start_normal)>1e-5:
+                        references.append(self._target_start_normal)
+                    for reference in references:
+                        streams.append(self.deposition_support.iter_normal_proposals(point,reference,self._layer_thickness,
+                                                                         audit=self.audit,admissible=viable))
+                if np.linalg.norm(toward)>1e-8:
+                    streams.append((np.cos(np.deg2rad(d))*n+np.sin(np.deg2rad(d))*unit(toward)
+                                    for d in (6.,12.,15.,20.,30.,45.,60.,90.,120.,150.,180.)))
+                def targets():
+                    witness_first=deposition and self._supported_path is None
+                    if not witness_first:yield n
+                    # All original-reference planes and the geometric angle
+                    # stream get turns; no first-dozen witness cutoff hides
+                    # a later supported orientation before physical filtering.
+                    for group in zip_longest(*streams):
+                        for target in group:
+                            if target is not None:yield target
+                    if witness_first:yield n
+                for target in targets():
+                    if not viable(target):continue
+                    if deposition:
+                        from .quality import deposition_height
+                        reference=self._target_start_normal if self._target_start_normal is not None else n
+                        deviation=max(angle(target,n),angle(target,reference))
+                        height=deposition_height(self._layer_thickness,deviation)
+                        if not self.deposition_support.contacts(np.array([point]),np.array([target]),height)[0]:continue
+                    t=np.asarray(tangent)-target*np.dot(tangent,target)
+                    if np.linalg.norm(t)<1e-8:continue
+                    for yaw in (0.,90.,180.,270.,45.,135.,225.,315.,22.5,67.5,112.5,157.5,202.5,247.5,292.5,337.5):
+                        for c in upright_wrist(self.kinematics,point,target,t,self.q,self.settings,self.audit,constrained,yaw):
+                            error=angle(c.pose.up,c.pose.frames[self.machine.bed][:3,:3]@n)
+                            if constrained:
+                                tangent_error=angle(c.pose.frames[self.machine.tool][:3,:3]@self.kinematics.tool_tangent,
+                                                    c.pose.frames[self.machine.bed][:3,:3]@unit(tangent))
+                                if tangent_error>self.settings.orientation_tolerance:continue
+                            else:tangent_error=0.
+                            if ideal_geometry(c) and self.world.check_pose(c.pose,point).clear:
+                                candidate=Candidate(c.pose,c.score,c.position_error,error,tangent_error,constrained,True,
+                                                    error>self.settings.orientation_tolerance,c.endpoint_key,
+                                                    canonical_normal_preference(c,n,error))
+                                candidate_mode='quality_fallback' if candidate.degraded else selected
+                                if deposition and self._curve is None:
+                                    # Within this read-only search, all inputs
+                                    # to the proposed straight-line support
+                                    # screen are fixed except this EXACT normal.
+                                    # Euler aliases often repeat it bit-for-bit.
+                                    key=(c.pose.frames[self.machine.bed][:3,:3].T@c.pose.up).tobytes()
+                                    if key not in aligned_support:
+                                        try:
+                                            self._aligned_support(candidate,self.current_point,point,
+                                                self._target_start_normal if self._target_start_normal is not None else n,n)
+                                            aligned_support[key]=True
+                                        except PlanningError as exc:
+                                            if exc.code not in ('UNSUPPORTED_MOTION','UNSUPPORTED_DEPOSITION'):raise
+                                            aligned_support[key]=False
+                                    else:self.plan.stats['identical_aligned_support_reuses']=self.plan.stats.get('identical_aligned_support_reuses',0)+1
+                                    if not aligned_support[key]:continue
+                                preferred.append((candidate,candidate_mode))
+                        if len(preferred)>=64:break
+                    if preferred:break
+                if not preferred:
+                    for options,candidate_mode in self._normal_clearance_groups(point,normal,tangent,constrained,selected,limit=180.):
+                        preferred.extend((c,candidate_mode) for c in options if ideal_geometry(c))
+                        if len(preferred)>=64:break
+        except PlanningError as exc:
+            if exc.code!='SEGMENT_TIME_LIMIT':raise
+            self.audit.checkpoint()
+        return sorted(preferred,key=lambda item:candidate_quality(item[0]))
+
+    def _retract(self, undo=False):
+        if self.settings.retraction <= 0 or self._retracted == (not undo):
+            return
+        amount = self.settings.retraction*(1 if undo else -1)
+        self._retracted = not undo
+        self._append(self.q, self.current_point, [0, 0, 1], "unretract" if undo else "retract", "transition", extrusion=amount, seconds=abs(amount)/20)
+
+    def _spatial_contact_candidates(self,point,normal,tangent,reference):
+        """Within existing position fidelity, propose contact and clear access.
+
+        Source annotations/references remain unchanged. These are proposals;
+        the ordinary executed-motion checks must still accept the result.
+        """
+        from .wrist import upright_wrist
+        from .quality import pose_quality,candidate_quality,canonical_normal_preference
+        from .kinematics import Candidate
+        if not self.kinematics.wrist_sequence or self._curve is not None:return []
+        result=[];seen=set()
+        begin=self._actual_point()
+        allowed_motion=1.05*float(np.linalg.norm(point-self.current_point))
+        def bounded_goal(value):
+            delta=value-begin;distance=float(np.linalg.norm(delta))
+            if distance>allowed_motion:
+                value=begin+delta*(max(0.,allowed_motion-1e-12)/distance)
+            return value if np.linalg.norm(value-point)<=self.settings.position_tolerance+1e-7 else None
+        def assess(candidate,actual):
+            pose=candidate.pose;world_target=transform_points(pose.frames[self.machine.bed],point)
+            error=float(np.linalg.norm(pose.tip-world_target))
+            if error>self.settings.position_tolerance+1e-7:return
+            physical=transform_points(np.linalg.inv(pose.frames[self.machine.bed]),pose.tip)
+            if np.linalg.norm(physical-begin)>allowed_motion+1e-10:return
+            if not self.world.check_pose(pose,point).clear:return
+            try:self._aligned_support(candidate,self.current_point,actual,reference,normal)
+            except PlanningError as exc:
+                if exc.code not in ('UNSUPPORTED_MOTION','UNSUPPORTED_DEPOSITION'):raise
+                return
+            start=pose.q.copy();start[:3]=transform_points(pose.frames[self.machine.bed],begin)-pose.frames[self.machine.tool][:3,:3]@np.asarray(self.machine.tcp)
+            if np.any(start<self.kinematics.minimum) or np.any(start>self.kinematics.maximum):return
+            if not self.world.check_pose(self.kinematics.forward(start),begin).clear:return
+            deviation=angle(pose.up,pose.frames[self.machine.bed][:3,:3]@normal)
+            result.append(Candidate(pose,pose_quality(self.kinematics,pose,world_target,self.q),error,deviation,0.,False,True,
+                                    deviation>self.settings.orientation_tolerance,candidate.endpoint_key,
+                                    canonical_normal_preference(candidate,normal,deviation)))
+        try:
+            with self.audit.optional_search_deadline(6.):
+                for fraction in (.25,.5,1.):
+                    for sign in (-1.,1.):
+                        shifted=bounded_goal(point+sign*fraction*self.settings.position_tolerance*unit(normal))
+                        if shifted is None:continue
+                        targets=[]
+                        for n in (normal,reference):
+                            targets.extend(self.deposition_support.normal_proposals(shifted,n,self._layer_thickness,limit=24,audit=self.audit))
+                        for n in targets:
+                            # A circular tool body has the same part-frame
+                            # volume at fixed TCP/up for every wrist winding
+                            # and bed/head yaw. Reject only actual material
+                            # obstruction; a clear result grants no acceptance.
+                            if (self.world.axisymmetric_tool_material_clear(shifted,n,point) is False
+                                    or self.world.axisymmetric_tool_material_clear(begin,n,begin) is False):
+                                self.plan.stats['axisymmetric_tool_rejections']=self.plan.stats.get('axisymmetric_tool_rejections',0)+1
+                                continue
+                            t=tangent-n*np.dot(n,tangent)
+                            if np.linalg.norm(t)<1e-8:continue
+                            for yaw in (0.,90.,180.,270.,45.,135.,225.,315.):
+                                for c in upright_wrist(self.kinematics,shifted,n,t,self.q,self.settings,self.audit,False,yaw):
+                                    if c.endpoint_key in seen:continue
+                                    seen.add(c.endpoint_key);assess(c,shifted)
+                                    if result:
+                                        # Preserve axial contact while moving
+                                        # the error onto the nozzle axis: this
+                                        # can reduce both angle and distance.
+                                        up=c.pose.frames[self.machine.bed][:3,:3].T@c.pose.up
+                                        projected=bounded_goal(point+np.dot(shifted-point,up)*up)
+                                        if projected is not None:
+                                            q=c.pose.q.copy();q[:3]=transform_points(c.pose.frames[self.machine.bed],projected)-c.pose.frames[self.machine.tool][:3,:3]@np.asarray(self.machine.tcp)
+                                            if np.all(q>=self.kinematics.minimum) and np.all(q<=self.kinematics.maximum):
+                                                assess(Candidate(self.kinematics.forward(q),(),0.,0.,0.,False),projected)
+                                        return sorted(result,key=candidate_quality)
+        except PlanningError as exc:
+            if exc.code!='SEGMENT_TIME_LIMIT':raise
+            self.audit.checkpoint()
+        return sorted(result,key=candidate_quality)
+
+    def _world_pose(self, point, up, seed):
+        tangent = np.cross(up, [1., 0, 0])
+        if np.linalg.norm(tangent) < 1e-6:
+            tangent = np.array([0., 1, 0])
+        options = self.kinematics.solve(point, up, tangent, seed, self.settings, self.audit, world=True)
+        return options[0].pose.q if options else None
+
+    def _fixed_tcp_rotary_route(self,start,destination,point,sweep):
+        """Checked rotary recipes on the proven wrist's fixed-part-TCP manifold."""
+        import itertools
+        recipes=[[destination]]
+        for order in itertools.permutations((3,4,5)):
+            for head_first in (False,True):
+                state=start.copy();recipe=[]
+                groups=([*range(6,len(state))],list(order)) if head_first else (list(order),[*range(6,len(state))])
+                for group in groups:
+                    for axis in group:
+                        if abs(state[axis]-destination[axis])<=1e-8:continue
+                        state=state.copy();state[axis]=destination[axis];recipe.append(state)
+                recipes.append([*recipe,destination])
+        seen=set();candidates=[]
+        tolerance=min(self.settings.position_tolerance,self.settings.chord_tolerance)
+        def project(q):
+            self.audit.checkpoint();pose=self.kinematics.forward(q)
+            result=q.copy()
+            result[:3]=transform_points(pose.frames[self.machine.bed],point)-pose.frames[self.machine.tool][:3,:3]@np.asarray(self.machine.tcp)
+            if np.any(result<self.kinematics.minimum) or np.any(result>self.kinematics.maximum):return None
+            return result
+        for recipe in recipes:
+            key=tuple(q[3:].tobytes() for q in recipe)
+            if key in seen:continue
+            seen.add(key);errors=[]
+            def refine(a,b,depth=0):
+                self.audit.checkpoint()
+                actual,_=self.kinematics.part_poses(a+np.array([.25,.5,.75])[:,None]*(b-a))
+                error=float(np.linalg.norm(actual-point,axis=1).max())
+                if error<=tolerance:errors.append(error);return [b]
+                if depth>=12:return None
+                middle=project((a+b)*.5)
+                if middle is None:return None
+                left=refine(a,middle,depth+1)
+                if left is None:return None
+                right=refine(middle,b,depth+1)
+                return None if right is None else [*left,*right]
+            route=[];previous=start;valid=True
+            for target in recipe:
+                origin=previous
+                count=max(1,int(np.ceil(np.max(abs(target[3:]-origin[3:]))/min(2.,self.settings.collision_step_deg))))
+                if len(route)+count>4096:valid=False;break
+                for fraction in np.linspace(0.,1.,count+1)[1:]:
+                    q=project(origin+(target-origin)*fraction)
+                    if q is None:valid=False;break
+                    if np.array_equal(q[3:],destination[3:]):q=destination.copy()
+                    refined=refine(previous,q)
+                    if refined is None or len(route)+len(refined)>4096:valid=False;break
+                    for state in refined:
+                        if not np.array_equal(previous,state):route.append(state)
+                        previous=state
+                if not valid:break
+            if valid and route:
+                prior=start;cost=0.
+                for q in route:cost+=self.kinematics.time_score(prior,q);prior=q
+                candidates.append((cost,route,max(errors,default=0.)))
+        for _,route,error in sorted(candidates,key=lambda item:item[0]):
+            previous=start;clear=True
+            for q in route:
+                if not sweep(previous,q).clear:clear=False;break
+                previous=q
+            if clear:
+                self.audit.emit('fixed_tcp_rotary_route','Held the part-space nozzle point through checked rotary waypoints',level='DEBUG',
+                    data={'waypoints':len(route),'maximum_sampled_tcp_error_mm':error,'position_limit_mm':tolerance})
+                return route
+        return None
+
+    def _travel_routes(self, destination, point, normal):
+        start = self.q.copy()
+        contact = np.array([self.current_point, point])
+        sweeps={}
+        def sweep(a,b):
+            self.audit.checkpoint()
+            key=(np.asarray(a).tobytes(),np.asarray(b).tobytes())
+            if key not in sweeps:sweeps[key]=self.world.sweep(a,b,contact,travel=True)
+            return sweeps[key]
+        if sweep(start,destination).clear:
+            return [destination]
+        # Direct, lifted, and fully parked reorientation are independent route
+        # candidates. Every segment of every selected route is swept.
+        routes = [];departures=[start];arrivals=[destination]
+        p0, p1 = self.kinematics.forward(start), self.kinematics.forward(destination)
+        if not self.world.check_pose(p1, point).clear:
+            return None
+        if self.kinematics.wrist_sequence:
+            fixed0=transform_points(np.linalg.inv(p0.frames[self.machine.bed]),p0.tip)
+            fixed1=transform_points(np.linalg.inv(p1.frames[self.machine.bed]),p1.tip)
+            if np.linalg.norm(fixed1-fixed0)<=1e-8:
+                fixed_route=self._fixed_tcp_rotary_route(start,destination,fixed0,sweep)
+                if fixed_route is not None:return fixed_route
+            else:
+                # A branch arrival may need rotation BEFORE translation (or
+                # after it). Project the intermediate carriage onto the actual
+                # fixed-TCP manifold, rather than interpolating XYZ blindly.
+                for rotate_first in (True,False):
+                    stage=(destination if rotate_first else start).copy()
+                    point_at_stage=fixed0 if rotate_first else fixed1
+                    pose=self.kinematics.forward(stage)
+                    stage[:3]=transform_points(pose.frames[self.machine.bed],point_at_stage)-pose.frames[self.machine.tool][:3,:3]@np.asarray(self.machine.tcp)
+                    if np.any(stage<self.kinematics.minimum) or np.any(stage>self.kinematics.maximum):continue
+                    if not self.world.check_pose(self.kinematics.forward(stage),point_at_stage).clear:continue
+                    translation=(stage,destination) if rotate_first else (start,stage)
+                    if not sweep(*translation).clear:continue
+                    a,b=(start,stage) if rotate_first else (stage,destination)
+                    rotation=self._fixed_tcp_rotary_route(a,b,point_at_stage,sweep)
+                    if rotation is not None:
+                        return [*rotation,destination] if rotate_first else [stage,*rotation]
+        if self.settings.instruction_shortcut_version>=5 and self.kinematics.wrist_sequence:
+            # Reorienting beside a tall printed core can require lateral
+            # withdrawal; lifting along either up direction can move INTO it.
+            part0=transform_points(np.linalg.inv(p0.frames[self.machine.bed]),p0.tip)
+            radial=(part0+point)*.5-self.document.mesh.bounds.mean(axis=0)
+            directions=[*np.eye(3),*-np.eye(3)]
+            if np.linalg.norm(radial)>1e-8:directions.insert(0,unit(radial))
+            for distance in (self.settings.travel_lift,max(6.,self.settings.travel_lift*2),max(12.,self.settings.travel_lift*4)):
+                for direction in directions:
+                    moved=[]
+                    for pose,base in ((p0,part0),(p1,point)):
+                        state=pose.q.copy()
+                        state[:3]=transform_points(pose.frames[self.machine.bed],base+direction*distance)-pose.frames[self.machine.tool][:3,:3]@np.asarray(self.machine.tcp)
+                        valid=not (np.any(state<self.kinematics.minimum) or np.any(state>self.kinematics.maximum))
+                        moved.append(state if valid else None)
+                    if moved[0] is not None:departures.append(moved[0])
+                    if moved[1] is not None:arrivals.append(moved[1])
+                    if all(q is not None for q in moved):routes.append([*moved,destination])
+        for lift in (self.settings.travel_lift, max(self.settings.travel_lift*3, 12)):
+            bed_up0 = p0.frames[self.machine.bed][:3, 2]
+            bed_up1 = p1.frames[self.machine.bed][:3, 2]
+            for direction0, direction1 in ((p0.up, p1.up), (bed_up0, bed_up1)):
+                raised0 = self._world_pose(p0.tip+direction0*lift, p0.up, start)
+                raised1 = self._world_pose(p1.tip+direction1*lift, p1.up, destination)
+                if raised0 is not None:departures.append(raised0)
+                if raised1 is not None:arrivals.append(raised1)
+                if raised0 is not None and raised1 is not None:
+                    routes.append([raised0, raised1, destination])
+        radius = float(np.linalg.norm(self.document.mesh.vertices, axis=1).max())
+        bed_radius=float(np.linalg.norm(self.world.meshes[self.machine.bed].vertices,axis=1).max()) if self.machine.bed in self.world.meshes else radius
+        body_reach=max((float(np.linalg.norm(mesh.vertices-np.asarray(self.machine.tcp),axis=1).max())
+                        for name,mesh in self.world.meshes.items() if name!=self.machine.bed),default=40.)
+        parks=[np.array([0.,0.,radius+45+self.settings.travel_lift]),
+               np.array([0.,0.,max(radius,bed_radius)+body_reach+self.machine.clearance+self.settings.travel_lift])]
+        lifted0 = self._world_pose(p0.tip+p0.up*self.settings.travel_lift, p0.up, start)
+        lifted1 = self._world_pose(p1.tip+p1.up*self.settings.travel_lift, p1.up, destination)
+        for park in parks:
+            parked0=self._world_pose(park,[0.,0.,1.],start)
+            parked1=self._world_pose(park,[0.,0.,1.],destination)
+            if not all(q is not None for q in (parked0,parked1,lifted0,lifted1)):continue
+            routes.append([lifted0,parked0,parked1,lifted1,destination])
+            if self.kinematics.analytic_cartesian or self.kinematics.wrist_sequence:
+                # Explicit noncommuting rotary sequences at a checked retract
+                # station. Every intermediate leg still receives its sweep.
+                import itertools
+                for bed_order in itertools.permutations((3,4,5)):
+                    for head_first in (False,True):
+                        state=parked0.copy();sequence=[]
+                        groups=([*range(6,len(state))],list(bed_order)) if head_first else (list(bed_order),[*range(6,len(state))])
+                        for group in groups:
+                            for axis in group:
+                                if abs(state[axis]-parked1[axis])<=1e-8:continue
+                                state=state.copy();state[axis]=parked1[axis]
+                                sequence.append(state)
+                        if sequence:routes.append([lifted0,parked0,*sequence,parked1,lifted1,destination])
+        def cost(route):
+            prior, total = start, 0.0
+            for q in route:
+                total += self.kinematics.time_score(prior, q)
+                prior = q
+            return total
+        for route in sorted(routes, key=cost):
+            previous = start
+            valid = True
+            for q in route:
+                if not sweep(previous,q).clear:
+                    valid = False
+                    break
+                previous = q
+            if valid:
+                return route
+        if self.kinematics.wrist_sequence:
+            # Withdrawal and approach are independent sides of a route. A
+            # lateral escape may require remote parking before reorientation;
+            # no identical direction on both sides is physically necessary.
+            # All cached sweeps are exact ordered endpoints in this ONE
+            # immutable-material routing call, never cross-call acceptance.
+            def unique(states):
+                result=[];seen=set()
+                for state in states:
+                    key=state.tobytes()
+                    if key not in seen:seen.add(key);result.append(state)
+                return result
+            departures=unique(departures);arrivals=unique(arrivals)
+            def depart(park):
+                options=sorted(departures,key=lambda q:self.kinematics.time_score(start,q)+self.kinematics.time_score(q,park))
+                for q in options:
+                    if sweep(start,q).clear and sweep(q,park).clear:return [q,park]
+                return None
+            def arrive(park):
+                options=sorted(arrivals,key=lambda q:self.kinematics.time_score(park,q)+self.kinematics.time_score(q,destination))
+                for q in options:
+                    if sweep(park,q).clear and sweep(q,destination).clear:return [q,destination]
+                return None
+            choices=[]
+            for park in parks:
+                a=self._world_pose(park,p0.up,start);b=self._world_pose(park,p1.up,destination)
+                if a is None or b is None:continue
+                leaving=depart(a)
+                if leaving is None:continue
+                approaching=arrive(b)
+                if approaching is None:continue
+                middles=[[b]]
+                import itertools
+                for bed_order in itertools.permutations((3,4,5)):
+                    for head_first in (False,True):
+                        state=a.copy();middle=[]
+                        groups=([*range(6,len(state))],list(bed_order)) if head_first else (list(bed_order),[*range(6,len(state))])
+                        for group in groups:
+                            for axis in group:
+                                if abs(state[axis]-b[axis])<=1e-8:continue
+                                state=state.copy();state[axis]=b[axis];middle.append(state)
+                        middles.append([*middle,b])
+                for middle in sorted(middles,key=lambda states:cost([*leaving,*states,*approaching])):
+                    previous=a;clear=True
+                    for state in middle:
+                        if not sweep(previous,state).clear:clear=False;break
+                        previous=state
+                    if not clear:continue
+                    route=[];previous=start
+                    for state in [*leaving,*middle,*approaching]:
+                        if not np.array_equal(previous,state):route.append(state)
+                        previous=state
+                    choices.append(route);break
+            if choices:
+                route=min(choices,key=cost)
+                self.audit.emit('staged_withdrawal_route','Combined checked withdrawal, remote reorientation and independent approach',
+                    level='DEBUG',data={'legs':len(route),'tested_unique_sweeps':len(sweeps)})
+                return route
+        return find_route(self.kinematics, self.world, start, destination, contact, self.settings.route_samples, self.audit)
+
+    def travel_to(self, point, normal, tangent, rotary, lookahead=None):
+        # A contour begins a new instruction set: compare all configured seeds
+        # before choosing its pose. Continuation within a contour warm-starts
+        # locally and broadens on failure to preserve joint continuity.
+        from .quality import ideal_geometry
+        from .normal_clearance import bed_arm_normal_obstruction
+        blocked=bed_arm_normal_obstruction(self.kinematics,self.world,point,normal,self.settings.orientation_tolerance)
+        candidates = [] if blocked else self._candidates(point, normal, tangent, rotary, broad=True)
+        mode = "rotary" if rotary else "conventional"
+        def arrival_groups():
+            if blocked:
+                self.audit.emit('normal_cone_obstruction','Proved bed/arm overlap throughout the ordinary normal cone',level='DEBUG',data=blocked)
+                from .quality import normal_quality_limit
+                limit=normal_quality_limit(self.settings)
+                cap_blocked=bed_arm_normal_obstruction(self.kinematics,self.world,point,normal,limit)
+                if cap_blocked:
+                    self.audit.emit('quality_cone_obstruction','Proved bed/arm overlap throughout the permitted quality cone',level='DEBUG',data=cap_blocked)
+                    return
+                for c,selected in self._preferred_clearance_candidates(point,normal,tangent,rotary,'quality_fallback'):
+                    yield [c],selected
+                yield from self._normal_clearance_groups(point,normal,tangent,
+                    rotary and not self.settings.allow_planar_fallback,'quality_fallback',
+                    limit=limit,minimum=self.settings.orientation_tolerance)
+                return
+            yield [c for c in candidates if ideal_geometry(c)],mode
+            available=[(c,mode) for c in candidates if not ideal_geometry(c)]
+            if rotary and self.settings.allow_planar_fallback:
+                free=self._candidates(point,normal,tangent,False,broad=True)
+                yield [c for c in free if ideal_geometry(c)],'planar_fallback'
+                available.extend((c,'planar_fallback') for c in free if not ideal_geometry(c))
+            for c,selected in self._preferred_clearance_candidates(point,normal,tangent,rotary,mode):
+                yield [c],selected
+            for c,selected in sorted(available,key=lambda item:item[0].score):yield [c],selected
+            if self.kinematics.wrist_sequence:
+                yield from self._normal_clearance_groups(point,normal,tangent,rotary,mode)
+                if rotary and self.settings.allow_planar_fallback:
+                    yield from self._normal_clearance_groups(point,normal,tangent,False,'planar_fallback')
+            yield self._optional_numerical_candidates(point,normal,tangent,rotary),mode
+            if self.kinematics.wrist_sequence:
+                from .quality import normal_quality_limit
+                limit=normal_quality_limit(self.settings)
+                constrained=rotary and not self.settings.allow_planar_fallback
+                yield from self._normal_clearance_groups(point,normal,tangent,constrained,'quality_fallback',
+                                                         limit=limit,minimum=self.settings.orientation_tolerance)
+        any_pose = bool(candidates) or blocked is not None
+        def fair_arrivals():
+            seen=set();deferred=[]
+            for options,selected_mode in arrival_groups():
+                primary=[]
+                for candidate in options:
+                    if not ideal_geometry(candidate) and deferred:
+                        yield from deferred;deferred=[]
+                    key=candidate.endpoint_key
+                    # Only proven wrist canonical rigid matrices identify a
+                    # family. Retain every winding for a later routing attempt;
+                    # an exhausted bounded RRT is never a nonexistence proof.
+                    if (isinstance(key,tuple) and len(key)==3 and
+                            all(isinstance(v,bytes) and len(v)==72 for v in key[:2])):
+                        family=key
+                        if family in seen:
+                            deferred.append(([candidate],selected_mode));continue
+                        seen.add(family)
+                    primary.append(candidate)
+                if primary:yield primary,selected_mode
+            yield from deferred
+        for options, selected_mode in fair_arrivals():
+            any_pose |= bool(options)
+            for candidate in options:
+                if selected_mode == "rotary" and lookahead:
+                    future_q = candidate.pose.q
+                    reachable = True
+                    for p, n, t in lookahead:
+                        futures = self.kinematics.solve(p, n, t, future_q, self.settings, self.audit, rotary=True)
+                        if not futures:
+                            reachable = False; break
+                        future_q = futures[0].pose.q
+                    if not reachable:
+                        self.audit.emit("lookahead", "Arrival winding rejected: upcoming contour would exceed joint limits", level="DEBUG", data={"q": candidate.pose.q})
+                        continue
+                route = self._travel_routes(candidate.pose.q, point, normal)
+                if route is None:
+                    continue
+                self.audit.checkpoint()
+                self._retract()
+                for q in route:
+                    pose = self.kinematics.forward(q)
+                    part = transform_points(np.linalg.inv(pose.frames[self.machine.bed]), pose.tip)
+                    moving_rotation = np.any(np.abs(q-self.q)[self.kinematics.rotary] > 1e-3)
+                    length = np.linalg.norm(part-self.current_point)
+                    decision = self._selection_math(candidate) if self.settings.instruction_math else None
+                    self._append(q, part, normal, "transform" if moving_rotation else "travel", "transition", seconds=length/self.settings.travel_speed, decision=decision)
+                self._retract(undo=True)
+                if selected_mode == "planar_fallback":
+                    self._fallback("Selected a checked free tool heading after preferable constrained arrivals did not pass")
+                self._target_start_normal=np.asarray(normal).copy()
+                return selected_mode
+        self.audit.checkpoint()
+        if not any_pose:
+            raise PlanningError("BUILD_DIRECTION_UNREACHABLE", "The configured axes could not realize this build direction within their limits and the configured search. Additional tilt capability, reorientation, or supports are required.",
+                                point=point, normal=normal, axes=[a.model_dump() for a in self.machine.axes])
+        raise PlanningError("NO_ARRIVAL_ROUTE", "No reachable, collision-free arrival route found within configured search limits", point=point, normal=normal, candidates=len(candidates), chunk=self._context["chunk"])
+
+    def _fallback(self, reason):
+        self._contour_fallback = True
+        self.fallback_count += 1
+        key = (self._context["chunk"], self._context["layer"], reason)
+        if key not in self._fallback_reported:
+            self._fallback_reported.add(key)
+            self.audit.emit("fallback", reason, level="WARNING", data={"bounded_search": True, "seeds": self.settings.ik_seeds, "intent": "rotary preferred; conventional selected after tested rotary routes failed"})
+
+    def print_segment(self, point, normal, tangent, rotary, extrusion, depth=0):
+        self.audit.set_state("pending_segment", {"point": point, "normal": normal, "tangent": tangent, "rotary": rotary, "extrusion": extrusion, "joints": self.q, "from": self.current_point, "context": self._context, "instruction_count": len(self.plan.instructions),
+            "search_state": {"field_active":self._field_active,"contour_fallback":self._contour_fallback,
+                             "retracted":self._retracted,"layer_thickness":self._layer_thickness,
+                             "target_start_normal":self._target_start_normal,"curve":self._curve,
+                             "height_profile":getattr(self,'_height_profile',None),
+                             "supported_path":None if self._supported_path is None else asdict(self._supported_path),
+                             "support_prefix_beads":self.deposition_support._bead_limit,
+                             "support_beads":len(self.support.beads),"material_spheres":len(self.world.centers),
+                             "material_geometry_spheres":self.world.material_geometry_sphere_count,
+                             "material_geometry_registered":self.world.has_material_geometry()}})
+        self.audit.emit("segment_begin", "Planning source segment", level="DEBUG", data={"point": point, "normal": normal, "tangent": tangent, "rotary_requested": rotary, "work_limit": self.settings.segment_work_limit, "time_limit": self.settings.segment_time_limit})
+        budget = {"remaining": self.settings.segment_work_limit}
+        with self.audit.deadline(self.settings.segment_time_limit, point=point, normal=normal, chunk=self._context["chunk"], layer=self._context["layer"], work_limit=self.settings.segment_work_limit):
+            return self._print_segment(point, normal, tangent, rotary, extrusion, depth, budget)
+
+    def _motion_trace(self, q, point):
+        delta = np.abs(q-self.q)
+        resolution = np.where(self.kinematics.rotary, min(2., self.settings.collision_step_deg), self.support.spacing)
+        length = np.linalg.norm(np.asarray(point)-self.current_point)
+        count = max(5, int(np.ceil(np.max(delta/resolution)))+1, int(np.ceil(length/self.support.spacing))+1)
+        if count > 4096:
+            raise PlanningError('MOTION_SAMPLE_LIMIT', 'A deposition move exceeds the motion-sampling budget.', samples=count)
+        points, normals = [], []
+        fractions = np.linspace(0, 1, count)
+        for i in range(0, count, 64):
+            self.audit.checkpoint()
+            p, n = self.kinematics.part_poses(self.q+(q-self.q)*fractions[i:i+64, None])
+            points.extend(p); normals.extend(n)
+        return np.asarray(points), np.asarray(normals)
+
+    def _affine_deposition(self,q):
+        return bool(self.kinematics.analytic_cartesian or self.kinematics.wrist_sequence) and np.array_equal(self.q[3:],q[3:])
+
+    def _deposit_trace(self, points, normals, thickness, width, affine=False):
+        geometry_complete=(self.world.material_geometry is self.support and self.world.has_material_geometry())
+        valid=np.linalg.norm(np.diff(points,axis=0),axis=1)>PATH_POSITION_EPSILON
+        if affine:
+            # Preserve the old omission of roundoff-sized trace pieces; only
+            # a complete contiguous equal-normal box union may be coalesced.
+            affine=bool(np.all(np.linalg.norm(np.diff(points,axis=0),axis=1)>PATH_POSITION_EPSILON)
+                        and np.array_equal(normals,np.broadcast_to(normals[0],normals.shape)))
+        self.world.deposit_many(points[:-1][valid],points[1:][valid],height=thickness,width=width)
+        if not affine:
+            for start,end,normal in zip(points[:-1][valid],points[1:][valid],normals[1:][valid]):
+                self.support.add(start,end,normal,thickness,width)
+        if affine:
+            # Constant rotations in a proven rigid chain make TCP(q(u)) an
+            # affine line. Equal-cross-section adjacent boxes have exactly the
+            # same union as this one box. Collision spheres remain unchanged.
+            self.support.add(points[0],points[-1],normals[0],thickness,width)
+        if geometry_complete:self.world.register_material_geometry(self.support)
+
+    def _align_clearance_pose(self,candidate,point,reference_normal=None,limit=None):
+        """Reach an endpoint's rotations at the current TCP, without material."""
+        q=candidate.pose.q.copy()
+        bed=candidate.pose.frames[self.machine.bed]
+        head=candidate.pose.frames[self.machine.tool]
+        physical=self._actual_point()
+        q[:3]=transform_points(bed,physical)-head[:3,:3]@np.asarray(self.machine.tcp)
+        if np.any(q<self.kinematics.minimum) or np.any(q>self.kinematics.maximum):return False
+        if np.allclose(q,self.q,atol=1e-10,rtol=0):return False
+        pose=self.kinematics.forward(q)
+        if not self.world.check_pose(pose,physical).clear:return False
+        normal=pose.frames[self.machine.bed][:3,:3].T@pose.up
+        if reference_normal is not None and angle(normal,reference_normal)>(self.settings.orientation_tolerance if limit is None else limit)+1e-7:
+            return False
+        route=self._travel_routes(q,physical,normal)
+        if route is None:return False
+        self._retract()
+        for index,state in enumerate(route):
+            current=self.kinematics.forward(state)
+            actual=transform_points(np.linalg.inv(current.frames[self.machine.bed]),current.tip)
+            annotation=point if index==len(route)-1 else actual
+            self._append(state,annotation,normal,'transform','transition',seconds=np.linalg.norm(actual-self.current_point)/self.settings.travel_speed)
+        self._retract(undo=True)
+        return True
+
+    def _actual_point(self):
+        pose=self.kinematics.forward(self.q)
+        return transform_points(np.linalg.inv(pose.frames[self.machine.bed]),pose.tip)
+
+    def _aligned_support(self,candidate,start,end,start_normal,end_normal):
+        """Test proposed fixed-rotation deposition BEFORE any air reorientation.
+
+        This is not an acceptance certificate: the final executed FK trace,
+        volume, collision envelope and material contact are checked again.
+        """
+        from .quality import deposition_height
+        from .instruction_shortcuts import ProofAudit
+        start=self._actual_point()
+        count=max(5,int(np.ceil(np.linalg.norm(end-start)/self.support.spacing))+1)
+        u=np.linspace(0.,1.,count)[:,None]
+        references=(1-u)*start_normal+u*end_normal
+        sizes=np.linalg.norm(references,axis=1)
+        if np.any(sizes<1e-8):return
+        references/=sizes[:,None]
+        normal=candidate.pose.frames[self.machine.bed][:3,:3].T@candidate.pose.up
+        errors=np.degrees(np.arccos(np.clip(references@normal,-1.,1.)))
+        maximum=float(errors.max());height=deposition_height(self._layer_thickness,maximum)
+        normals=np.tile(normal,(count,1));points=start+u*(end-start)
+        trial=ProofAudit(self.audit)
+        assessment=self._supported_path
+        if assessment is None or maximum>self.settings.orientation_tolerance+1e-6:
+            assessment=self.deposition_support.check_path(points,normals,height,self._context['role'],trial,
+                                               {**self._context,'assessment':'proposed_aligned_deposition'})
+        self.deposition_support.check_motion(points,normals,height,assessment,role=self._context['role'])
+
+    def _parent_clearance_direction(self,point,normal):
+        import trimesh
+        chunk=getattr(self,'_active_chunk',None)
+        if chunk is None or chunk.substrate is None:return None
+        arm=self.kinematics.components['arm'].geometry
+        center=point+normal*max(abs(arm.offset[2]-self.machine.tcp[2]),arm.height*.5)
+        local=transform_points(np.linalg.inv(chunk.to_part),center)
+        closest,_,_=trimesh.proximity.closest_point(chunk.substrate,[local])
+        toward=chunk.to_part[:3,:3]@(closest[0]-local)
+        transverse=toward-normal*np.dot(toward,normal)
+        return unit(transverse) if np.isfinite(transverse).all() and np.linalg.norm(transverse)>1e-8 else None
+
+    def _free_heading_groups(self,point,normal,tangent,mode,reference_normal=None,guided_only=False,limit=None):
+        from .wrist import solve_wrist
+        from .kinematics import Candidate
+        n=unit(normal);heading=np.asarray(tangent)-n*np.dot(n,tangent)
+        reference=n if reference_normal is None else unit(reference_normal)
+        limit=self.settings.orientation_tolerance if limit is None else limit
+        if np.linalg.norm(heading)<1e-10:return
+        heading=unit(heading);side=np.cross(n,heading)
+        targets=[]
+        transverse=self._parent_clearance_direction(point,n)
+        if transverse is not None:
+            guide=unit(np.cross(n,transverse))
+            targets.extend((guide,np.cross(n,guide),-guide,-np.cross(n,guide)))
+        if not guided_only or not targets:
+            targets.extend(np.cos(phi)*heading+np.sin(phi)*side for phi in np.arange(24)*np.pi/12)
+        for target in targets:
+            self.audit.checkpoint()
+            options=solve_wrist(self.kinematics,point,n,target,self.q,self.settings,self.audit,True,False,False)
+            accepted=[]
+            for candidate in options:
+                pose=candidate.pose;bed=pose.frames[self.machine.bed][:3,:3]
+                error=angle(pose.up,bed@reference)
+                if error>limit+1e-7 or not self.world.check_pose(pose,point).clear:continue
+                accepted.append(Candidate(pose,candidate.score,candidate.position_error,error,0.,False,True,
+                                          error>self.settings.orientation_tolerance+1e-6,candidate.endpoint_key))
+            if accepted:
+                accepted.sort(key=lambda c:c.score)
+                self.audit.emit('free_heading_candidate','Found tool-body clearance using the unconstrained heading',level='DEBUG',
+                                data={'point':point,'normal_error_degrees':accepted[0].orientation_error})
+                yield accepted,mode
+
+    def _normal_clearance_groups(self,point,normal,tangent,rotary,mode,limit=None,minimum=0.):
+        from .wrist import solve_wrist
+        from .kinematics import Candidate
+        n=unit(normal)
+        limit=self.settings.orientation_tolerance if limit is None else limit
+        if not rotary:
+            if minimum==0:yield from self._free_heading_groups(point,n,tangent,mode,limit=limit)
+            toward=self._parent_clearance_direction(point,n)
+            if toward is not None:
+                for fraction in (.25,.5,.75,1.):
+                    radius=np.deg2rad(minimum+(limit-minimum)*fraction)
+                    target=np.cos(radius)*n-np.sin(radius)*toward
+                    yield from self._free_heading_groups(point,target,tangent,mode,reference_normal=n,guided_only=True,limit=limit)
+        transverse=np.asarray(tangent)-n*np.dot(n,tangent)
+        if np.linalg.norm(transverse)<1e-10:return
+        heading=unit(transverse);side=np.cross(n,heading)
+        radii=sorted({minimum+(limit-minimum)*f for f in (.25,.5,1.)} |
+                     {r for r in (6.,12.,15.,20.,30.,45.,60.,90.,120.,150.,180.) if minimum<r<=limit})
+        for degrees in radii:
+            radius=np.deg2rad(degrees)
+            targets=[np.cos(radius)*n+np.sin(radius)*(np.cos(azimuth)*heading+np.sin(azimuth)*side)
+                     for azimuth in np.arange(8)*np.pi/4]
+            upward=np.array([0.,0.,1.])-n*n[2]
+            if np.linalg.norm(upward)>1e-8:targets.insert(0,np.cos(radius)*n+np.sin(radius)*unit(upward))
+            for target in targets:
+                self.audit.checkpoint()
+                target_heading=unit(heading-target*np.dot(heading,target))
+                options=solve_wrist(self.kinematics,point,target,target_heading,self.q,self.settings,self.audit,rotary,False,False)
+                accepted=[]
+                for candidate in options:
+                    pose=candidate.pose;bed=pose.frames[self.machine.bed][:3,:3]
+                    normal_error=angle(pose.up,bed@n)
+                    tangent_error=angle(pose.frames[self.machine.tool][:3,:3]@self.kinematics.tool_tangent,bed@heading) if rotary else 0.
+                    if normal_error>limit+1e-7 or (rotary and tangent_error>self.settings.orientation_tolerance+1e-7):continue
+                    if not self.world.check_pose(pose,point).clear:continue
+                    accepted.append(Candidate(pose,candidate.score,candidate.position_error,normal_error,tangent_error,rotary,True,
+                                              max(normal_error,tangent_error)>self.settings.orientation_tolerance+1e-6,candidate.endpoint_key))
+                if accepted:
+                    accepted.sort(key=lambda c:c.score)
+                    self.audit.emit('normal_clearance_candidate','Found endpoint clearance within the requested normal tolerance',
+                                    level='DEBUG',data={'normal_error_degrees':accepted[0].orientation_error,
+                                                      'tangent_error_degrees':accepted[0].tangent_error,'point':point})
+                    yield accepted,mode
+
+    def _deposition_candidate_groups(self, point, normal, tangent, rotary, search=None):
+        from .quality import held_translation_is_local_optimum, ideal_geometry, pose_quality, candidate_quality
+        mode = "planar_fallback" if self._contour_fallback else "rotary" if rotary or self._field_active else "conventional"
+        if (self.kinematics.wrist_sequence and self._field_active and self._curve is None
+                and self._target_start_normal is not None
+                and (not rotary or self.settings.allow_planar_fallback)):
+            from .kinematics import Candidate
+            pose=self.kinematics.forward(self.q);bed=pose.frames[self.machine.bed];head=pose.frames[self.machine.tool]
+            q=self.q.copy();q[:3]=transform_points(bed,point)-head[:3,:3]@np.asarray(self.machine.tcp)
+            if np.all(q>=self.kinematics.minimum) and np.all(q<=self.kinematics.maximum):
+                held=self.kinematics.forward(q);target=transform_points(bed,point)
+                error=angle(held.up,bed[:3,:3]@normal)
+                candidate=Candidate(held,pose_quality(self.kinematics,held,target,self.q),
+                    float(np.linalg.norm(held.tip-target)),error,0.,False,True,error>self.settings.orientation_tolerance)
+                adjusted_start=angle(pose.up,bed[:3,:3]@self._target_start_normal)>self.settings.orientation_tolerance+1e-6
+                if adjusted_start and ideal_geometry(candidate):
+                    # Zero attains the lower bound of ALL three user geometry
+                    # objectives. Try this coherent straight continuation
+                    # of an already adjusted field posture before optional
+                    # posture discovery. Initial normal alignment keeps its
+                    # ordinary preference. Source-normal angle
+                    # is a soft tie preference, never a feasibility cap.
+                    # The ordinary executed-motion checks still decide it.
+                    selected=('quality_fallback' if candidate.degraded else
+                              'planar_fallback' if rotary else mode)
+                    yield [candidate],selected
+        if search is not None and self._supported_path is None and not search.get('preferred_tried'):
+            # Known-material witnesses precede expensive unproven nominal
+            # contact when the contour's nominal substrate test has failed.
+            search['preferred_tried']=True
+            for c,selected in self._preferred_clearance_candidates(point,normal,tangent,rotary,mode,deposition=True):
+                yield [c],selected
+        compensated=None
+        if self.kinematics.wrist_sequence and (not rotary or self.settings.allow_planar_fallback):
+            from .kinematics import Candidate
+            offset=self._actual_point()-self.current_point
+            if 1e-9<np.linalg.norm(offset)<=self.settings.position_tolerance+1e-7:
+                pose=self.kinematics.forward(self.q);bed=pose.frames[self.machine.bed];head=pose.frames[self.machine.tool]
+                q=self.q.copy();q[:3]=transform_points(bed,point+offset)-head[:3,:3]@np.asarray(self.machine.tcp)
+                if np.all(q>=self.kinematics.minimum) and np.all(q<=self.kinematics.maximum):
+                    held=self.kinematics.forward(q);target=transform_points(bed,point)
+                    error=angle(held.up,bed[:3,:3]@normal)
+                    compensated=Candidate(held,pose_quality(self.kinematics,held,target,self.q),
+                        float(np.linalg.norm(held.tip-target)),error,0.,False,True,error>self.settings.orientation_tolerance)
+        from .normal_clearance import bed_arm_normal_obstruction
+        blocked=bed_arm_normal_obstruction(self.kinematics,self.world,point,normal,self.settings.orientation_tolerance)
+        if blocked:
+            self.audit.emit('normal_cone_obstruction','Proved bed/arm overlap throughout the ordinary normal cone',level='DEBUG',data=blocked)
+            from .quality import normal_quality_limit
+            from .kinematics import Candidate
+            limit=normal_quality_limit(self.settings)
+            cap_blocked=bed_arm_normal_obstruction(self.kinematics,self.world,point,normal,limit)
+            if cap_blocked:
+                self.audit.emit('quality_cone_obstruction','Proved bed/arm overlap throughout the permitted quality cone',level='DEBUG',data=cap_blocked)
+                return
+            if compensated is not None:yield [compensated],'quality_fallback'
+            if not rotary or self.settings.allow_planar_fallback:
+                pose=self.kinematics.forward(self.q);bed=pose.frames[self.machine.bed];head=pose.frames[self.machine.tool]
+                q=self.q.copy();q[:3]=transform_points(bed,point)-head[:3,:3]@np.asarray(self.machine.tcp)
+                if np.all(q>=self.kinematics.minimum) and np.all(q<=self.kinematics.maximum):
+                    held=self.kinematics.forward(q);target=transform_points(bed,point)
+                    error=angle(held.up,bed[:3,:3]@normal)
+                    candidate=Candidate(held,pose_quality(self.kinematics,held,target,self.q),
+                        float(np.linalg.norm(held.tip-target)),error,0.,False,True,True)
+                    if error<=limit+1e-7 and ideal_geometry(candidate):yield [candidate],'quality_fallback'
+            if search is not None:search['preferred_tried']=True
+            for c,selected in self._preferred_clearance_candidates(point,normal,tangent,rotary,'quality_fallback',deposition=True):
+                yield [c],selected
+            yield from self._normal_clearance_groups(point,normal,tangent,
+                rotary and not self.settings.allow_planar_fallback,'quality_fallback',
+                limit=limit,minimum=self.settings.orientation_tolerance)
+            return
+        held_candidate = None
+        if (self.settings.instruction_shortcut_version >= 4 and self.kinematics.wrist_sequence
+                and (not rotary or self.settings.allow_planar_fallback)
+                and (not self._field_active or self.settings.instruction_shortcut_version>=5)):
+            from .kinematics import Candidate
+            pose = self.kinematics.forward(self.q)
+            bed, head = pose.frames[self.machine.bed], pose.frames[self.machine.tool]
+            q = self.q.copy()
+            q[:3] = transform_points(bed, point)-head[:3,:3] @ np.asarray(self.machine.tcp)
+            tilts = [6+i for i, axis in enumerate(self.kinematics.wrist_sequence) if axis != 'Z']
+            if np.all(q[[3,4,*tilts]] == 0):
+                q[2] = point[2]-self.machine.tcp[2]
+            if np.all(q >= self.kinematics.minimum) and np.all(q <= self.kinematics.maximum):
+                held = self.kinematics.forward(q)
+                error = angle(held.up, bed[:3,:3] @ normal)
+                if np.isfinite(error):
+                    target = transform_points(bed, point)
+                    held_candidate = Candidate(held, pose_quality(self.kinematics, held, target, self.q),
+                                               float(np.linalg.norm(held.tip-target)), error, 0., False, True,
+                                               error>self.settings.orientation_tolerance)
+                    if not rotary and held_translation_is_local_optimum(self.kinematics,held_candidate,normal):
+                        yield [held_candidate], mode
+        # Motion labels cannot outrank the user's geometric/time objectives.
+        # Compare every available ordinary family, including released heading
+        # and a held upright wrist, before accepting any of their poses.
+        pooled=[(c,mode) for c in self._candidates(point,normal,tangent,rotary)]
+        pooled.extend((c,mode) for c in self._candidates(point,normal,tangent,rotary,broad=True))
+        if rotary and self.settings.allow_planar_fallback:
+            pooled.extend((c,'planar_fallback') for c in self._candidates(point,normal,tangent,False,broad=True))
+        if held_candidate is not None:
+            pooled.append((held_candidate,'quality_fallback' if held_candidate.degraded else 'planar_fallback' if rotary else mode))
+        # Equal endpoint joint times below the deposition feed floor cannot
+        # shorten this instruction. Compare transform count on those real ties.
+        feed_floor=np.linalg.norm(np.asarray(point)-self.current_point)/self.settings.print_speed
+        for c,_ in pooled:c.score=(*c.score[:3],max(c.score[3],feed_floor),c.score[4])
+        pooled.sort(key=lambda item:candidate_quality(item[0]))
+        for c,selected in pooled:
+            if ideal_geometry(c) and not c.degraded:yield [c],selected
+        if compensated is not None:yield [compensated],'quality_fallback'
+        available=[(c,selected) for c,selected in pooled if not ideal_geometry(c) or c.degraded]
+        if search is not None:search['preferred_tried']=True
+        for c,selected in self._preferred_clearance_candidates(point,normal,tangent,rotary,mode,deposition=True):yield [c],selected
+        for c,selected in sorted(available,key=lambda item:candidate_quality(item[0])):yield [c],selected
+        if self.kinematics.wrist_sequence:
+            # Heading and the ordinary fidelity cone retain priority over
+            # explicitly permitted part-normal degradation. Each yielded pose
+            # still needs an actual swept and supported deposition motion.
+            yield from self._normal_clearance_groups(point,normal,tangent,rotary,mode)
+            if rotary and self.settings.allow_planar_fallback:
+                yield from self._normal_clearance_groups(point,normal,tangent,False,'planar_fallback')
+            yield self._optional_numerical_candidates(point,normal,tangent,rotary),mode
+            from .quality import normal_quality_limit
+            constrained=rotary and not self.settings.allow_planar_fallback
+            yield from self._normal_clearance_groups(point,normal,tangent,constrained,'quality_fallback',
+                      limit=normal_quality_limit(self.settings),minimum=self.settings.orientation_tolerance)
+        else:yield self._optional_numerical_candidates(point,normal,tangent,rotary),mode
+
+    def _print_segment(self, point, normal, tangent, rotary, extrusion, depth, budget):
+        self.audit.checkpoint()
+        budget["remaining"] -= 1
+        if budget["remaining"] < 0:
+            raise PlanningError("SEGMENT_WORK_LIMIT", "Source-segment subdivision exhausted its work budget", point=point, depth=depth, work_limit=self.settings.segment_work_limit)
+        # A fallback is a decision for this contour's instruction set. Retrying
+        # the rejected tangent at every microscopic child caused the Benchy
+        # run's exponential rotary/fallback subdivision loop.
+        rotary = rotary and not self._contour_fallback
+        self.audit.set_state("current_subsegment", {"point": point, "normal": normal, "tangent": tangent, "rotary": rotary, "depth": depth, "remaining_work": budget["remaining"]})
+        start_point = self.current_point.copy()
+        deferred_split = None
+        rejected_support = None
+        from .quality import normal_quality_limit
+        quality_limit=normal_quality_limit(self.settings)
+        source_start_normal=(self._target_start_normal.copy() if self._target_start_normal is not None
+                             else np.asarray(normal).copy())
+        search_start=time.monotonic()
+        colliding_endpoints=set()
+        def source_split(mode):
+            midpoint=circle_fraction(start_point,point,.5,self._curve) if self._curve is not None else (start_point+point)/2
+            blend=source_start_normal+normal
+            middle_normal=unit(blend) if np.linalg.norm(blend)>1e-8 else normal
+            pose=self.kinematics.forward(self.q)
+            first_tangent=pose.frames[self.machine.bed][:3,:3].T@pose.frames[self.machine.tool][:3,:3]@self.kinematics.tool_tangent
+            blend=first_tangent+tangent
+            middle_tangent=unit(blend) if np.linalg.norm(blend)>1e-8 else tangent
+            return midpoint,middle_normal,middle_tangent,mode
+        forced=budget.pop('forced_options',None)
+        groups=([(forced,budget.pop('forced_mode','quality_fallback'))] if forced is not None else
+                self._deposition_candidate_groups(point, normal, tangent, rotary, budget))
+        for options, selected_mode in groups:
+            for candidate in options:
+                if deferred_split is not None and time.monotonic()-search_start>1.:break
+                q = candidate.pose.q
+                if candidate.endpoint_key is not None and candidate.endpoint_key in colliding_endpoints:
+                    self.plan.stats['equivalent_collision_rejections']=self.plan.stats.get('equivalent_collision_rejections',0)+1
+                    continue
+                if self.settings.instruction_shortcut_version>=5 and not self.world.check_pose(candidate.pose,point).clear:
+                    # Every swept route includes its endpoint. No amount of
+                    # interpolation subdivision can make a colliding endpoint
+                    # valid; reject it before inspecting the entire sweep.
+                    self.audit.emit('deposition_endpoint_rejected','Rejected colliding deposition endpoint',level='DEBUG')
+                    if candidate.endpoint_key is not None:colliding_endpoints.add(candidate.endpoint_key)
+                    continue
+                # Firmware linearly interpolates JOINTS. Check the resulting
+                # relative TCP curve, rather than assuming Cartesian linearity.
+                error = 0.0
+                samples = [] if self.settings.instruction_math else None
+                actual_start=self._actual_point()
+                end_pose=candidate.pose
+                actual_end=transform_points(np.linalg.inv(end_pose.frames[self.machine.bed]),end_pose.tip)
+                length=float(np.linalg.norm(point-start_point))
+                if length<=PATH_POSITION_EPSILON:continue
+                expected_length=circle_length(start_point,point,self._curve) if self._curve is not None else length
+                chord_minimum=float(np.linalg.norm(actual_end-actual_start))
+                if chord_minimum>1.05*expected_length+1e-10:
+                    # Every continuous executed trace is at least its endpoint
+                    # chord. Air reorientation at the same actual TCP cannot
+                    # repair this violation. Try another endpoint (including
+                    # checked bounded compensation) before spending on routes.
+                    self.plan.stats['endpoint_length_rejections']=self.plan.stats.get('endpoint_length_rejections',0)+1
+                    self.audit.emit('deposition_chord_rejected','Endpoint chord already exceeds the permitted source-motion length',
+                                    level='DEBUG',data={'minimum_length_mm':chord_minimum,'source_length_mm':expected_length})
+                    continue
+                trace = [actual_start]
+                error=max(float(np.linalg.norm(actual_start-start_point)),float(np.linalg.norm(actual_end-point)))
+                fractions = np.array([.25, .5, .75])
+                interpolated, trace_normals = self.kinematics.part_poses(self.q+(q-self.q)*fractions[:, None])
+                for t, actual in zip(fractions, interpolated):
+                    expected = (circle_fraction(start_point,point,t,self._curve) if self._curve is not None
+                                else start_point+(point-start_point)*t)
+                    deviation = float(np.linalg.norm(actual-expected))
+                    trace.append(actual)
+                    error = max(error, deviation)
+                    if samples is not None:
+                        samples.append({"u": t, "expected": expected, "tcp_part": actual, "error_mm": deviation})
+                trace.append(actual_end)
+                coarse_length = float(np.linalg.norm(np.diff(trace, axis=0), axis=1).sum())
+                length_ratio = coarse_length/max(expected_length, PATH_POSITION_EPSILON)
+                self.audit.emit("interpolation", "Checked joint interpolation against part-space segment", level="DEBUG", data={"error": error, "length_ratio": length_ratio, "depth": depth, "remaining_work": budget["remaining"]}, math={"q_start": self.q, "q_end": q, "point_start": start_point, "point_end": point, "tolerance": self.settings.chord_tolerance+self.settings.position_tolerance})
+                alignment_key=tuple(np.round(np.r_[start_point,q[3:]],8))
+                if (self.settings.instruction_shortcut_version>=5 and self.kinematics.wrist_sequence
+                        and (length_ratio>1.05 or error>self.settings.chord_tolerance+self.settings.position_tolerance)
+                        and alignment_key not in budget.setdefault('alignment_trials',set())):
+                    if self._curve is None:
+                        try:self._aligned_support(candidate,start_point,actual_end,source_start_normal,np.asarray(normal))
+                        except PlanningError as exc:
+                            if exc.code not in ('UNSUPPORTED_MOTION','UNSUPPORTED_DEPOSITION'):raise
+                            rejected_support=exc
+                            self.audit.emit('alignment_support_rejected','Rejected unsupported aligned deposition before moving the printer',level='DEBUG')
+                            # A fixed-normal line lacking contact does not
+                            # exclude a supported varying-normal joint path.
+                            if depth<12 and deferred_split is None:deferred_split=source_split(selected_mode)
+                            continue
+                    budget['alignment_trials'].add(alignment_key)
+                    try:
+                        with self.audit.rotary_search_deadline():
+                            aligned=self._align_clearance_pose(candidate,start_point,source_start_normal,quality_limit)
+                    except PlanningError as exc:
+                        if exc.code!='SEGMENT_TIME_LIMIT':raise
+                        self.audit.checkpoint();aligned=False
+                    if aligned:
+                        if selected_mode=='planar_fallback' and not self._contour_fallback:
+                            self._fallback('Reoriented without extrusion for a checked clearance pose')
+                        self.audit.emit('clearance_alignment','Reoriented at the previous deposition point using a collision-checked travel route',
+                                        data={'point':start_point,'normal_error_degrees':candidate.orientation_error})
+                        # Arrival changed the current rotations, not the goal.
+                        # Revalidate this same proposed endpoint from the new
+                        # pose rather than abandon it and restart pose search.
+                        budget['forced_options']=[candidate]
+                        budget['forced_mode']=selected_mode
+                        return self._print_segment(point,normal,tangent,rotary,extrusion,depth,budget)
+                if length_ratio > 1.05 and rotary and selected_mode == "rotary" and not budget.get('aligned'):
+                    start_pose = self.kinematics.forward(self.q)
+                    start_normal = start_pose.frames[self.machine.bed][:3, :3].T @ start_pose.up
+                    if angle(start_normal, normal) < .001:
+                        budget['aligned'] = True
+                        reserve_fallback = self.settings.allow_planar_fallback and self._verify_prefix is None
+                        try:
+                            if reserve_fallback:
+                                with self.audit.rotary_search_deadline():
+                                    self.travel_to(start_point, start_normal, tangent, True)
+                            else:
+                                self.travel_to(start_point, start_normal, tangent, True)
+                        except PlanningError as exc:
+                            if exc.code == "SEGMENT_TIME_LIMIT" and reserve_fallback:
+                                self.audit.checkpoint()
+                                self._fallback("Rotary alignment reached its search limit. Trying conventional motion.")
+                                return self._print_segment(point, normal, tangent, False, extrusion, depth, budget)
+                            if exc.code not in ('NO_ARRIVAL_ROUTE', 'BUILD_DIRECTION_UNREACHABLE'):
+                                raise
+                        else:
+                            self.audit.emit('rotary_alignment', 'Aligned rotary axes without extrusion before a short deposition move',
+                                            data={'previous_motion_length_ratio': length_ratio, 'point': start_point})
+                            return self._print_segment(point, normal, tangent, rotary, extrusion, depth, budget)
+                geometric_limit=(max(0.,self.settings.chord_tolerance-self._curve['fit_error_mm'])
+                                 if self._curve is not None else self.settings.chord_tolerance+self.settings.position_tolerance)
+                actual_points=actual_normals=None
+                if self._curve is not None and error<=geometric_limit:
+                    actual_points,actual_normals=self._motion_trace(q,point)
+                    expected_points=np.asarray([circle_fraction(start_point,point,u,self._curve)
+                                               for u in np.linspace(0,1,len(actual_points))])
+                    error=max(error,float(np.linalg.norm(actual_points-expected_points,axis=1).max()))
+                if error > geometric_limit or length_ratio > 1.05:
+                    if depth >= 12:
+                        continue
+                    midpoint = circle_fraction(start_point,point,.5,self._curve) if self._curve is not None else (start_point+point)/2
+                    start_pose = self.kinematics.forward(self.q)
+                    start_normal = source_start_normal
+                    blend = start_normal+normal
+                    middle_normal = unit(blend) if np.linalg.norm(blend) > 1e-8 else normal
+                    start_tangent = start_pose.frames[self.machine.bed][:3, :3].T @ start_pose.frames[self.machine.tool][:3, :3] @ self.kinematics.tool_tangent
+                    tangent_blend = start_tangent+tangent
+                    middle_tangent = unit(tangent_blend) if np.linalg.norm(tangent_blend) > 1e-8 else tangent
+                    if self.settings.instruction_shortcut_version >= 5:
+                        # Endpoint quality alone does not make its joint-space
+                        # interpolation viable. Exhaust direct alternatives
+                        # before committing partial material to a split tree.
+                        if deferred_split is None:
+                            deferred_split = (midpoint, middle_normal, middle_tangent, selected_mode)
+                        continue
+                    if selected_mode == "planar_fallback" and not self._contour_fallback:
+                        self._fallback("Subdividing the segment with conventional motion after rotary search")
+                    self._print_segment(midpoint, middle_normal, middle_tangent, rotary, extrusion/2, depth+1, budget)
+                    self._print_segment(point, normal, tangent, rotary, extrusion/2, depth+1, budget)
+                    return
+                contact=(lambda u:circle_fraction(start_point,point,u,self._curve)) if self._curve is not None else np.array([start_point,point])
+                sweep = self.world.sweep(self.q, q, contact)
+                if not sweep.clear:
+                    continue
+                if actual_points is None:actual_points, actual_normals = self._motion_trace(q, point)
+                count = len(actual_points)
+                u=np.linspace(0.,1.,count)[:,None]
+                reference_normals=(1-u)*source_start_normal+u*np.asarray(normal)
+                sizes=np.linalg.norm(reference_normals,axis=1)
+                if np.any(sizes<1e-8):continue
+                reference_normals/=sizes[:,None]
+                deviations=np.degrees(np.arccos(np.clip(np.einsum('ij,ij->i',actual_normals,reference_normals),-1.,1.)))
+                maximum_normal_error=float(deviations.max())
+                if maximum_normal_error>quality_limit+1e-6:continue
+                degraded=maximum_normal_error>self.settings.orientation_tolerance+1e-6
+                # Preserve the intended layer-normal advance while tilting a
+                # bead. Filament volume stays unchanged; width follows V/Lh.
+                from .quality import deposition_height
+                bead_height=deposition_height(self._layer_thickness,maximum_normal_error) if degraded else self._layer_thickness
+                motion_length = float(np.linalg.norm(np.diff(actual_points, axis=0), axis=1).sum())
+                if motion_length <= PATH_POSITION_EPSILON:
+                    continue
+                corrected_extrusion = extrusion*motion_length/expected_length
+                try:
+                    support_assessment=self._supported_path
+                    if support_assessment is None or degraded:
+                        from .instruction_shortcuts import ProofAudit
+                        trial_audit=ProofAudit(self.audit) if self.settings.instruction_shortcut_version>=5 else self.audit
+                        support_assessment = self.deposition_support.check_path(actual_points, actual_normals, bead_height,
+                                                self._context['role'], trial_audit,
+                                                {**self._context,'contour':self._path_index,'assessment':'commanded_joint_motion'})
+                    self.deposition_support.check_motion(actual_points, actual_normals, bead_height, support_assessment,
+                                              role=self._context['role'], audit=(None if self.settings.instruction_shortcut_version>=5 else self.audit),
+                                              context=self._context, contour=self._path_index)
+                except PlanningError as exc:
+                    if self.settings.instruction_shortcut_version<5 or exc.code not in ('UNSUPPORTED_MOTION','UNSUPPORTED_DEPOSITION'):raise
+                    rejected_support=exc
+                    self.audit.emit('motion_support_rejected','Rejected a joint-motion candidate without material contact',
+                                    level='DEBUG',data={'depth':depth,'point':point,'unsupported_samples':exc.details.get('unsupported_samples')})
+                    if deferred_split is None and depth<12:
+                        midpoint=circle_fraction(start_point,point,.5,self._curve) if self._curve is not None else (start_point+point)/2
+                        start_pose=self.kinematics.forward(self.q)
+                        start_normal=source_start_normal
+                        blend=start_normal+normal
+                        middle_normal=unit(blend) if np.linalg.norm(blend)>1e-8 else normal
+                        start_tangent=start_pose.frames[self.machine.bed][:3,:3].T@start_pose.frames[self.machine.tool][:3,:3]@self.kinematics.tool_tangent
+                        blend=start_tangent+tangent
+                        middle_tangent=unit(blend) if np.linalg.norm(blend)>1e-8 else tangent
+                        deferred_split=(midpoint,middle_normal,middle_tangent,selected_mode)
+                    continue
+                if selected_mode == "planar_fallback" and not self._contour_fallback:
+                    self._fallback("Selected a checked free-heading motion by geometric, time and transformation costs")
+                affine=self._affine_deposition(q)
+                with self.audit.transaction():
+                    decision = None
+                    if self.settings.instruction_math:
+                        decision = self._selection_math(candidate)
+                        decision.update(interpolation_equation="max(norm(TCP_part(q(u)) - circle(u))) over motion trace" if self._curve is not None else "max(norm(TCP_part(q(u)) - lerp(start, end, u))) for u = 0.25, 0.5, 0.75",
+                                        interpolation_error_mm=error, interpolation_limit_mm=geometric_limit,
+                                        interpolation_samples=samples, collision_sweep_passed=True,
+                                        collision_samples=sweep.samples, subdivision_depth=depth)
+                        decision.update(deposition_support_passed=True, support_samples=count,
+                                        layer_thickness_mm=bead_height,maximum_normal_error_degrees=maximum_normal_error,
+                                        extrusion_equation='E_command = E_source * executed_arc_length / source_arc_length' if self._curve is not None else 'E_command = E_source * executed_arc_length / endpoint_chord_length',
+                                        source_arc_length_mm=expected_length if self._curve is not None else None,
+                                        executed_arc_length_mm=motion_length, endpoint_chord_length_mm=length,
+                                        source_filament_mm=extrusion, commanded_filament_mm=corrected_extrusion)
+                    self._append(q, point, normal, "extrude", selected_mode, corrected_extrusion, motion_length/self.settings.print_speed, decision=decision,bead_height=float(bead_height))
+                    volume = corrected_extrusion*np.pi*(self.machine.filament_diameter/2)**2
+                    width = volume/(motion_length*bead_height)
+                    self._deposit_trace(actual_points, actual_normals, bead_height, width,affine)
+                    self._path_beads.append([len(self.plan.instructions)-1, bead_height, width])
+                    self._target_start_normal=np.asarray(normal).copy()
+                    if degraded:
+                        quality=self.plan.stats.setdefault('quality_degradation',{'segments':0,'maximum_degrees':0.,
+                                      'limit_degrees':None,'posture_policy':'unrestricted'})
+                        quality['segments']+=1;quality['maximum_degrees']=max(quality['maximum_degrees'],maximum_normal_error)
+                        key=(self._context['chunk'],self._context['layer'])
+                        if key not in self._quality_reported:
+                            self._quality_reported.add(key)
+                            self.audit.emit('quality_degradation','Accepted checked print-normal adjustment; posture quantities remain soft objectives',
+                                        level='WARNING',data={'maximum_degrees':maximum_normal_error,'limit_degrees':None,
+                                              'posture_policy':'unrestricted','bead_height_mm':bead_height})
+                return
+            # Reserve time for the actual subdivision proposal. Previously
+            # generating further pose families could consume the entire parent
+            # deadline before an already recorded split was ever attempted.
+            if deferred_split is not None and time.monotonic()-search_start>1.:break
+        if depth==0 and not budget.get('preferred_tried'):
+            # A provisional split must not starve the independent contact-pose
+            # family. Try that family once at the original edge before any
+            # material is committed to recursive children or displaced goals.
+            budget['preferred_tried']=True
+            pairs=self._preferred_clearance_candidates(point,normal,tangent,rotary,'quality_fallback',deposition=True)
+            if pairs:
+                budget['forced_options']=[candidate for candidate,_ in pairs]
+                self.audit.emit('contact_clearance','Trying supported contact poses before source subdivision',
+                                data={'candidates':len(pairs),'source_target_unchanged':True})
+                return self._print_segment(point,normal,tangent,rotary,extrusion,depth,budget)
+        if depth==0 and not budget.get('spatial_attempted'):
+            budget['spatial_attempted']=True
+            options=self._spatial_contact_candidates(np.asarray(point),np.asarray(normal),np.asarray(tangent),source_start_normal)
+            if options:
+                budget['forced_options']=options
+                budget['alignment_trials']=set()
+                self.audit.emit('position_clearance','Trying checked access within the existing TCP positional fidelity',
+                                data={'position_error_mm':options[0].position_error})
+                return self._print_segment(point,normal,tangent,rotary,extrusion,depth,budget)
+        if deferred_split is not None:
+            midpoint, middle_normal, middle_tangent, selected_mode = deferred_split
+            self.audit.emit('deferred_subdivision', 'Direct pose alternatives exhausted; subdividing the source segment',
+                            level='DEBUG', data={'depth':depth,'point':point})
+            if selected_mode == 'planar_fallback' and not self._contour_fallback:
+                self._fallback('Subdividing the segment with conventional motion after rotary search')
+            self._print_segment(midpoint, middle_normal, middle_tangent, rotary, extrusion/2, depth+1, budget)
+            self._print_segment(point, normal, tangent, rotary, extrusion/2, depth+1, budget)
+            return
+        if rejected_support is not None:raise rejected_support
+        raise PlanningError("NO_DEPOSITION_ROUTE", "No feasible deposition route found; completed instructions remain in the diagnostic replay, but export is blocked", point=point, normal=normal, chunk=self._context["chunk"], layer=self._context["layer"], depth=depth)
+
+    @property
+    def deposition_support(self):
+        return self.support if self._path_support is None else self._path_support
+
+    def _plan_path(self, chunk, path, mapped, material_area, path_index):
+        previous=self._path_support
+        if previous is None:self._path_support=self.support.frozen()
+        try:return self._plan_path_impl(chunk,path,mapped,material_area,path_index)
+        finally:self._path_support=previous
+
+    def _plan_path_impl(self, chunk, path, mapped, material_area, path_index):
+        self._active_chunk=chunk
+        self._path_beads = []
+        self._context.update(layer=path.layer, role=path.role)
+        self._path_index = path_index
+        self._curve=None
+        if path.arc is not None:
+            self._curve={**path.arc,'center':transform_points(chunk.to_part,path.arc['center']),
+                         'normal':chunk.to_part[:3,2].copy()}
+        scales = mapped.volume_scales
+        arrays = (mapped.points, mapped.normals, mapped.source_points, path.points)
+        if (any(a.ndim != 2 or a.shape[1] != 3 or not np.isfinite(a).all() for a in arrays)
+                or mapped.normals.shape != mapped.points.shape or mapped.source_points.shape != mapped.points.shape
+                or scales.shape != (len(mapped.points),) or not np.isfinite(scales).all() or np.any(scales <= 0)):
+            raise PlanningError("INVALID_MAPPED_PATH", "Path positions, normals or volume scales are invalid", role=path.role)
+        thickness = self.settings.layer_height if path.thickness is None else path.thickness
+        if not np.isfinite(thickness) or thickness <= 0:
+            raise PlanningError("INVALID_PATH_THICKNESS", "A deposition path has invalid layer thickness", thickness=thickness)
+        if path.arc is None and mapped.thickness_scales is not None:
+            if (mapped.thickness_scales.shape != (len(mapped.points),)
+                    or not np.isfinite(mapped.thickness_scales).all() or np.any(mapped.thickness_scales<=0)):
+                raise PlanningError('INVALID_PATH_THICKNESS','Mapped physical layer heights are invalid')
+            from .field import compact_mapped_roundoff
+            mapped=compact_mapped_roundoff(mapped,thickness,self.audit)
+            scales=mapped.volume_scales
+        points = transform_points(chunk.to_part, mapped.points)
+        normals = mapped.normals @ chunk.to_part[:3, :3].T
+
+        original_lengths = np.linalg.norm(np.diff(path.points, axis=0), axis=1)
+        source_lengths = (np.asarray([circle_length(a,b,self._curve) for a,b in zip(points[:-1],points[1:])])
+                          if self._curve is not None else np.linalg.norm(np.diff(mapped.source_points, axis=0), axis=1))
+        edges = np.diff(points, axis=0)
+        lengths = np.linalg.norm(edges, axis=1)
+        cumulative = np.r_[0, np.cumsum(original_lengths)]
+        source_distance = np.r_[0, np.cumsum(source_lengths)]
+        filament_per_mm = thickness*self.settings.line_width/material_area
+        if path.widths is not None:
+            if (path.extrusion is not None or path.arc is not None or path.widths.shape!=(len(path.points)-1,)
+                    or not np.isfinite(path.widths).all() or np.any(path.widths<=0) or np.any(path.widths>self.settings.line_width+1e-10)):
+                raise PlanningError('INVALID_PATH_WIDTHS','Variable bead widths are invalid or conflict with explicit extrusion')
+            cumulative_area=np.r_[0.,np.cumsum(original_lengths*path.widths)]
+            amounts=np.diff(np.interp(source_distance,cumulative,cumulative_area))*thickness/material_area
+        elif path.extrusion is not None:
+            if (path.extrusion.shape != (len(path.points),) or not len(path.extrusion)
+                    or not np.isfinite(path.extrusion).all() or np.any(path.extrusion < 0) or path.extrusion[0] != 0
+                    or np.any((original_lengths == 0) & (path.extrusion[1:] > 0))):
+                raise PlanningError("INVALID_PATH_EXTRUSION", "External extrusion does not correspond to the source path")
+            external_e = np.interp(source_distance, cumulative, np.cumsum(path.extrusion))
+            amounts = np.diff(external_e)
+        else:
+            amounts = source_lengths*filament_per_mm
+        # ADAPTED from main.ipynb cell 17, lines 60-72 and 246-251:
+        # volume-ratio extrusion correction.
+        base_amounts = amounts
+        volume_multiplier = scales[:-1]*0.5+scales[1:]*0.5
+        amounts = base_amounts*volume_multiplier
+        if (not np.isfinite(lengths).all() or not np.isfinite(normals).all() or not np.isfinite(source_distance).all()
+                or not np.isfinite(cumulative).all() or not np.isfinite(amounts).all()):
+            raise PlanningError("INVALID_MAPPED_PATH", "Path lengths or extrusion exceed the numerical range", role=path.role)
+
+        from .path_roundoff import conserve_roundoff
+        usable,amounts,roundoff_transfers=conserve_roundoff(lengths,source_lengths,amounts,filament_per_mm,
+                                                           self.settings,path.role,self.audit)
+        ends = np.flatnonzero(usable)+1
+        if not len(ends):
+            if cumulative[-1]>PATH_POSITION_EPSILON:
+                raise PlanningError('MAPPED_PATH_COLLAPSE','Mapping collapsed a meaningful original source path',
+                                    source_length_mm=float(cumulative[-1]),role=path.role)
+            return False
+        invalid_extrusion = usable & (amounts <= 0)
+        if np.any(invalid_extrusion):
+            raise PlanningError("INVALID_PATH_EXTRUSION", "A deposition move has no positive extrusion", role=path.role,
+                                segments=np.flatnonzero(invalid_extrusion))
+        if np.any(np.max(np.abs(normals), axis=1) < 1e-12):
+            raise PlanningError("INVALID_PATH_NORMAL", "A mapped deposition path has an undefined build normal", role=path.role)
+
+        physical_heights = thickness
+        if mapped.thickness_scales is not None:
+            physical_heights = thickness*mapped.thickness_scales
+            if (physical_heights.shape != (len(points),) or not np.isfinite(physical_heights).all()
+                    or np.any(physical_heights<=0)):
+                raise PlanningError('INVALID_PATH_THICKNESS','Mapped physical layer heights are invalid')
+        self._layer_thickness = thickness
+
+        intent = local_intent(points.mean(axis=0), self.settings)
+        classification = classify_contour(path.points, intent, self.settings.chord_tolerance, self.settings.smoothing, self.settings.smoothing_length)
+        # A nonplanar build normal is also curvature evidence
+        # when the top-view boundary happens to be rectangular.
+        # Even a gentle field can command real rotary axes.
+        # A three-degree variation threshold hid those
+        # motions as conventional in the previous preview.
+        varying_field = float(np.linalg.norm(mapped.normals-[0., 0., 1.], axis=1).max()) > 1e-5
+        # XY curvature uses tangent-following rotary motion.
+        # XZ/YZ curvature is already expressed by the field
+        # normals: forcing tangent following on its square
+        # cross-section would introduce artificial yaw flips.
+        rotary = (classification.curved or path.arc is not None) and path.role in ("wall", "external")
+        self._field_active = varying_field
+        if intent == "faceted":
+            rotary = False
+        if (rotary and path.arc is None and self.settings.smoothing and self.settings.intent!='faceted'
+                and mapped.thickness_scales is None
+                and not self.settings.intent_regions and path.extrusion is None and path.widths is None
+                and (self.kinematics.analytic_cartesian or self.kinematics.wrist_sequence)
+                and np.array_equal(path.points,mapped.points) and np.array_equal(mapped.source_points,path.points)
+                and np.array_equal(scales,np.ones(len(scales)))
+                and np.array_equal(mapped.normals,np.tile([0.,0.,1.],(len(scales),1)))
+                and len(classification.segment_rotary) and classification.segment_rotary.all()):
+            fitted=fit_circle(path.points,min(self.settings.chord_tolerance*.6,self.settings.line_width*.1),
+                              max_chord_error=self.settings.chord_tolerance*.2)
+            if fitted is not None:
+                anchors,arc=fitted
+                self.audit.emit('circle_path','Fitted a smooth circular contour within the geometry tolerance',
+                                data=arc,math={'command_fidelity':'fit error + executed arc error <= chord tolerance',
+                                'normal':'constant local Z; identity inverse map and unit volume scale'})
+                compact_path=replace(path,points=anchors,arc=arc)
+                compact_map=replace(mapped,points=anchors,normals=np.tile([0.,0.,1.],(len(anchors),1)),
+                                    source_points=anchors,volume_scales=np.ones(len(anchors)))
+                return self._plan_path(chunk,compact_path,compact_map,material_area,path_index)
+        # Resampling a straight affine path does not add fidelity. Retain every
+        # actual corner and limit this proof to stock rigid kinematics, identity
+        # geometry/volume, constant local normals and conventional strategy.
+        # Fields, external variable flow, explicit intent regions and rotary
+        # contours keep their original samples.
+        if ((self.kinematics.analytic_cartesian or
+             (self.settings.instruction_shortcut_version >= 4 and self.kinematics.wrist_sequence))
+                and not rotary and not varying_field and mapped.thickness_scales is None
+                and self.settings.intent!='curved' and not self.settings.intent_regions
+                and path.role in ('solid','infill','wall') and path.extrusion is None and path.widths is None
+                and len(path.points)==len(mapped.points) and len(path.points)>2
+                and np.array_equal(path.points,mapped.points)
+                and np.array_equal(mapped.source_points,path.points)
+                and np.array_equal(scales,np.ones(len(scales)))
+                and np.array_equal(mapped.normals,np.tile([0.,0.,1.],(len(scales),1)))
+                and np.all(original_lengths>PATH_POSITION_EPSILON)):
+            keep=[0]
+            for index in range(1,len(points)-1):
+                before=path.points[index]-path.points[keep[-1]]
+                after=path.points[index+1]-path.points[index]
+                if np.dot(before,after)>0 and np.linalg.norm(np.cross(before,after))<=1e-10*min(np.linalg.norm(before),np.linalg.norm(after)):
+                    continue
+                keep.append(index)
+            keep.append(len(points)-1)
+            if len(keep)<len(points):
+                valid=True
+                for left,right in zip(keep[:-1],keep[1:]):
+                    direction=path.points[right]-path.points[left]
+                    delta=path.points[left:right+1]-path.points[left]
+                    u=delta@direction/np.dot(direction,direction)
+                    error=np.linalg.norm(delta-u[:,None]*direction,axis=1)
+                    valid &= bool(np.max(error)<=1e-9 and np.all(np.diff(u)>=0))
+                if valid:
+                    indices=np.asarray(keep)
+                    if path.role=='wall' and classify_contour(path.points[indices],intent,self.settings.chord_tolerance,
+                            self.settings.smoothing,self.settings.smoothing_length).curved:
+                        indices=np.arange(len(points))
+                    if len(indices)==len(points):valid=False
+                if valid:
+                    self.audit.emit('affine_path','Coalesced redundant straight conventional samples',
+                        data={'original_points':len(points),'retained_points':len(indices),'maximum_deviation_mm':1e-9},
+                        math={'proof':'identity inverse map; unit volume scales; constant normal; no variable extrusion; collinear monotone subpaths; stock rigid kinematics. Firmware sweep and support checks still run.'})
+                    compact_path=replace(path,points=path.points[indices])
+                    compact_map=replace(mapped,points=mapped.points[indices],normals=mapped.normals[indices],
+                                        source_points=mapped.source_points[indices],volume_scales=scales[indices])
+                    return self._plan_path(chunk,compact_path,compact_map,material_area,path_index)
+        # Validate the FINAL geometry once. Exact straight-path compaction and
+        # tolerance-bounded circle proposals above recurse with their actual
+        # paths; checking the discarded intermediate representation as well
+        # doubled support work. Executed FK support remains checked below.
+        support_points,support_normals=points,normals
+        if self._curve is not None:
+            support_points=[]
+            for a,b in zip(points[:-1],points[1:]):
+                count=max(2,int(np.ceil(circle_length(a,b,self._curve)/self.support.spacing)))
+                support_points.extend(circle_fraction(a,b,u,self._curve) for u in np.linspace(0,1,count+1))
+            support_points=np.asarray(support_points);support_normals=np.tile(self._curve['normal'],(len(support_points),1))
+        # Nominal field normals are a proposal, not an admissibility cap.
+        # A nominal underside without contact must not veto every other tool
+        # orientation before the actual-motion contact checks can evaluate it.
+        # Each executed segment still calls check_path/check_motion below.
+        from .instruction_shortcuts import ProofAudit
+        try:
+            self._supported_path = self.deposition_support.check_path(support_points, support_normals, physical_heights, path.role, ProofAudit(self.audit),
+                                                           {"chunk": chunk.id, "layer": path.layer, "contour": path_index})
+        except PlanningError as exc:
+            if exc.code!='UNSUPPORTED_DEPOSITION':raise
+            self._supported_path=None
+            self.audit.emit('nominal_support_declined','Nominal layer normal lacks contact; actual posture candidates still require checked material support',
+                            level='DEBUG',data={'code':exc.code,'unsupported_samples':exc.details.get('unsupported_samples')})
+        self.audit.emit("classify", f"{path.role}: {'rotary' if rotary or varying_field else 'conventional'} · {classification.reason}", data={"curved": rotary or varying_field, "tangent_following": rotary, "confidence": classification.confidence, "intent": intent, "varying_field": varying_field, "role": path.role, "evidence": classification.evidence}, math={"turn_angles_degrees": classification.turns, "segment_rotary": classification.segment_rotary, "points": points, "normals": normals}, visual={"contour": points, "mode": "rotary" if rotary or varying_field else "conventional", "chunk": chunk.id, "layer": path.layer, "role": path.role})
+        start = ends[0]-1
+        tangent = (unit(np.cross(self._curve['normal'],points[start]-self._curve['center']))*self._curve['direction']
+                   if self._curve is not None else edges[start]/lengths[start])
+        strategies = []
+        for index in ends:
+            point_intent = local_intent(points[index], self.settings)
+            selected = rotary if point_intent == "auto" else point_intent == "curved"
+            if selected and point_intent == "auto" and len(classification.segment_rotary) and path.arc is None:
+                distance = (source_distance[index-1]+source_distance[index])*.5
+                source_index = min(len(classification.segment_rotary)-1, int(np.searchsorted(cumulative[1:], distance, side="right")))
+                selected = bool(classification.segment_rotary[source_index])
+            strategies.append(selected)
+        strategies = np.asarray(strategies, dtype=bool)
+
+        def run_lookahead(position):
+            if not strategies[position]:
+                return None
+            changes = np.flatnonzero(~strategies[position:])
+            stop = position+int(changes[0]) if len(changes) else len(ends)
+            run = ends[position:stop]
+            if len(run) <= 3:
+                return None
+            indices = run[np.linspace(0, len(run)-1, min(12, len(run))).astype(int)]
+            return [(points[j], normals[j],unit(np.cross(self._curve['normal'],points[j]-self._curve['center']))*self._curve['direction']
+                    if self._curve is not None else edges[j-1]/lengths[j-1]) for j in indices]
+
+        with self.audit.deadline(self.settings.arrival_time_limit, chunk=chunk.id, layer=path.layer, contour=path_index, operation="arrival"):
+            self.travel_to(points[start], normals[start], tangent, bool(strategies[0]), run_lookahead(0))
+        for position, index in enumerate(ends):
+            i = int(index)
+            # This source edge belongs to this prepared contour. A previous
+            # contour/chunk (or the other side of a zero-length field marker)
+            # must never supply its intended start normal.
+            self._target_start_normal=np.asarray(normals[i-1]).copy()
+            if mapped.thickness_scales is not None:
+                self._layer_thickness = float((physical_heights[i-1]+physical_heights[i])*.5)
+            with self.audit.scope(instruction=len(self.plan.instructions), point=i, evaluation="pose_and_collision"):
+                tangent = (unit(np.cross(self._curve['normal'],points[i]-self._curve['center']))*self._curve['direction']
+                           if self._curve is not None else edges[i-1]/lengths[i-1])
+                point_rotary = bool(strategies[position])
+                if position and point_rotary != strategies[position-1]:
+                    # Straight sections release the tangent constraint. Their
+                    # turns must not consume the next curved run's winding.
+                    # Retain bounded fallback only within one coherent run.
+                    self._contour_fallback = False
+                    if point_rotary:
+                        with self.audit.deadline(self.settings.arrival_time_limit, chunk=chunk.id, layer=path.layer, contour=path_index, operation="rotary_run_arrival"):
+                            self.travel_to(points[i-1], normals[i-1], tangent, True, run_lookahead(position))
+                if self.settings.instruction_math:
+                    self._source_calculation = {
+                        "equations": ["E_base = integral(width ds)*layer_thickness/A_filament" if path.widths is not None else "E_base = source_length*layer_thickness*line_width/A_filament" if path.extrusion is None else "E_base = interpolated cumulative source E(end) - E(start)",
+                                      "E_mapped = E_base*(J_volume_start + J_volume_end)/2",
+                                      "E_subsegment = E_mapped/2^subdivision_depth; E_command = E_subsegment*executed_arc_length/source_arc_length" if self._curve is not None else "E_subsegment = E_mapped/2^subdivision_depth; E_command = E_subsegment*executed_arc_length/endpoint_chord_length"],
+                        "source_points": mapped.source_points[i-1:i+1], "source_length_mm": source_lengths[i-1],
+                        "thickness_mm": thickness, "width_mm": self.settings.line_width, "base_filament_mm": base_amounts[i-1],
+                        "variable_source_widths_mm":path.widths,
+                        "volume_scales": scales[i-1:i+1], "mapped_filament_mm": amounts[i-1],
+                        "received_roundoff_filament":roundoff_transfers.get(i-1,[]),
+                    }
+                try:
+                    if mapped.thickness_scales is not None and self._curve is None:
+                        from .height_profile import print_height_profile
+                        print_height_profile(self,points[i-1],points[i],normals[i-1],normals[i],tangent,
+                                             point_rotary,float(amounts[i-1]),physical_heights[i-1:i+1],scales[i-1:i+1],thickness)
+                    else:
+                        self.print_segment(points[i], normals[i], tangent, point_rotary, float(amounts[i-1]))
+                finally:
+                    self._source_calculation = None
+        return True
+
+    def _restore_prefix(self, resume):
+        from .instruction_blocks import recipe
+        complete_geometry=(self.world.material_geometry is self.support and self.world.has_material_geometry())
+        bulk=self.settings.instruction_shortcut_version>=5
+        initial_material=len(self.world.centers)
+        if bulk:
+            self.world.record_deposits=False
+            self.support.bulk_loading=True
+        for index, instruction in enumerate(resume.instructions):
+            self.audit.checkpoint()
+            if instruction.kind=='extrude' and instruction.bead_height is None:
+                instruction=replace(instruction,bead_height=float(resume.beads[index][0]))
+            q = np.asarray(instruction.joints, dtype=float)
+            point = np.asarray(instruction.point, dtype=float)
+            numbers = [*q, *point, *instruction.normal, instruction.seconds, instruction.extrusion]
+            if q.shape != self.q.shape or point.shape != (3,) or not np.isfinite(numbers).all() or instruction.seconds <= 0:
+                raise PlanningError("RESUME_INSTRUCTION", "Invalid instruction in the saved prefix", instruction=index+1)
+            self.kinematics.check_limits(q)
+            self.plan.instructions.append(instruction)
+            if not bulk:
+                record = {"index": index, "instruction": asdict(instruction)}
+                self.audit.emit("instruction", f"Recovered {instruction.kind}", data=record, visual=record)
+            if instruction.kind == "extrude":
+                # Rebuild the exact deposited sphere occupancy from accepted
+                # moves. Retractions and travel never create material.
+                points, normals = self._motion_trace(q, point)
+                # Checkpoints from before support validation are reproduced
+                # through the ordinary planner instead of taking this shortcut.
+                thickness, width = resume.beads[index]
+                self._deposit_trace(points, normals, thickness, width,self._affine_deposition(q))
+            if instruction.kind in ("retract", "unretract"):
+                self._retracted = instruction.kind == "retract"
+            self.q, self.current_point = q, point
+            if instruction.kind=='extrude':self._target_start_normal=np.asarray(instruction.normal).copy()
+            if bulk and ((index+1)%2048==0 or index+1==len(resume.instructions)):
+                first=(index//2048)*2048
+                self.audit.emit('instruction_cycle','Recovered accepted instruction block',
+                                data={'start_index':first,'count':index+1-first,'block':recipe(self.plan.instructions[first:index+1])})
+                self.audit.emit('resume_progress',f'Restored {index+1:,}/{len(resume.instructions):,} accepted commands',
+                                data={'instructions':index+1,'total':len(resume.instructions)})
+        if bulk:
+            self.support.finish_bulk_load()
+            if complete_geometry:self.world.register_material_geometry(self.support)
+            self.world.record_deposits=True
+            if len(self.world.centers)>initial_material:
+                self.audit.record_material(self.world._deposit_index,{'kind':'recovered_occupancy',
+                    'centers':np.asarray(self.world.centers[initial_material:]),'radii':np.asarray(self.world.radii[initial_material:])})
+                self.world._deposit_index+=1
+        self.fallback_count = resume.checkpoint["fallbacks"]
+        if resume.checkpoint.get('quality_degradation'):
+            quality=dict(resume.checkpoint['quality_degradation'])
+            if quality.get('limit_degrees') is not None:
+                quality['prefix_limit_degrees']=quality.get('limit_degrees')
+            quality.update(limit_degrees=None,override=False,posture_policy='unrestricted')
+            self.plan.stats['quality_degradation']=quality
+        self.audit.set_state("planner", {"joints": self.q, "point": self.current_point, "context": self._context,
+                                        "retracted": self._retracted, "instruction_count": len(self.plan.instructions)})
+        self.audit.emit("resume", "Restored the saved pose and deposited material at a verified path boundary",
+                        data={"instructions": len(self.plan.instructions), "checkpoint": resume.checkpoint})
+
+    def run(self, selected_chunks=None, chunks=None, resume=None, output=None):
+        try:
+            return self._run(selected_chunks, chunks, resume, output)
+        except PlanningError as exc:
+            preparation_failure = exc.code.startswith(("FIELD_","GAP_")) or exc.code=='MAPPING_TOLERANCE'
+            if preparation_failure:
+                self.audit.emit("planning_status", "Geometry preparation stopped; machine printability remains undetermined",
+                                level="WARNING", data={"failure_code": exc.code, "phase": "geometry_preparation",
+                                "machine_printability": "undetermined", "supports_proven_necessary": False,
+                                "instruction_count": len(self.plan.instructions)})
+            if exc.code in {"UNSUPPORTED_DEPOSITION", "UNSUPPORTED_MOTION", "FIELD_REQUIRES_SUPPORT", "FIELD_FOLD", "FIELD_SUBSTRATE_CHART", "FIELD_SUBSTRATE_ORDER", "BUILD_DIRECTION_UNREACHABLE", "FLOATING_BODY", "NO_ARRIVAL_ROUTE", "NO_DEPOSITION_ROUTE"}:
+                try:
+                    if exc.code in {"UNSUPPORTED_DEPOSITION", "UNSUPPORTED_MOTION"}:
+                        category = "material_contact"
+                        finding = "Material contact failed for the current deposition plan."
+                    elif exc.code in {"FIELD_REQUIRES_SUPPORT", "FIELD_FOLD", "FIELD_SUBSTRATE_CHART", "FIELD_SUBSTRATE_ORDER", "FLOATING_BODY"}:
+                        category = "geometry_preparation"
+                        finding = "The selected geometry preparation stopped before finding a valid build order."
+                    else:
+                        category = "machine_search"
+                        finding = "The bounded machine search found no valid motion for the current path."
+                    self.audit.emit("support_analysis",
+                                    f"{finding} Scanning exterior overhangs in the original bed orientation as a separate option.",
+                                    data={"trigger": exc.code, "category": category,
+                                          "instructions_saved": len(self.plan.instructions),
+                                          "machine_printability": "undetermined", "supports_proven_necessary": False})
+                    support_proposal(self.document.mesh, self.settings, self.audit,
+                                     self.world.meshes.get(self.machine.bed), failure=exc)
+                except Exception as support_error:
+                    self.audit.emit('support_analysis_failure', f"Support proposal could not be built. {support_error}",
+                                    level='ERROR', data={"trigger": exc.code, "cause": getattr(support_error, 'code', None)})
+            raise
+
+    def _run(self, selected_chunks=None, chunks=None, resume=None, output=None):
+        with self.audit.scope(evaluation="plan"):
+            if resume is not None:
+                if resume.selected_chunks is not None:
+                    if selected_chunks is not None and set(selected_chunks)!=set(resume.selected_chunks):
+                        raise PlanningError('RESUME_CHUNK_SELECTION','The saved isolated chunk selection must be preserved')
+                    selected_chunks=resume.selected_chunks
+                self.audit.set_state("resumed_from", {"file": str(resume.source), "instructions": len(resume.instructions)})
+                # A recovery can itself be terminated before prefix replay.
+                # Embed its accepted boundary before reconstructing any work.
+                self.audit.set_state('inherited_resume',{
+                    'instructions':[asdict(i) for i in resume.instructions],
+                    'checkpoint':resume.checkpoint,'beads':[[i,*shape] for i,shape in resume.beads.items()],
+                    'selected_chunks':resume.selected_chunks,'selection_history':resume.selection_history})
+                if resume.instructions and resume.checkpoint is None:
+                    self._verify_prefix = resume.instructions
+                    self.audit.emit("resume", "Reproducing the saved instruction prefix before continuing",
+                                    data={"instructions": len(resume.instructions)})
+            self.audit.emit("machine", "Loaded kinematic chain and component geometry", data={"machine": self.machine.model_dump(), "initial_joints": self.q}, visual={"machine": self.machine.model_dump(), "joints": self.q})
+            initial = self.world.check_pose(self.kinematics.forward(self.q))
+            if not initial.clear:
+                raise PlanningError("INITIAL_COLLISION", initial.reason, pair=initial.pair)
+            # Ensure initial attachment footprint is within the declared bed.
+            bed_mesh = self.world.meshes.get(self.machine.bed)
+            if bed_mesh is not None:
+                # The bed frame's z=0 plane is the initial attachment surface.
+                # Use its actual polygon (including holes), not its AABB: a
+                # square can fit a round bed's box while its corners overhang.
+                epsilon = 1e-5
+                base = section(self.document.mesh, epsilon)
+                support = section(bed_mesh, -epsilon)
+                if base.is_empty or support.is_empty or not support.buffer(epsilon).covers(base):
+                    raise PlanningError("OUTSIDE_BED", "The initial footprint is not supported by the bed geometry at its z=0 build plane", footprint_area=base.area, supported_area=support.area)
+            if chunks is None:
+                with self.audit.scope(evaluation="decomposition"):
+                    chunks = decompose(self.document.mesh, self.settings, self.audit)
+            self.audit.set_state("chunks", [{"id": c.id, "parent": c.parent, "after":c.after,
+                                           "source_id":c.source_id,"internal_bottom":c.internal_bottom,
+                                           "internal_top":c.internal_top,"layer_offset":c.layer_offset,
+                                           "frame": c.to_part, "support": c.support_points,
+                                           "vertices": c.mesh.vertices, "faces": c.mesh.faces} for c in chunks])
+            certificate = certify_chunks(chunks, self.document.mesh, self.settings, self.audit)
+            from .preparation import classify_chunk
+            for chunk in chunks:chunk.classification=classify_chunk(chunk,self.settings)
+            if self.settings.fast_slicing and self.settings.instruction_shortcut_version >= 2 and self.settings.backend == "builtin":
+                from .homogeneity import homogeneous_regions
+                from .preparation import classify_chunk
+                for chunk in chunks:
+                    with self.audit.scope(chunk=chunk.id, evaluation="homogeneity"):
+                        chunk.classification = classify_chunk(chunk, self.settings)
+                        self.audit.emit("chunk_classification", "Classified the chunk's contour and substrate",
+                                        data=chunk.classification)
+                        chunk.homogeneity = homogeneous_regions(chunk.mesh, self.settings, self.audit)
+                self.audit.set_state("homogeneity", {c.id: [r.record() for r in c.homogeneity] for c in chunks})
+            if selected_chunks is not None:
+                selected = set(selected_chunks)
+                eligible = {r["id"] for r in certificate["chunks"] if r["eligible"]}
+                if not selected or not selected <= eligible:
+                    raise PlanningError("CHUNK_TEST_INELIGIBLE", "Select certified independent chunks for isolated testing", selected=list(selected), eligible=list(eligible))
+                self.plan.preview = True
+                # The substrate is the known final parent geometry, not a
+                # fabricated deposition history. Its solid envelope is included
+                # in collision checks before any selected chunk is planned.
+                prerequisites = {p for r in certificate["chunks"] if r["id"] in selected for p in r["prerequisites"]}-selected
+                for chunk in chunks:
+                    if chunk.id in prerequisites:
+                        solid = chunk.mesh.copy(); solid.apply_transform(chunk.to_part)
+                        self.world.assume_solid(solid, chunk.id)
+                        self.support.substrates.append(solid)
+                self.audit.set_state("chunk_test", {"testing_only": True, "selected": sorted(selected), "assumed_supports": sorted(prerequisites)})
+                self.audit.emit("chunk_test", "Isolated chunk test: prerequisite solids assumed complete; printer export disabled", data={"selected": sorted(selected), "supports": sorted(prerequisites)})
+                chunks = [c for c in chunks if c.id in selected]
+            prepared = prepare_parallel(chunks, self.settings, self.audit, certificate)
+            defer_fields=self.settings.instruction_shortcut_version>=5 and not self.settings.geometry_preflight
+            prepared = prepare_remaining([] if defer_fields else chunks,self.settings,self.audit,prepared,resume.source if resume else None)
+            material_area = np.pi*(self.machine.filament_diameter/2)**2
+            waiting = resume.checkpoint if resume is not None else None
+            checkpoints = self.settings.record_state or self.settings.record_replay or waiting is not None
+            digest = hashlib.sha256()
+            path_blocks = []
+            saved_blocks = waiting.get('path_blocks', []) if waiting else []
+            if checkpoints:
+                # A checkpoint must also use the collision geometry from its
+                # original machine, including custom component meshes.
+                digest.update(self.machine.model_dump_json().encode())
+                if self.plan.preview:
+                    digest.update(b'isolated-chunk-preview')
+                    hash_array(digest,self.document.mesh.vertices,'<f8')
+                    hash_array(digest,self.document.mesh.faces,'<i8')
+                    digest.update(json.dumps(sorted(selected_chunks)).encode())
+                for name, mesh in sorted(self.world.meshes.items()):
+                    digest.update(name.encode())
+                    hash_array(digest, mesh.vertices, "<f8")
+                    hash_array(digest, mesh.faces, "<i8")
+            from .layer_schedule import SiblingScheduler
+            def get_paths(chunk):
+                nonlocal prepared
+                if defer_fields:
+                    prep_settings=self.settings
+                    prepared=prepare_remaining([chunk],prep_settings,self.audit,prepared,resume.source if resume else None)
+                return read_paths(prepared[chunk.id]) if chunk.id in prepared else chunk_paths(chunk,self.settings,self.audit)
+            scheduler=SiblingScheduler(self,chunks,get_paths,resume.selection_history if resume else ())
+            path_counts=dict(waiting.get('chunk_counts',{})) if waiting else {}
+            for task in scheduler:
+                chunk=task.chunk
+                compact_chunk = bool(self.settings.fast_slicing and self.settings.instruction_shortcut_version >= 3
+                                     and chunk.homogeneity and not self.plan.preview and task.whole)
+                with self.audit.scope(chunk=chunk.id, chunk_frame=chunk.to_part.tolist(), evaluation="chunk",
+                                      shortcut_chunk=compact_chunk):
+                    chunk_start = len(self.plan.instructions)
+                    self._bulk_cycles = []
+                    if compact_chunk:
+                        self.audit.emit('chunk_begin', f'Preparing repeating sections of {chunk.id}',
+                                        data={'chunk': chunk.id, 'regions': [r.record() for r in chunk.homogeneity]})
+                    self._context["chunk"] = chunk.id
+                    path_count = path_counts.get(chunk.id,0)
+                    from .instruction_shortcuts import InstructionShortcuts, PathCursor
+                    shortcuts = InstructionShortcuts(self, chunk)
+                    cursor = task.cursor
+                    for path_index, (path, mapped) in cursor:
+                        self._contour_fallback = False
+                        saved_block = next((b for b in saved_blocks if b['chunk'] == chunk.id
+                                            and b['first_contour'] == path_index), None) if waiting else None
+                        if saved_block is not None:
+                            if (not cursor.can_skip or path.layer != saved_block['first_layer']
+                                    or not any(r.record() == saved_block['region'] for r in chunk.homogeneity)):
+                                raise PlanningError('RESUME_GEOMETRY_MISMATCH', 'The saved homogeneous section interval changed')
+                            cursor.skip_layers(saved_block)
+                            hash_path_block(digest, saved_block)
+                            path_blocks.append(saved_block)
+                            if (chunk.id, saved_block['last_contour']) == (waiting['chunk'], waiting['contour']):
+                                if digest.hexdigest() != waiting['path_hash']:
+                                    raise PlanningError('RESUME_GEOMETRY_MISMATCH', 'The saved section template changed')
+                                self._context.update(layer=saved_block['last_layer'], role=saved_block['last_role'])
+                                self._restore_prefix(resume)
+                                path_count = waiting['printable_paths']
+                                waiting = None
+                                self.audit.emit('resume_checkpoint', 'Restored instruction block boundary', level='DEBUG',
+                                                data={**resume.checkpoint, 'beads': [[i, *shape] for i, shape in resume.beads.items()]})
+                            continue
+                        if waiting is None:
+                            result = shortcuts.try_copy((path_index, (path, mapped)), cursor)
+                            if result is not None:
+                                if result.path_block is not None:
+                                    block = result.path_block
+                                    hash_path_block(digest, block)
+                                    path_blocks.append(block)
+                                    path_count += block['path_count']
+                                    final_index, final_layer = block['last_contour'], block['last_layer']
+                                else:
+                                    for copied_index, (copied_path, copied_map) in result.paths:
+                                        if checkpoints:
+                                            hash_prepared_path(digest, chunk, copied_path, copied_map)
+                                    path_count += len(result.paths)
+                                    final_index, (final_path, _) = result.paths[-1]
+                                    final_layer = final_path.layer
+                                if checkpoints:
+                                    with self.audit.scope(layer=final_layer, contour=final_index):
+                                        self.audit.emit("resume_checkpoint", "Completed instruction shortcut boundary", level="DEBUG",
+                                                        data={"version": 3, "chunk": chunk.id, "contour": final_index,
+                                                              "instructions": len(self.plan.instructions), "path_hash": digest.hexdigest(),
+                                                              "beads": result.beads, "printable_paths": path_count,
+                                                              "fallbacks": self.fallback_count, 'path_blocks': path_blocks,
+                                                              'schedule_count':len(scheduler.history),'chunk_counts':{**path_counts,chunk.id:path_count},
+                                                              'quality_degradation':self.plan.stats.get('quality_degradation')})
+                                continue
+                        if checkpoints:
+                            hash_prepared_path(digest, chunk, path, mapped)
+                        if waiting is not None:
+                            if (chunk.id, path_index) != (waiting["chunk"], waiting["contour"]):
+                                continue
+                            if digest.hexdigest() != waiting["path_hash"]:
+                                raise PlanningError("RESUME_GEOMETRY_MISMATCH", "The saved paths changed when regenerated. Start a fresh slice.", chunk=chunk.id, contour=path_index)
+                            self._context.update(layer=path.layer, role=path.role)
+                            self._restore_prefix(resume)
+                            path_count = waiting["printable_paths"]
+                            waiting = None
+                            self.audit.emit("resume_checkpoint", "Restored path boundary", level="DEBUG",
+                                            data={**resume.checkpoint, "beads": [[i, *shape] for i, shape in resume.beads.items()]})
+                            continue
+                        with self.audit.scope(layer=path.layer, contour=path_index, evaluation="toolpath"):
+                            shortcuts.observe(path_index, path, mapped)
+                            printable = self._plan_path(chunk, path, mapped, material_area, path_index)
+                            if printable:
+                                path_count += 1
+                            shortcuts.observed_beads(printable)
+                            if checkpoints:
+                                self.audit.emit("resume_checkpoint", "Completed path boundary", level="DEBUG",
+                                                data={"version": 3, "chunk": chunk.id, "contour": path_index,
+                                                      "instructions": len(self.plan.instructions), "path_hash": digest.hexdigest(),
+                                                      "beads": self._path_beads,
+                                                      "printable_paths": path_count, "fallbacks": self.fallback_count,
+                                                      'path_blocks': path_blocks,'schedule_count':len(scheduler.history),
+                                                      'chunk_counts':{**path_counts,chunk.id:path_count},
+                                                      'quality_degradation':self.plan.stats.get('quality_degradation')})
+                    path_counts[chunk.id]=path_count
+                    if task.final and waiting is None and path_count == 0:
+                        raise PlanningError("UNPRINTABLE_THIN_CHUNK", "No deposition paths fit inside a chunk at the selected line width", chunk=chunk.id, bounds=chunk.mesh.bounds)
+                    if compact_chunk and waiting is None and len(self.plan.instructions)>chunk_start:
+                        from .instruction_blocks import chunk_blocks
+                        self.audit.emit('chunk_complete', f'Completed {chunk.id}; advancing to the next chunk',
+                                        data={'chunk': chunk.id, 'instructions': len(self.plan.instructions),
+                                              'first_instruction': chunk_start},
+                                        visual={'instruction_blocks': chunk_blocks(self.plan.instructions, chunk_start, self._bulk_cycles),
+                                                'instruction': asdict(self.plan.instructions[-1])})
+            if waiting is not None:
+                raise PlanningError("RESUME_BOUNDARY_MISSING", "The saved path boundary no longer exists in the regenerated geometry")
+            if not any(i.kind == "extrude" for i in self.plan.instructions):
+                raise PlanningError("EMPTY_PLAN", "No deposition instructions were generated")
+            self._retract()
+            if self._verify_prefix is not None:
+                raise PlanningError("RESUME_PREFIX_SHORT", "The regenerated job ended before the requested instruction")
+            self.plan.complete = True
+            self.plan.stats.update({"instructions": len(self.plan.instructions), "chunks": len(chunks), "seconds": sum(i.seconds for i in self.plan.instructions), "filament_mm": sum(max(0, i.extrusion) for i in self.plan.instructions if i.kind == "extrude"), "rotary_segments": sum(i.kind == "extrude" and i.mode == "rotary" for i in self.plan.instructions), "conventional_segments": sum(i.kind == "extrude" and i.mode == "conventional" for i in self.plan.instructions), "fallbacks": self.fallback_count, "collision_check": "sampled conservative component envelopes and deposited-bead occupancy; certified translated cycles where eligible", "search": "bounded multistart local optimization; not a proof of global optimality"})
+            self.plan.stats["testing_only"] = self.plan.preview
+            self.plan.stats.update(algorithm_revision=ALGORITHM_REVISION, algorithm_change_log=ALGORITHM_CHANGE_LOG)
+            self.plan.stats['collision_index']={'spheres':len(self.world.centers),'kd_blocks':len(self.world._index_blocks),
+                                               'points_indexed_in_total':self.world.index_build_points}
+            self.plan.stats["deposition_support"] = {"version": 1, "checked": True, "sample_spacing_mm": self.support.spacing,
+                                                    "max_bridge_span_mm": self.settings.max_bridge_span}
+            if not self.plan.preview:
+                from .export import export_program
+                stem = re.sub(r"[^\w. -]", "_", Path(self.document.source).stem).strip(" .")[:100] or "part"
+                output = allowed_path(output if output else self.audit.output_directory/f"{stem}-{self.audit.run_id}.snjob")
+                self.plan.stats["output_path"] = str(output)
+                try:
+                    output.parent.mkdir(parents=True, exist_ok=True)
+                    export_program(self.plan, output)
+                except OSError as exc:
+                    self.plan.complete = False
+                    raise PlanningError("OUTPUT_STORAGE", "Could not save the sliced program. Choose a writable output directory and resume.", path=str(output), cause=str(exc)) from exc
+            self.audit.emit("complete", "Chunk test complete" if self.plan.preview else "Slicing complete", data=self.plan.stats)
+            return self.plan

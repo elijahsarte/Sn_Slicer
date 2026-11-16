@@ -1,0 +1,455 @@
+{
+  "name": "fast bed / slow head",
+  "components": [
+    {
+      "name": "bed",
+      "parent": "world",
+      "attachments": [],
+      "origin": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "geometry": {
+        "kind": "box",
+        "size": [
+          220.0,
+          220.0,
+          8.0
+        ],
+        "radius": 5.0,
+        "height": 10.0,
+        "offset": [
+          0.0,
+          0.0,
+          -4.0
+        ],
+        "mesh_path": ""
+      },
+      "collision": true,
+      "color": "#dce5ee",
+      "ignore_collisions_with": []
+    },
+    {
+      "name": "carriage_x",
+      "parent": "world",
+      "attachments": [],
+      "origin": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "geometry": {
+        "kind": "none",
+        "size": [
+          20.0,
+          20.0,
+          20.0
+        ],
+        "radius": 5.0,
+        "height": 10.0,
+        "offset": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "mesh_path": ""
+      },
+      "collision": false,
+      "color": "#627586",
+      "ignore_collisions_with": []
+    },
+    {
+      "name": "carriage_y",
+      "parent": "carriage_x",
+      "attachments": [],
+      "origin": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "geometry": {
+        "kind": "none",
+        "size": [
+          20.0,
+          20.0,
+          20.0
+        ],
+        "radius": 5.0,
+        "height": 10.0,
+        "offset": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "mesh_path": ""
+      },
+      "collision": false,
+      "color": "#627586",
+      "ignore_collisions_with": []
+    },
+    {
+      "name": "carriage_z",
+      "parent": "carriage_y",
+      "attachments": [],
+      "origin": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "geometry": {
+        "kind": "none",
+        "size": [
+          20.0,
+          20.0,
+          20.0
+        ],
+        "radius": 5.0,
+        "height": 10.0,
+        "offset": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "mesh_path": ""
+      },
+      "collision": false,
+      "color": "#627586",
+      "ignore_collisions_with": []
+    },
+    {
+      "name": "nozzle",
+      "parent": "arm",
+      "attachments": [],
+      "origin": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "geometry": {
+        "kind": "cone",
+        "size": [
+          20.0,
+          20.0,
+          20.0
+        ],
+        "radius": 1.0,
+        "height": 3.0,
+        "offset": [
+          0.0,
+          0.0,
+          3.0
+        ],
+        "mesh_path": ""
+      },
+      "collision": true,
+      "color": "#eab66d",
+      "ignore_collisions_with": [
+        "arm"
+      ]
+    },
+    {
+      "name": "arm",
+      "parent": "carriage_z",
+      "attachments": [],
+      "origin": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "geometry": {
+        "kind": "box",
+        "size": [
+          4.0,
+          4.0,
+          4.0
+        ],
+        "radius": 5.0,
+        "height": 10.0,
+        "offset": [
+          0.0,
+          0.0,
+          5.0
+        ],
+        "mesh_path": ""
+      },
+      "collision": true,
+      "color": "#7a94a8",
+      "ignore_collisions_with": [
+        "nozzle"
+      ]
+    }
+  ],
+  "axes": [
+    {
+      "name": "X",
+      "component": "carriage_x",
+      "letter": "X",
+      "unit": "mm",
+      "minimum": -180.0,
+      "maximum": 180.0,
+      "home": 0.0,
+      "speed": 100.0,
+      "acceleration": null,
+      "setup_seconds": 0.0,
+      "transforms": [
+        {
+          "kind": "translate",
+          "vector": [
+            "q",
+            "0",
+            "0"
+          ],
+          "origin": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "amount": "q"
+        }
+      ]
+    },
+    {
+      "name": "Y",
+      "component": "carriage_y",
+      "letter": "Y",
+      "unit": "mm",
+      "minimum": -180.0,
+      "maximum": 180.0,
+      "home": 0.0,
+      "speed": 100.0,
+      "acceleration": null,
+      "setup_seconds": 0.0,
+      "transforms": [
+        {
+          "kind": "translate",
+          "vector": [
+            "0",
+            "q",
+            "0"
+          ],
+          "origin": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "amount": "q"
+        }
+      ]
+    },
+    {
+      "name": "Z",
+      "component": "carriage_z",
+      "letter": "Z",
+      "unit": "mm",
+      "minimum": -180.0,
+      "maximum": 350.0,
+      "home": 120.0,
+      "speed": 100.0,
+      "acceleration": null,
+      "setup_seconds": 0.0,
+      "transforms": [
+        {
+          "kind": "translate",
+          "vector": [
+            "0",
+            "0",
+            "q"
+          ],
+          "origin": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "amount": "q"
+        }
+      ]
+    },
+    {
+      "name": "A",
+      "component": "bed",
+      "letter": "A",
+      "unit": "deg",
+      "minimum": -110.0,
+      "maximum": 110.0,
+      "home": 0.0,
+      "speed": 120.0,
+      "acceleration": null,
+      "setup_seconds": 0.0,
+      "transforms": [
+        {
+          "kind": "rotate",
+          "vector": [
+            "1",
+            "0",
+            "0"
+          ],
+          "origin": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "amount": "q"
+        }
+      ]
+    },
+    {
+      "name": "B",
+      "component": "bed",
+      "letter": "B",
+      "unit": "deg",
+      "minimum": -110.0,
+      "maximum": 110.0,
+      "home": 0.0,
+      "speed": 120.0,
+      "acceleration": null,
+      "setup_seconds": 0.0,
+      "transforms": [
+        {
+          "kind": "rotate",
+          "vector": [
+            "0",
+            "1",
+            "0"
+          ],
+          "origin": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "amount": "q"
+        }
+      ]
+    },
+    {
+      "name": "C",
+      "component": "bed",
+      "letter": "C",
+      "unit": "deg",
+      "minimum": -360.0,
+      "maximum": 360.0,
+      "home": 0.0,
+      "speed": 120.0,
+      "acceleration": null,
+      "setup_seconds": 0.0,
+      "transforms": [
+        {
+          "kind": "rotate",
+          "vector": [
+            "0",
+            "0",
+            "1"
+          ],
+          "origin": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "amount": "q"
+        }
+      ]
+    },
+    {
+      "name": "HeadX",
+      "component": "arm",
+      "letter": "U",
+      "unit": "deg",
+      "minimum": -180.0,
+      "maximum": 180.0,
+      "home": 0.0,
+      "speed": 15.0,
+      "acceleration": null,
+      "setup_seconds": 0.0,
+      "transforms": [
+        {
+          "kind": "rotate",
+          "vector": [
+            "1",
+            "0",
+            "0"
+          ],
+          "origin": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "amount": "q"
+        }
+      ]
+    },
+    {
+      "name": "HeadY",
+      "component": "arm",
+      "letter": "V",
+      "unit": "deg",
+      "minimum": -180.0,
+      "maximum": 180.0,
+      "home": 0.0,
+      "speed": 15.0,
+      "acceleration": null,
+      "setup_seconds": 0.0,
+      "transforms": [
+        {
+          "kind": "rotate",
+          "vector": [
+            "0",
+            "1",
+            "0"
+          ],
+          "origin": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "amount": "q"
+        }
+      ]
+    },
+    {
+      "name": "HeadZ",
+      "component": "arm",
+      "letter": "W",
+      "unit": "deg",
+      "minimum": -180.0,
+      "maximum": 180.0,
+      "home": 0.0,
+      "speed": 15.0,
+      "acceleration": null,
+      "setup_seconds": 0.0,
+      "transforms": [
+        {
+          "kind": "rotate",
+          "vector": [
+            "0",
+            "0",
+            "1"
+          ],
+          "origin": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "amount": "q"
+        }
+      ]
+    }
+  ],
+  "bed": "bed",
+  "tool": "nozzle",
+  "tcp": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "tool_up": [
+    0.0,
+    0.0,
+    1.0
+  ],
+  "nozzle_diameter": 0.4,
+  "filament_diameter": 1.75,
+  "clearance": 0.15,
+  "contact_allowance": 0.6,
+  "start_gcode": "",
+  "end_gcode": ""
+}

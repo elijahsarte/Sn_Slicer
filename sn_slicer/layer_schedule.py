@@ -1,0 +1,317 @@
+"""Bounded receding-horizon access scheduling of sibling layer fronts.
+
+Original scheduling mathematics; no extraction from main.ipynb. Lookahead is
+advisory. The ordinary planner still validates every executed motion/support.
+"""
+from collections import deque
+from dataclasses import dataclass
+import copy
+import time
+
+import numpy as np
+
+from .audit import PlanningError
+from .instruction_shortcuts import PathCursor, ProofAudit
+from .math3d import transform_points, unit
+
+
+class BatchCursor:
+    can_skip=False
+    def __init__(self,items):self.items=iter(items)
+    def __iter__(self):return self
+    def __next__(self):return next(self.items)
+
+
+class LayerStream:
+    def __init__(self,paths,attachment=None):
+        self.cursor=PathCursor(paths);self.layers=deque();self.pending=None
+        self.exhausted=False;self.buffered=False;self.front=0.
+        self.fronts={}
+        self.center=(None if attachment is None or not len(attachment) else
+                     (np.min(attachment,axis=0)+np.max(attachment,axis=0))*.5)
+
+    def fill(self,count):
+        self.buffered=True
+        while len(self.layers)<count and not self.exhausted:
+            items=[]
+            try:
+                first=self.pending if self.pending is not None else next(self.cursor)
+                self.pending=None;items.append(first);layer=first[1][0].layer
+                while True:
+                    item=next(self.cursor)
+                    if item[1][0].layer!=layer:self.pending=item;break
+                    items.append(item)
+            except StopIteration:self.exhausted=True
+            if items:
+                # Source-space side-section centre travel, independent of a
+                # field's artificial build-coordinate scale or sample density.
+                # Arc accumulation stays monotone when a branch bends back.
+                points=np.concatenate([mapped.points for _,(_,mapped) in items if len(mapped.points)])
+                center=(points.min(axis=0)+points.max(axis=0))*.5
+                if self.center is not None:self.front+=float(np.linalg.norm(center-self.center))
+                self.center=center;self.fronts[items[0][1][0].layer]=self.front
+                self.layers.append(items)
+
+    def physical_front(self):
+        return self.fronts[self.layers[0][0][1][0].layer]
+
+
+@dataclass
+class Task:
+    chunk:object
+    cursor:object
+    whole:bool
+    final:bool
+
+
+def fork_world(world):
+    """Copy mutable occupancy/index containers; immutable KD blocks are shared."""
+    result=copy.copy(world)
+    result.centers=list(world.centers);result.radii=list(world.radii)
+    result._index_blocks=dict(world._index_blocks)
+    result.material_bounds=None if world.material_bounds is None else world.material_bounds.copy()
+    result.record_deposits=False;result.audit=ProofAudit(world.audit)
+    return result
+
+
+def forecast_bead_dimensions(path,mapped,settings,filament_area):
+    """Conservative dimension proposal from the known mapped flow/spacing."""
+    from .quality import normal_quality_limit
+    h=getattr(path,'thickness',None) or settings.layer_height
+    scales=getattr(mapped,'thickness_scales',None)
+    heights=np.full(len(mapped.points),h) if scales is None else h*np.asarray(scales)
+    widths=getattr(path,'widths',None)
+    rate=h*(settings.line_width if widths is None else float(np.max(widths)))
+    extrusion=getattr(path,'extrusion',None)
+    if extrusion is not None:
+        lengths=np.linalg.norm(np.diff(path.points,axis=0),axis=1)
+        rates=np.divide(extrusion[1:]*filament_area,lengths,out=np.zeros_like(lengths),where=lengths>0)
+        rate=max(rate,float(np.max(rates,initial=0.)))
+    source=getattr(mapped,'source_points',mapped.points)
+    jacobians=getattr(mapped,'volume_scales',np.ones(len(mapped.points)))
+    length=np.linalg.norm(np.diff(mapped.points,axis=0),axis=1)
+    volume_bound=rate*np.linalg.norm(np.diff(source,axis=0),axis=1)*np.maximum(jacobians[:-1],jacobians[1:])
+    width=np.divide(volume_bound,length*np.minimum(heights[:-1],heights[1:]),
+                    out=np.zeros_like(length),where=length>1e-8)
+    limit=normal_quality_limit(settings)
+    factor=(min(3.,1/max(np.cos(np.deg2rad(limit)),1e-6)) if limit>settings.orientation_tolerance else 1.)
+    return float(np.max(heights)*factor),max(settings.line_width,float(np.max(width,initial=0.)))
+
+
+class SiblingScheduler:
+    def __init__(self,planner,chunks,paths,history=()):
+        self.p=planner;self.chunks=list(chunks);self.paths=paths
+        self.streams={};self.done=set();self.history=[];self.replay=deque(history)
+        self.enabled=planner.settings.interleave_siblings and planner.settings.schedule_version>=2
+        self.candidates={};self.probe_coverage={}
+
+    def stream(self,chunk):
+        if chunk.id not in self.streams:self.streams[chunk.id]=LayerStream(self.paths(chunk),chunk.support_points)
+        return self.streams[chunk.id]
+
+    @staticmethod
+    def witnesses(chunk,batches,count):
+        """Side-section extrema plus bend witnesses, not a world-Z layer guess."""
+        result=[]
+        for batch in batches:
+            pairs=[pair for _,pair in batch if len(pair[1].points)>1]
+            if not pairs:continue
+            path,mapped=max(pairs,key=lambda pair:len(pair[1].points))
+            points=transform_points(chunk.to_part,mapped.points)
+            normals=mapped.normals@chunk.to_part[:3,:3].T
+            # The mapped section's primary-axis extremes capture a bending
+            # front; uniform samples include intermediate curve positions.
+            axial=points@chunk.to_part[:3,2]
+            indices=list(dict.fromkeys([int(axial.argmin()),int(axial.argmax()),
+                                       *np.linspace(0,len(points)-2,count,dtype=int).tolist()]))
+            for i in indices[:count+2]:
+                j=min(i+1,len(points)-1)
+                tangent=points[j]-points[max(0,j-1)]
+                if np.linalg.norm(tangent)<1e-8:continue
+                result.append((points[i],normals[i],unit(tangent)))
+        return result
+
+    def options(self,chunk,batch_number,witness_number,witness):
+        key=(chunk.id,batch_number,witness_number)
+        if key not in self.candidates:
+            point,normal,tangent=witness
+            options=self.p.kinematics.solve(point,normal,tangent,self.p.kinematics.home,
+                             self.p.settings,ProofAudit(self.p.audit),rotary=False,broad=True)
+            # Different Euler windings of the same rigid endpoint are not
+            # independent geometric access corridors. This affects advisory
+            # scoring only; production routing retains every legal winding.
+            distinct=[];seen=set()
+            for option in options:
+                endpoint=getattr(option,'endpoint_key',None)
+                if endpoint is not None:
+                    if endpoint in seen:continue
+                    seen.add(endpoint)
+                distinct.append(option)
+            # Cache only point-independent-of-history IK, never collision or
+            # support acceptance. Retest against each actual proposed future.
+            self.candidates[key]=distinct
+        return self.candidates[key]
+
+    @staticmethod
+    def side_front(chunk,batches):
+        """Measure field/section tilt and centre drift along the base axis.
+
+        The positional terms inspect mathematical sections themselves, so a
+        bending front is still visible when nominal field normals are axial.
+        All terms only extend advisory lookahead, never reject a posture.
+        """
+        axis=chunk.to_part[:3,2]
+        normals=np.concatenate([mapped.normals@chunk.to_part[:3,:3].T
+                                for batch in batches for _,(_,mapped) in batch])
+        normals=normals/np.linalg.norm(normals,axis=1)[:,None]
+        axial=np.abs(normals@axis)
+        transverse=np.sqrt(np.maximum(0.,1-axial*axial))
+        warning=float(np.max(transverse,initial=0.));centers=[]
+        for batch in batches:
+            arrays=[mapped.points for _,(_,mapped) in batch
+                    if getattr(mapped,'points',None) is not None and len(mapped.points)]
+            if not arrays:continue
+            points=transform_points(chunk.to_part,np.concatenate(arrays))
+            axial=points@axis
+            planar=points-np.outer(axial,axis)
+            # A nonplanar or tilted section has axial spread relative to its
+            # transverse extent; a true perpendicular plane has zero spread.
+            rise=float(np.ptp(axial));span=float(np.linalg.norm(np.ptp(planar,axis=0)))
+            if rise>1e-8:warning=max(warning,rise/max(np.hypot(rise,span),1e-12))
+            centers.append((points.min(axis=0)+points.max(axis=0))/2)
+        for a,b in zip(centers,centers[1:]):
+            delta=b-a;length=np.linalg.norm(delta)
+            if length>1e-8:
+                lateral=np.linalg.norm(delta-axis*np.dot(delta,axis))
+                warning=max(warning,float(lateral/length))
+        return warning
+
+    def corridor_clear(self,world,candidate,point):
+        p=self.p
+        if not world.check_pose(candidate.pose,point).clear:return False
+        if p.kinematics.analytic_cartesian or p.kinematics.wrist_sequence:
+            away=candidate.pose.q.copy();away[:3]+=candidate.pose.up*p.settings.travel_lift
+            if np.any(away<p.kinematics.minimum) or np.any(away>p.kinematics.maximum):return False
+            if not world.sweep(away,candidate.pose.q,point,travel=True).clear:return False
+        return True
+
+    def access_probes(self,chosen,siblings):
+        """Round-robin side witnesses: cover siblings before deeper sections."""
+        groups=[]
+        for other in siblings:
+            if other.id==chosen.id:continue
+            s=self.stream(other)
+            witnesses=self.witnesses(other,list(s.layers)[:getattr(self,'horizon',self.p.settings.schedule_lookahead_layers)],
+                                      self.p.settings.schedule_pose_samples)
+            groups.append((other,s.layers[0][0][1][0].layer,witnesses))
+        for number in range(max((len(w) for _,_,w in groups),default=0)):
+            for other,layer,witnesses in groups:
+                if number<len(witnesses):yield other,layer,number,witnesses[number]
+
+    def score(self,chosen,siblings,deadline):
+        p=self.p;settings=p.settings;stream=self.stream(chosen)
+        future=fork_world(p.world)
+        inflation=settings.chord_tolerance+settings.position_tolerance
+        for _,(path,mapped) in stream.layers[0]:
+            points=transform_points(chosen.to_part,mapped.points)
+            height,width=forecast_bead_dimensions(path,mapped,settings,np.pi*(p.kinematics.machine.filament_diameter/2)**2)
+            future.deposit_many(points[:-1],points[1:],height=height+2*inflation,width=width+2*inflation)
+        blocked=0;newly_blocked=0;lost_options=0;uncertain=0;margins=[]
+        work=list(self.access_probes(chosen,siblings))
+        coverage={c.id:{'checked_witnesses':0,'unresolved_witnesses':0} for c in siblings if c.id!=chosen.id}
+        for position,(other,layer,number,witness) in enumerate(work):
+            if time.monotonic()>deadline:
+                uncertain+=len(work)-position
+                for c,_,_,_ in work[position:]:coverage[c.id]['unresolved_witnesses']+=1
+                break
+            p.audit.checkpoint();point,normal,tangent=witness
+            options=self.options(other,layer,number,witness)
+            clear=[];baseline=0;tested=0;incomplete=False
+            for candidate in options:
+                if time.monotonic()>deadline:
+                    uncertain+=1;incomplete=True;coverage[other.id]['unresolved_witnesses']+=1;break
+                tested+=1
+                if not self.corridor_clear(p.world,candidate,point):continue
+                baseline+=1
+                if not self.corridor_clear(future,candidate,point):continue
+                clear.append(candidate)
+                if len(clear)>=2:break
+            coverage[other.id]['checked_witnesses']+=bool(tested)
+            lost_options+=max(0,baseline-len(clear))
+            if not clear:
+                # A timed-out probe is unknown, not demonstrated blocked
+                # even within this finite advisory candidate collection.
+                if not incomplete:blocked+=1;newly_blocked+=baseline>0
+                continue
+            margins.append(max(future.material_clearance(c.pose,point,settings.schedule_clearance_mm) for c in clear))
+        self.probe_coverage[chosen.id]=coverage
+        first=stream.layers[0][0][1][0]
+        lead=stream.physical_front()-min(self.stream(c).physical_front() for c in siblings)
+        return (newly_blocked,lost_options,blocked,uncertain,-min(margins,default=0.),max(0.,lead),first.layer,chosen.id)
+
+    def __iter__(self):
+        while len(self.done)<len(self.chunks):
+            # Actual parent/explicit support dependencies are never advisory.
+            ids={c.id for c in self.chunks}
+            ready=[c for c in self.chunks if c.id not in self.done
+                   and (c.parent is None or c.parent in self.done or c.parent not in ids)
+                   and all(name in self.done or name not in ids for name in c.after)]
+            if not ready:raise PlanningError('SCHEDULE_DEPENDENCY','No ready chunk; support dependency graph is cyclic')
+            first=ready[0]
+            siblings=[c for c in ready if c.parent==first.parent] if self.enabled else [first]
+            whole=len(siblings)==1 and not self.stream(first).buffered
+            decision=None
+            if self.replay:
+                decision=self.replay.popleft()
+                chosen=next((c for c in siblings if c.id==decision['chunk']),None)
+                if chosen is None:raise PlanningError('RESUME_SCHEDULE_MISMATCH','Saved layer choice is no longer ready',choice=decision)
+                whole=decision['whole']
+            elif whole:chosen=first
+            else:
+                for c in siblings:self.stream(c).fill(self.p.settings.schedule_lookahead_layers+1)
+                # A tilted mathematical side section warns that a straight
+                # common-axis front is turning. Extend the advisory horizon;
+                # do not impose a new printability/normal-angle constraint.
+                tilt={c.id:self.side_front(c,list(self.stream(c).layers)[:2]) for c in siblings}
+                self.horizon=(2 if any(value>1e-6 for value in tilt.values()) else 1)*self.p.settings.schedule_lookahead_layers
+                if any(value>1e-6 for value in tilt.values()):
+                    for c in siblings:self.stream(c).fill(2*self.p.settings.schedule_lookahead_layers+1)
+                # Shared physical front: field-coordinate stretching must
+                # not give one sibling priority just because of its chart.
+                minimum=min(self.stream(c).physical_front() for c in siblings)
+                eligible=[c for c in siblings if self.stream(c).physical_front()<=minimum+self.p.settings.layer_height*.51]
+                allowance=self.p.settings.schedule_choice_seconds/len(eligible)
+                scores=[(self.score(c,siblings,time.monotonic()+allowance),c) for c in eligible]
+                _,chosen=min(scores,key=lambda pair:pair[0])
+                self.p.audit.emit('schedule_lookahead','Selected a sibling layer while preserving future tool access',
+                    data={'choices':[{'chunk':c.id,'score':score[:-1]} for score,c in scores],
+                          'chosen':chosen.id,'common_front_mm':minimum,
+                          'front_metric':'source_section_centre_arc_mm',
+                          'physical_fronts_mm':{c.id:self.stream(c).physical_front() for c in siblings},
+                          'lookahead_layers':self.horizon,
+                          'side_axis_transverse_normal':tilt,
+                          'access_probe_coverage':{c.id:self.probe_coverage.get(c.id,{}) for _,c in scores},
+                          'bounded_advisory':True})
+            s=self.stream(chosen)
+            if whole:
+                cursor=s.cursor;final=True;layer=None
+            else:
+                s.fill(self.p.settings.schedule_lookahead_layers+1)
+                batch=s.layers.popleft();layer=batch[0][1][0].layer
+                cursor=BatchCursor(batch);final=s.exhausted and not s.layers
+                if decision and decision['layer']!=layer:
+                    raise PlanningError('RESUME_SCHEDULE_MISMATCH','Saved layer index changed',choice=decision,actual=layer)
+            start=(decision.get('start_instruction') if decision is not None else None)
+            if start is None:start=len(getattr(getattr(self.p,'plan',None),'instructions',()))
+            record={'chunk':chosen.id,'whole':whole,'layer':layer,'start_instruction':start}
+            self.history.append(record)
+            self.p.audit.emit('schedule_batch','Planning whole chunk' if whole else 'Planning shared-front sibling layer',data=record)
+            self.p._schedule_interleaved=not whole
+            yield Task(chosen,cursor,whole,final)
+            # Witness poses are immutable but can be numerous on long curves.
+            # Never retain a completed front's cache for the whole model.
+            self.candidates={key:value for key,value in self.candidates.items()
+                             if key[0]!=chosen.id or (layer is not None and key[1]>layer)}
+            if final:self.done.add(chosen.id)
+            if layer is not None:s.fronts.pop(layer,None)
+        if self.replay:raise PlanningError('RESUME_SCHEDULE_MISMATCH','Saved schedule exceeds current geometry')

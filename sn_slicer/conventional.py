@@ -1,0 +1,343 @@
+from __future__ import annotations
+
+import re
+import subprocess
+import tempfile
+import time
+from dataclasses import dataclass, replace
+from pathlib import Path
+from functools import lru_cache
+
+import numpy as np
+from shapely.geometry import LineString
+
+from .audit import PlanningError
+from .geometry import allowed_path, polygons, section
+from .math3d import PATH_POSITION_EPSILON, resample
+
+
+@dataclass
+class PathSegment:
+    points: np.ndarray
+    layer: int
+    role: str
+    height: float
+    extrusion: np.ndarray | None = None
+    thickness: float | None = None
+    arc: dict | None = None
+    widths: np.ndarray | None = None
+
+
+def _lines(g):
+    if g.is_empty:
+        return []
+    if g.geom_type in ("LineString", "LinearRing"):
+        return [g]
+    return [line for child in getattr(g, "geoms", []) for line in _lines(child)]
+
+
+def _section_levels(mesh):
+    """Certify constant cross sections between consecutive mesh vertex heights."""
+    from trimesh.constants import tol
+
+    if not mesh.is_volume or not np.all(mesh.nondegenerate_faces()):
+        return None
+    triangles = mesh.triangles
+    z = triangles[:, :, 2]
+    horizontal = z.min(axis=1) == z.max(axis=1)
+    xy = triangles[:, :, :2]
+    vertical = (xy == np.roll(xy, 1, axis=1)).all(axis=2).any(axis=1)
+    if not np.all(horizontal | vertical):
+        return None
+    # Trimesh treats points within tol.merge of a plane as on the plane.
+    return np.unique(mesh.vertices[:, 2]), tol.merge
+
+
+def _section_height(height, certificate):
+    if certificate is not None:
+        levels, tolerance = certificate
+        i = np.searchsorted(levels, height)
+        if 0 < i < len(levels):
+            low, high = levels[i-1:i+1]
+            if min(height-low, high-height) > tolerance:
+                return float(low+(high-low)/2)
+    return height
+
+
+def _layer_copy(paths, layer, z):
+    for path in paths:
+        points = path.points.copy()
+        points[:, 2] = z
+        yield replace(path, points=points, layer=layer, height=z,
+                      widths=None if path.widths is None else path.widths.copy())
+
+
+def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneous=(), control=None,
+                       internal_bottom=False, internal_top=False, layer_offset=0, skin_context=None,
+                       adaptive_gaps=None):
+    """Planar perimeters and clipped alternating infill, in a chunk's local frame."""
+    h, width = settings.layer_height, settings.line_width
+    # Gap coverage is independent of where a section is sampled. Rotation-field
+    # domains use top sections but still need narrow attachment ribs deposited
+    # before a later full-width perimeter can have actual material underneath.
+    fill_gaps=centered_sections if adaptive_gaps is None else adaptive_gaps
+    low, high = mesh.bounds[:, 2]
+    count = max(1, int(np.ceil((high-low)/h)))
+    previous = None
+    # The same neighbouring planes are queried for every island's solid skin.
+    # Cache exact plane values within this immutable chunk, with bounded memory.
+    section_at = lru_cache(maxsize=2*settings.solid_layers+8)(lambda z: section(mesh, z))
+    context_at = (lru_cache(maxsize=2*settings.solid_layers+8)(lambda z: section(skin_context,z))
+                  if skin_context is not None else None)
+    # Preserve midpoint sampling only for prefixes saved by the original shortcut.
+    certificate = _section_levels(mesh) if settings.fast_slicing and settings.layer_section_version == 1 else None
+    templates = {}
+
+    def sample(height):
+        if homogeneous:
+            from .homogeneity import region_at
+            region = region_at(homogeneous, height)
+            if region is not None:
+                return region.section
+        return section_at(_section_height(float(height), certificate))
+
+    layer = -1
+    while layer+1 < count:
+        layer = max(layer+1, control.next_layer if control is not None else 0)
+        if layer >= count:
+            break
+        if control is not None and control.previous is not None:
+            previous, control.previous = control.previous, None
+        audit.checkpoint()
+        # Top-of-layer placement, intersect epsilon below the solid's last face.
+        z = min(low+(layer+1)*h, high-1e-6)
+        thickness=min(h,high-(low+layer*h))
+        sample_z=low+layer*h+thickness/2 if centered_sections else z
+        representative_z = _section_height(float(sample_z), certificate)
+        geometry = sample(sample_z)
+        if geometry.is_empty:
+            continue
+        if homogeneous and settings.instruction_shortcut_version >= 3:
+            from .homogeneity import region_at
+            if region_at(homogeneous, sample_z) is not None:
+                # A canonical per-layer anchor makes path order a function of
+                # this complete section and parity, independent of arrival.
+                previous = None
+        audit.emit("section", f"Layer {layer+1}/{count}: {len(polygons(geometry))} region(s)", data={"layer": layer, "height": z, "sample_height":sample_z,"centered_section":centered_sections,"representative_height":representative_z,"area": geometry.area}, math={"plane": [0, 0, 1, -representative_z], "operation": "triangle-plane intersection; nested rings use even-odd fill; command bead top at layer height"})
+        solid = ((not internal_bottom and layer < settings.solid_layers)
+                 or (not internal_top and layer >= count-settings.solid_layers))
+        density = 1.0 if solid else settings.infill
+        check_skin = not solid and bool(settings.solid_layers) and not (homogeneous and settings.infill == 1)
+
+        def skin_neighbors():
+            dz = settings.solid_layers*h
+            if context_at is not None:
+                bottom,top=skin_context.bounds[:,2]
+                return (context_at(float(min(sample_z+dz,top-1e-6))),
+                        context_at(float(max(sample_z-dz,bottom+1e-6))))
+            return (sample(min(sample_z+dz, high-1e-6)), sample(max(sample_z-dz, low+1e-6)))
+
+        parity = (layer+layer_offset) % 2
+        key = (density, check_skin, geometry.wkb) if settings.fast_slicing else None
+        if key is not None and len(key[2]) > 1_000_000:
+            key = None
+        cached = templates.get(parity)
+        neighbors = None
+        reused = False
+        if key is not None and cached is not None and key == cached[0]:
+            _, source_layer, source_z, source_neighbors, template = cached
+            neighbors = skin_neighbors() if source_neighbors else ()
+            if tuple(neighbor.wkb for neighbor in neighbors) == source_neighbors:
+                paths = list(_layer_copy(template, layer, z))
+                reused = True
+                audit.emit("layer_reuse", "Reused verified layer geometry",
+                           data={"layer": layer, "source_layer": source_layer, "translation_mm": [0., 0., z-source_z]})
+        if not reused:
+            through_solid = None
+            paths = []
+            for poly in polygons(geometry):
+                poly_start=len(paths)
+                intended_solid=poly.difference(poly.buffer(-width*settings.walls,join_style='mitre'))
+                for wall in range(settings.walls):
+                    inset = poly.buffer(-width*(wall+0.5), join_style="mitre")
+                    for p in polygons(inset):
+                        for ring in [p.exterior, *p.interiors]:
+                            points = np.column_stack((np.asarray(ring.coords), np.full(len(ring.coords), z)))
+                            paths.append(PathSegment(resample(points, settings.segment_length), layer, "wall", z))
+                # Let infill bond to the inner perimeter. The old positive inset
+                # deliberately left an air seam even for a fully dense layer.
+                modern_fill = settings.fill_layout_version >= 2
+                wall_offset = settings.walls-.05 if modern_fill else settings.walls+.2
+                interior = poly.buffer(-width*wall_offset, join_style="mitre")
+                if interior.is_empty:
+                    if settings.adaptive_gap_fill and fill_gaps:
+                        from .gap_fill import gap_paths
+                        for xy,widths in gap_paths(poly,paths[poly_start:],settings,audit):
+                            paths.append(PathSegment(np.c_[xy,np.full(len(xy),z)],layer,'wall',z,widths=widths))
+                    continue
+                # Local upper/lower surfaces also receive solid skin on terraces.
+                if check_skin and through_solid is None:
+                    neighbors = neighbors or skin_neighbors()
+                    through_solid = neighbors[0].intersection(neighbors[1])
+                skin = None if through_solid is None else interior.difference(through_solid)
+                regions = [(interior if skin is None else interior.difference(skin), density)]
+                if skin is not None and not skin.is_empty:
+                    regions.append((skin, 1.0))
+                for region, fill in regions:
+                    if fill==1.:intended_solid=intended_solid.union(region)
+                    if region.is_empty or fill <= 0:
+                        continue
+                    xmin, ymin, xmax, ymax = region.bounds
+                    spacing = width/fill
+                    horizontal = parity == 0
+                    start, stop = (ymin, ymax) if horizontal else (xmin, xmax)
+                    if modern_fill and fill == 1:
+                        rows = max(1, int(np.ceil((stop-start)/width)))
+                        spacing = (stop-start)/rows
+                        centers = start+(np.arange(rows)+.5)*spacing
+                    else:
+                        centers = np.arange(start+spacing/2, stop, spacing)
+                    for i, v in enumerate(centers):
+                        line = LineString([(xmin-1, v), (xmax+1, v)]) if horizontal else LineString([(v, ymin-1), (v, ymax+1)])
+                        for piece in _lines(line.intersection(region)):
+                            if piece.length < PATH_POSITION_EPSILON:
+                                audit.emit("degenerate_path", "Ignored a roundoff-sized clipped fill line", level="DEBUG",
+                                           data={"layer": layer, "role": "solid" if fill == 1 else "infill", "source_length_mm": piece.length,
+                                                 "position_epsilon_mm": PATH_POSITION_EPSILON},
+                                           math={"coordinates": np.asarray(piece.coords)})
+                                continue
+                            xy = np.asarray(piece.coords)
+                            if i % 2:
+                                xy = xy[::-1]
+                            points = np.column_stack((xy, np.full(len(xy), z)))
+                            paths.append(PathSegment(resample(points, settings.segment_length), layer, "solid" if fill == 1 else "infill", z))
+                if settings.adaptive_gap_fill and fill_gaps:
+                    from .gap_fill import gap_paths
+                    for xy,widths in gap_paths(intended_solid,paths[poly_start:],settings,audit):
+                        paths.append(PathSegment(np.c_[xy,np.full(len(xy),z)],layer,'wall',z,widths=widths))
+            if key is not None and sum(len(path.points) for path in paths) <= 100_000:
+                neighbor_wkb = tuple(neighbor.wkb for neighbor in neighbors or ())
+                if len(key[2])+sum(map(len, neighbor_wkb)) <= 1_000_000:
+                    templates[parity] = (key, layer, z, neighbor_wkb, list(_layer_copy(paths, layer, z)))
+        audit.emit("layer_paths", "Layer boundaries and fill prepared", data={"layer": layer,
+                   "walls": sum(p.role == "wall" for p in paths), "solid_paths": sum(p.role == "solid" for p in paths),
+                   "infill_paths": sum(p.role == "infill" for p in paths), "section_area": geometry.area})
+        # Boundaries first, then nearest endpoints within each role. Previously
+        # nearby fill interrupted walls, making partial layers look shell-less.
+        while paths:
+            if control is not None and control.next_layer > layer:
+                break
+            index = min(range(len(paths)), key=lambda i: (paths[i].role != "wall", 0 if previous is None else np.linalg.norm(paths[i].points[0]-previous), i))
+            path = paths.pop(index)
+            path.thickness = min(h, high-(low+layer*h))
+            previous = path.points[-1]
+            yield path
+
+
+def parse_gcode(text, spacing=2.0):
+    """Read linear deposition moves; reject unsupported geometrical modal state.
+
+    External start/end, heating, homing and travel are NOT passed through: the
+    multi-axis planner regenerates all travel and extrusion state itself.
+    """
+    position, e, absolute, relative_e, feed, layer = np.zeros(3), 0.0, True, False, 1200.0, 0
+    chain, amounts = [], []
+    last_z = None
+    def flush():
+        nonlocal chain, amounts
+        if len(chain) >= 2:
+            p = PathSegment(np.asarray(chain), layer, "external", float(chain[-1][2]), np.asarray(amounts))
+            chain, amounts = [], []
+            return p
+        chain, amounts = [], []
+        return None
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = re.sub(r"\([^)]*\)", "", raw.split(";", 1)[0]).strip().upper()
+        words = [(a, float(b)) for a, b in re.findall(r"([A-Z])\s*([-+]?(?:\d*\.\d+|\d+\.?\d*))", line)]
+        if not words:
+            continue
+        codes = [(a, int(b)) for a, b in words if a in "GM"]
+        values = {a: b for a, b in words if a not in "GMN"}
+        if ("G", 20) in codes or any(a == "G" and b in (2, 3, 5, 10, 53, 54, 55, 56, 57, 58, 59) for a, b in codes):
+            raise PlanningError("EXTERNAL_GCODE_DIALECT", "External slicer must output millimetre linear moves without coordinate offsets/arcs", line=number, text=raw)
+        if ("G", 90) in codes:
+            absolute = True
+        if ("G", 91) in codes:
+            absolute = False
+        if ("M", 82) in codes:
+            relative_e = False
+        if ("M", 83) in codes:
+            relative_e = True
+        if ("G", 92) in codes:
+            if any(k in values for k in "XYZ"):
+                raise PlanningError("EXTERNAL_COORDINATE_RESET", "XYZ G92 resets are unsupported; disable external start scripts", line=number)
+            e = values.get("E", e)
+            continue
+        if not any(a == "G" and b in (0, 1) for a, b in codes):
+            continue
+        old = position.copy()
+        for i, key in enumerate("XYZ"):
+            if key in values:
+                position[i] = values[key] if absolute else position[i]+values[key]
+        de = values.get("E", 0) if relative_e else values.get("E", e)-e
+        if "E" in values:
+            e = e+de if relative_e else values["E"]
+        feed = values.get("F", feed)
+        if de <= 0 or np.linalg.norm(position-old) < 1e-9:
+            item = flush()
+            if item:
+                yield item
+            continue
+        if last_z is not None and abs(position[2]-last_z) > 1e-6:
+            item = flush()
+            if item:
+                yield item
+            layer += 1
+        last_z = position[2]
+        samples = resample([old, position], spacing)
+        if not chain:
+            chain, amounts = [old.copy()], [0.0]
+        chain.extend(samples[1:])
+        amounts.extend([de/(len(samples)-1)]*(len(samples)-1))
+    item = flush()
+    if item:
+        yield item
+
+
+def external_paths(mesh, settings, audit):
+    exe = allowed_path(settings.slicer_executable)
+    if not exe.is_file():
+        raise PlanningError("SLICER_MISSING", "Select an installed slicer executable")
+    profile = allowed_path(settings.slicer_profile) if settings.slicer_profile else None
+    if profile is None or not profile.is_file():
+        raise PlanningError("PROFILE_MISSING", "External slicing requires an explicit printer/print profile")
+    with tempfile.TemporaryDirectory(prefix="sn-slicer-") as directory:
+        source, output = Path(directory)/"chunk.stl", Path(directory)/"chunk.gcode"
+        mesh.export(source)
+        if settings.backend == "prusa":
+            command = [str(exe), "--load", str(profile), "--export-gcode", "--dont-arrange", "--layer-height", str(settings.layer_height), "--first-layer-height", str(settings.layer_height), "--skirts", "0", "--brim-width", "0", "--no-support-material", "--start-gcode", "", "--end-gcode", "", "--output", str(output), str(source)]
+        else:
+            command = [str(exe), "slice", "-j", str(profile), "-s", "machine_center_is_zero=true", "-s", "center_object=false", "-s", f"layer_height={settings.layer_height}", "-s", f"layer_height_0={settings.layer_height}", "-s", "adhesion_type=none", "-s", "support_enable=false", "-s", "machine_start_gcode=", "-s", "machine_end_gcode=", "-l", str(source), "-o", str(output)]
+        audit.emit("external", f"Running {settings.backend}", data={"command": command})
+        log_path = audit.directory / f"external-{time.time_ns()}.log"
+        with log_path.open("w", encoding="utf-8") as log:
+            flags = subprocess.CREATE_NO_WINDOW if hasattr(subprocess, "CREATE_NO_WINDOW") else 0
+            process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, shell=False, creationflags=flags)
+            start = time.monotonic()
+            try:
+                while process.poll() is None:
+                    audit.checkpoint()
+                    if time.monotonic()-start > settings.external_timeout:
+                        raise PlanningError("SLICER_TIMEOUT", "External slicing timed out", log=str(log_path))
+                    time.sleep(0.1)
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
+        if process.returncode or not output.is_file():
+            raise PlanningError("SLICER_FAILED", "External slicer did not produce a program", returncode=process.returncode, log=str(log_path))
+        yield from parse_gcode(output.read_text(encoding="utf-8", errors="replace"), settings.segment_length)

@@ -1,0 +1,57 @@
+{
+  "fluted_hub": {
+    "file": "C:\\Users\\Elijah\\Documents\\UF Engineering\\Five Axis Slicer\\examples\\hybrid_validation\\fluted_hub.stl",
+    "description": "Twisting six-lobed hub, four rectangular ribs, square crown, axial bore and mounting holes",
+    "faces": 7504,
+    "volume_mm3": 274.8813584626924,
+    "dimensions_mm": [
+      12.0,
+      10.0,
+      7.5
+    ]
+  },
+  "dome_chimney": {
+    "file": "C:\\Users\\Elijah\\Documents\\UF Engineering\\Five Axis Slicer\\examples\\hybrid_validation\\dome_chimney.stl",
+    "description": "Faceted spherical dome joined to a rotated square chimney and a rectangular keyway",
+    "faces": 2182,
+    "volume_mm3": 335.3469024676073,
+    "dimensions_mm": [
+      12.0,
+      12.0,
+      7.5
+    ]
+  },
+  "twisted_duct": {
+    "file": "C:\\Users\\Elijah\\Documents\\UF Engineering\\Five Axis Slicer\\examples\\hybrid_validation\\twisted_duct.stl",
+    "description": "Hollow curved duct with changing superellipse sections, an S-bend, square base and square outlet",
+    "faces": 16928,
+    "volume_mm3": 328.39630448961543,
+    "dimensions_mm": [
+      11.0,
+      11.0,
+      8.5
+    ]
+  },
+  "hooked_keyway": {
+    "file": "C:\\Users\\Elijah\\Documents\\UF Engineering\\Five Axis Slicer\\examples\\hybrid_validation\\hooked_keyway.stl",
+    "description": "Thick reentrant curved hook joined to a cubic foot, rectangular stem and notched end tab",
+    "faces": 868,
+    "volume_mm3": 109.71366934387761,
+    "dimensions_mm": [
+      7.0,
+      9.099363893270493,
+      8.799717277288437
+    ]
+  },
+  "bored_saddle": {
+    "file": "C:\\Users\\Elijah\\Documents\\UF Engineering\\Five Axis Slicer\\examples\\hybrid_validation\\bored_saddle.stl",
+    "description": "Rounded two-wing saddle, rectangular pedestal and plinth, blind side bores and a rectangular keyway",
+    "faces": 1152,
+    "volume_mm3": 192.43848034237965,
+    "dimensions_mm": [
+      6.0,
+      14.0,
+      7.4
+    ]
+  }
+}

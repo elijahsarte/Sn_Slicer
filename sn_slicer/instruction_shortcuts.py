@@ -1,0 +1,537 @@
+"""Instruction cycles with a bounded geometric and material certificate.
+
+One two-layer cycle is checked against the preceding cycle and its own
+deposition history. Older cycles and the fixed prefix are excluded by a
+plane normal to the chunk's build axis. Output copies reuse that certificate.
+"""
+from collections import deque
+from dataclasses import dataclass, replace
+
+import numpy as np
+
+from .audit import PlanningError
+from .collision import CollisionWorld
+from .math3d import transform_points, unit
+from .support import MaterialSupport
+
+
+class PathCursor:
+    def __init__(self, paths):
+        self.source = iter(paths)
+        self.index = 0
+        self.pending = deque()
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if self.pending:
+            return self.pending.popleft()
+        path = next(self.source)
+        index, self.index = self.index, self.index+1
+        return index, path
+
+    def restore(self, paths):
+        self.pending.extendleft(reversed(paths))
+
+    @property
+    def can_skip(self):
+        return not self.pending and getattr(self.source, 'can_skip', False)
+
+    def skip_layers(self, block):
+        self.source.skip_layers(block['last_layer'], block['path_count'], block['previous'])
+        self.index += block['path_count']-1
+
+
+class ProofAudit:
+    """Keep speculative certificate geometry out of the printer's replay."""
+    def __init__(self, audit):
+        self.audit = audit
+
+    def checkpoint(self):
+        self.audit.checkpoint()
+
+    def emit(self, *args, **kwargs):
+        pass
+
+    def record_material(self, *args):
+        pass
+
+    def set_state(self,*args):
+        pass
+
+    def optional_search_deadline(self,seconds=2.):
+        return self.audit.optional_search_deadline(seconds)
+
+    def rotary_search_deadline(self):
+        return self.audit.rotary_search_deadline()
+
+    def deadline(self,*args,**kwargs):
+        return self.audit.deadline(*args,**kwargs)
+
+
+@dataclass
+class CopyResult:
+    paths: list
+    beads: list
+    path_block: dict | None = None
+
+
+def _path_equal(source, target, dz, tolerance):
+    a, ma = source
+    b, mb = target
+    if a.role != b.role or a.thickness != b.thickness or a.arc is not None or b.arc is not None:
+        return False
+    for x, y in ((a.extrusion, b.extrusion), (a.widths, b.widths)):
+        if (x is None) != (y is None) or (x is not None and not np.array_equal(x, y)):
+            return False
+    for x, y in ((a.points, b.points), (ma.points, mb.points), (ma.source_points, mb.source_points)):
+        if x.shape != y.shape or not np.allclose(x+[0., 0., dz], y, atol=tolerance, rtol=0):
+            return False
+    return (np.array_equal(ma.normals, mb.normals)
+            and np.array_equal(ma.volume_scales, mb.volume_scales))
+
+
+def _trace(planner, q0, q1, start_point, end_point):
+    kin, settings = planner.kinematics, planner.settings
+    resolution = np.where(kin.rotary, min(2., settings.collision_step_deg), planner.support.spacing)
+    count = max(5, int(np.ceil(np.max(np.abs(q1-q0)/resolution)))+1,
+                int(np.ceil(np.linalg.norm(np.asarray(end_point)-start_point)/planner.support.spacing))+1)
+    if count > 4096:
+        raise ValueError("Template motion exceeds the existing motion sample limit")
+    points, normals = [], []
+    fractions = np.linspace(0., 1., count)
+    for start in range(0, count, 64):
+        p, n = kin.part_poses(q0+(q1-q0)*fractions[start:start+64, None])
+        points.extend(p)
+        normals.extend(n)
+    return np.asarray(points), np.asarray(normals)
+
+
+class InstructionShortcuts:
+    def __init__(self, planner, chunk):
+        self.planner, self.chunk = planner, chunk
+        self.region = None
+        self.attempted = set()
+        self.affine_attempted = set()
+        self.sources = []
+        self.shapes = {}
+        self.axis = unit(chunk.to_part[:3,2])
+        self.joint_axis = np.zeros(len(planner.q))
+
+    def eligible(self):
+        p = self.planner
+        return (p.settings.fast_slicing and p.settings.instruction_shortcut_version >= 2
+                and not getattr(p,'_schedule_interleaved',False)
+                and p.settings.backend == "builtin" and not p.plan.preview
+                and p._verify_prefix is None
+                and (p.kinematics.analytic_cartesian or p.kinematics.wrist_sequence)
+                and self.chunk.classification is not None and not self.chunk.classification["field"]
+                and np.allclose(self.chunk.to_part[:3,:3].T@self.chunk.to_part[:3,:3],np.eye(3),atol=1e-10,rtol=0)
+                and not p.world.assumed_solids and not p.support.substrates
+                and not p.settings.intent_regions)
+
+    def observe(self, index, path, mapped):
+        if not self.eligible():
+            return
+        if self.region is None:
+            region = next((r for r in self.chunk.homogeneity
+                           if r.first_layer == path.layer and r.first_layer not in self.attempted), None)
+            if region is None:
+                return
+            self.region = region
+            p = self.planner
+            self.start = len(p.plan.instructions)
+            self.q0, self.point0 = p.q.copy(), p.current_point.copy()
+            self.joint_axis[:3] = p.kinematics.forward(self.q0).frames[p.machine.bed][:3,:3]@self.axis
+            self.retracted = p._retracted
+            self.prefix_top = (-np.inf if p.world.material_bounds is None else
+                               self._project_bounds(p.world.material_bounds)[1])
+            self.material_start = len(p.world.centers)
+            self.support_start = len(p.support.beads)
+            self.sources, self.shapes = [], {}
+        if path.layer < self.region.first_layer+2:
+            self.sources.append((index, (path, mapped), len(self.planner.plan.instructions)))
+
+    def observed_beads(self, printable):
+        if self.region is not None:
+            if not printable:
+                self.attempted.add(self.region.first_layer)
+                self.region = None
+                return
+            self.shapes.update({i: (height, width) for i, height, width in self.planner._path_beads})
+
+    def try_copy(self, current, cursor):
+        if self.region is None:
+            from .affine_shortcut import try_block
+            result=try_block(self,current,cursor)
+            if result is not None:return result
+        if self.region is None or current[1][0].layer < self.region.first_layer+2:
+            return None
+        region = self.region
+        self.attempted.add(region.first_layer)
+        self.region = None
+        p = self.planner
+        if not self.sources or not self.eligible():
+            return None
+        count = (region.last_layer-region.first_layer+1)//2-1
+        if count < 1:
+            return None
+        last_layer = region.first_layer+2*(count+1)-1
+        if p.settings.instruction_shortcut_version >= 3 and cursor.can_skip:
+            if current[1][0].layer != region.first_layer+2:
+                return None
+            try:
+                with p.audit.deadline(p.settings.arrival_time_limit, operation='instruction_shortcut_certificate'):
+                    certificate = self._certify_cycle(count, 2*p.settings.layer_height, region)
+            except (ValueError, PlanningError) as exc:
+                if isinstance(exc, PlanningError) and exc.code in ('CANCELLED', 'LOG_STORAGE', 'DISPLAY_STORAGE'):
+                    raise
+                p.audit.emit('shortcut_declined', 'Homogeneous geometry needs ordinary instruction planning',
+                             data={'chunk': self.chunk.id, 'region': region.record(), 'reason': str(exc)})
+                return None
+            height = 2*p.settings.layer_height
+            path_block = {'chunk': self.chunk.id, 'first_contour': current[0],
+                          'last_contour': current[0]+count*len(self.sources)-1,
+                          'first_layer': region.first_layer+2, 'last_layer': last_layer,
+                          'path_count': count*len(self.sources), 'region': region.record(),
+                          'previous': (self.sources[-1][1][0].points[-1]+[0., 0., count*height]).tolist(),
+                          'last_role': self.sources[-1][1][0].role}
+            # The canonical section/parity generator has no layer-dependent
+            # inputs inside this certified interval. Skip it directly rather
+            # than constructing and comparing all its repeated target paths.
+            result = self._copy_bulk(count, height, certificate, path_block)
+            cursor.skip_layers(path_block)
+            return result
+        consumed = [current]
+        while consumed[-1][1][0].layer <= last_layer:
+            try:
+                consumed.append(next(cursor))
+            except StopIteration:
+                break
+        if consumed[-1][1][0].layer > last_layer:
+            cursor.restore([consumed.pop()])
+        height = 2*p.settings.layer_height
+        source_count = len(self.sources)
+        reason = None
+        if len(consumed) != count*source_count:
+            reason = "Repeated layers have a different number of paths"
+        elif sum(len(path.points) for _, (path, _) in consumed) > 1_000_000:
+            reason = "Instruction shortcut exceeds its prepared-point budget"
+        else:
+            for j, (_, target) in enumerate(consumed):
+                p.audit.checkpoint()
+                _, source, _ = self.sources[j % source_count]
+                dz = height*(1+j//source_count)
+                if not _path_equal(source, target, dz, region.tolerance):
+                    reason = "Layer role, thickness, flow, mapping or ordered path geometry changes"
+                    break
+        result = None
+        if reason is None:
+            try:
+                with p.audit.deadline(p.settings.arrival_time_limit, operation="instruction_shortcut_certificate"):
+                    result = self._certify_cycle(count, height, region)
+            except (ValueError, PlanningError) as exc:
+                if isinstance(exc, PlanningError) and exc.code in ("CANCELLED", "LOG_STORAGE", "DISPLAY_STORAGE"):
+                    raise
+                reason = str(exc)
+        if result is None:
+            cursor.restore(consumed[1:])
+            p.audit.emit("shortcut_declined", "Homogeneous geometry needs ordinary instruction planning",
+                         data={"chunk": self.chunk.id, "region": region.record(), "reason": reason})
+            return None
+        return self._copy_cycle(consumed, count, height, result)
+
+    def _close_cycle(self, commands, height):
+        p = self.planner
+        destination = self.q0.copy()
+        destination += height*self.joint_axis
+        pose = p.kinematics.forward(destination)
+        point = transform_points(np.linalg.inv(pose.frames[p.machine.bed]), pose.tip)
+        route = p._travel_routes(destination, point, self.axis)
+        if route is None:
+            raise ValueError("No verified route closes the instruction cycle")
+        extra, previous = [], p.q.copy()
+        last = commands[-1]
+
+        def append(q, point, kind, extrusion, requested):
+            nonlocal previous
+            seconds = max(.0001, requested, p.kinematics.duration(previous, q))
+            extra.append(replace(last, joints=np.asarray(q).tolist(), point=np.asarray(point).tolist(),
+                                 kind=kind, mode="transition", normal=self.axis.tolist(),
+                                 extrusion=extrusion, seconds=seconds))
+            previous = np.asarray(q)
+
+        retracted = p._retracted
+        if p.settings.retraction and not retracted:
+            append(p.q, p.current_point, "retract", -p.settings.retraction, p.settings.retraction/20)
+            retracted = True
+        current = p.current_point
+        for q in route:
+            pose = p.kinematics.forward(q)
+            part = transform_points(np.linalg.inv(pose.frames[p.machine.bed]), pose.tip)
+            append(q, part, "travel", 0., np.linalg.norm(part-current)/p.settings.travel_speed)
+            current = part
+        if p.settings.retraction and retracted != self.retracted:
+            append(previous, current, "unretract", p.settings.retraction, p.settings.retraction/20)
+        return extra
+
+    def _project_bounds(self,bounds):
+        center=np.mean(bounds,axis=0);extent=(bounds[1]-bounds[0])*.5
+        middle=float(center@self.axis);radius=float(extent@abs(self.axis))
+        return middle-radius,middle+radius
+
+    def _certify_cycle(self, copies, height, region):
+        p, kin = self.planner, self.planner.kinematics
+        commands = list(p.plan.instructions[self.start:])
+        if not commands or len(commands) > 4000:
+            raise ValueError("Instruction cycle exceeds its command budget")
+        commands.extend(self._close_cycle(commands, height))
+        if copies*len(commands) > 1_000_000:
+            raise ValueError("Copied instruction output exceeds its command budget")
+        joints = np.asarray([self.q0, *[c.joints for c in commands]])
+        # A constant tilted bed is as translationally equivariant as an
+        # untilted one: R_bed*axis is the carriage translation direction.
+        # Retain the proven legacy pure-yaw family for a global-Z build axis.
+        vertical_yaw=(np.array_equal(self.axis,[0.,0.,1.]) and np.all(joints[:,3:5]==0))
+        constant_bed=np.allclose(joints[:,3:6],joints[0,3:6],atol=1e-10,rtol=0)
+        if not (vertical_yaw or constant_bed):
+            raise ValueError("The cycle changes its bed frame without a proven translation symmetry")
+        final = self.q0.copy()
+        final += height*self.joint_axis
+        if not np.allclose(joints[-1], final, atol=1e-10, rtol=0):
+            raise ValueError("The cycle does not close its joint state")
+        shifted = joints.copy()
+        shifted += copies*height*self.joint_axis
+        if (np.any(np.minimum(joints.min(axis=0), shifted.min(axis=0)) < kin.minimum)
+                or np.any(np.maximum(joints.max(axis=0), shifted.max(axis=0)) > kin.maximum)):
+            raise ValueError("A repeated joint coordinate reaches its configured limit")
+
+        # Gather the template's actual part-space traces, once.
+        traces, shapes = {}, {}
+        area = np.pi*(p.machine.filament_diameter/2)**2
+        for i, command in enumerate(commands):
+            p.audit.checkpoint()
+            if command.kind != "extrude":
+                continue
+            start_point = self.point0 if i == 0 else np.asarray(commands[i-1].point)
+            points, normals = _trace(p, joints[i], joints[i+1], start_point, command.point)
+            if not (np.ptp(points@self.axis)<=1e-9
+                    and np.allclose(normals,self.axis,atol=1e-10,rtol=0)):
+                raise ValueError("The template deposition is not a translation along its chunk build axis "
+                                 f"(command {i}, height span {np.ptp(points@self.axis):.3g} mm, "
+                                 f"normal error {np.max(abs(normals-self.axis)):.3g}, "
+                                 f"joints {joints[i].tolist()} -> {joints[i+1].tolist()})")
+            length = np.linalg.norm(np.diff(points, axis=0), axis=1).sum()
+            shape = self.shapes.get(self.start+i)
+            if shape is None or length <= 1e-7 or shape[0] != p.settings.layer_height:
+                raise ValueError("Template material dimensions are unavailable or vary in height")
+            width = command.extrusion*area/(length*shape[0])
+            if not np.isclose(width, shape[1], atol=1e-9, rtol=1e-9):
+                raise ValueError("Template extrusion does not match its accepted bead dimensions")
+            traces[i], shapes[i] = (points, normals), (shape[0], width)
+
+        proof_audit = ProofAudit(p.audit)
+        proof_machine = p.machine.model_copy(update={"clearance": p.machine.clearance+1e-6,
+                                                     "contact_allowance": p.machine.contact_allowance-1e-6})
+        if proof_machine.contact_allowance <= 0:
+            raise ValueError("No numerical clearance margin for the shortcut proof")
+        # Kinematics are identical, while collision margins are slightly tighter.
+        proof_kin = type(kin)(proof_machine)
+        meshes = {name: {"vertices": mesh.vertices, "faces": mesh.faces}
+                  for name, mesh in p.world.meshes.items()}
+        world = CollisionWorld(proof_kin, p.settings, proof_audit, meshes)
+        support = MaterialSupport(p.settings, None)
+        support.tolerance = max(0., support.tolerance-1e-6)
+        cycle_bottom, cycle_top = np.inf, -np.inf
+        def add_material(points,normals,thickness,width,affine):
+            world.deposit_many(points[:-1],points[1:])
+            if (affine and np.all(np.linalg.norm(np.diff(points,axis=0),axis=1)>1e-8)
+                    and np.array_equal(normals,np.broadcast_to(normals[0],normals.shape))):
+                support.add(points[0],points[-1],normals[0],thickness,width)
+            else:
+                for a,b,up in zip(points[:-1],points[1:],normals[1:]):support.add(a,b,up,thickness,width)
+        for i, (points, normals) in traces.items():
+            thickness, width = shapes[i]
+            previous_points = points-height*self.axis
+            add_material(previous_points,normals,thickness,width,np.array_equal(joints[i,3:],joints[i+1,3:]))
+            low,high=self._project_bounds(world.material_bounds)
+            cycle_top = max(cycle_top, high+height)
+            cycle_bottom = min(cycle_bottom, low+height)
+
+        bounds = {c.name: [np.inf, -np.inf] for c in world.components}
+        boxes = {c.name: [np.full(3,np.inf),np.full(3,-np.inf)] for c in world.components}
+        moving = {}
+        start_pose = kin.forward(self.q0)
+        test_q = self.q0.copy()
+        test_q += self.joint_axis
+        lifted_pose = kin.forward(test_q)
+        inverse_bed=np.linalg.inv(start_pose.frames[p.machine.bed])
+        for c in world.components:
+            delta = inverse_bed[:3,:3]@(lifted_pose.frames[c.name][:3, 3]-start_pose.frames[c.name][:3, 3])
+            if np.allclose(delta, self.axis, atol=1e-10, rtol=0):
+                moving[c.name] = True
+            elif np.allclose(delta, 0., atol=1e-10, rtol=0):
+                moving[c.name] = False
+            else:
+                raise ValueError("The configured component does not have a proven build-axis translation")
+
+        sample_count = 0
+        for i, command in enumerate(commands):
+            p.audit.checkpoint()
+            q0, q1 = joints[i:i+2]
+            resolution = np.where(kin.rotary, p.settings.collision_step_deg, p.settings.collision_step_mm)
+            poses = (kin.forward(q0), kin.forward(q1))
+            spatial = max(np.linalg.norm(poses[1].frames[c.name][:3, 3]-poses[0].frames[c.name][:3, 3])
+                          for c in p.machine.components)
+            count = max(1, int(np.ceil(np.max(np.abs(q1-q0)/resolution))),
+                        int(np.ceil(spatial/p.settings.collision_step_mm)))
+            sample_count += count+1
+            if sample_count > 100_000:
+                raise ValueError("Instruction certificate exceeds its sweep sample budget")
+            for fraction in np.linspace(0., 1., count+1):
+                pose = kin.forward(q0+(q1-q0)*fraction)
+                inverse=np.linalg.inv(pose.frames[p.machine.bed])
+                for c in world.components:
+                    matrix = inverse@pose.frames[c.name]
+                    low, high = world.bounds[c.name]
+                    center = transform_points(matrix, (low+high)/2)
+                    extent = float(abs(matrix[:3,:3].T@self.axis)@((high-low)/2))
+                    position = float(center@self.axis)
+                    bounds[c.name][0] = min(bounds[c.name][0], position-extent)
+                    bounds[c.name][1] = max(bounds[c.name][1], position+extent)
+                    extent3=abs(matrix[:3,:3])@((high-low)/2)
+                    boxes[c.name][0]=np.minimum(boxes[c.name][0],center-extent3)
+                    boxes[c.name][1]=np.maximum(boxes[c.name][1],center+extent3)
+            start_point = self.point0 if i == 0 else np.asarray(commands[i-1].point)
+            contact = np.array([start_point, command.point])
+            if not world.sweep(q0, q1, contact, travel=command.kind != "extrude").clear:
+                raise ValueError("A template move collides with the preceding cycle or current cycle material")
+            if i in traces:
+                points, normals = traces[i]
+                thickness, width = shapes[i]
+                # Direct contact from the prior cycle is sufficient. Requiring
+                # all samples avoids depending on a bridge chosen in another path.
+                probes=[];ups=[]
+                for a, b, na, nb in zip(points[:-1], points[1:], normals[:-1], normals[1:]):
+                    n = max(1, int(np.ceil(np.linalg.norm(b-a)/support.spacing)))
+                    u = np.linspace(0., 1., n+1)[:, None]
+                    probes.append(a+u*(b-a));ups.append(na+u*(nb-na))
+                if not support.contacts(np.vstack(probes),np.vstack(ups),thickness).all():
+                    raise ValueError("A repeated extrusion lacks direct material contact")
+                add_material(points,normals,thickness,width,np.array_equal(q0[3:],q1[3:]))
+
+        # Future copies see one previous cycle, already checked above.
+        # All older cycles and the original prefix lie below these envelopes.
+        margin = proof_machine.clearance+1e-6
+        def translated_separation(moving_box,fixed_box):
+            first,last=height*self.axis,copies*height*self.axis
+            lo=moving_box[0]+np.minimum(first,last)
+            hi=moving_box[1]+np.maximum(first,last)
+            return bool(np.any(hi+margin<fixed_box[0]) or np.any(lo-margin>fixed_box[1]))
+        for name, is_moving in moving.items():
+            if not is_moving and name != p.machine.bed and not (
+                    bounds[name][1]+margin < cycle_bottom+height
+                    or bounds[name][0]-margin > cycle_top+copies*height
+                    or translated_separation(world.material_bounds,boxes[name])):
+                raise ValueError("Copied material can reach a fixed machine component")
+        for name, is_moving in moving.items():
+            if not is_moving:
+                continue
+            lowest = bounds[name][0]
+            if lowest <= cycle_top-2*height+margin:
+                raise ValueError("Older material can reach the template's swept component envelope")
+            if lowest+height <= self.prefix_top+margin:
+                raise ValueError("The fixed printed prefix can reach a repeated component envelope")
+            for other, other_moves in moving.items():
+                if other_moves:
+                    continue
+                if not (lowest+height > bounds[other][1]+margin
+                        or bounds[name][1]+copies*height < bounds[other][0]-margin
+                        or translated_separation(boxes[name],boxes[other])):
+                    raise ValueError("A repeated component can meet a fixed machine component")
+
+        # Certification is complete before any extra or repeated instruction is emitted.
+        p.audit.emit("instruction_shortcut", "Certified a repeating printer instruction cycle",
+                     data={"region": region.record(), "source_layers": [region.first_layer, region.first_layer+1],
+                           "copies": copies, "cycle_height_mm": height, "template_instructions": len(commands),
+                           "sweep_samples_checked_once": sample_count,
+                           "part_translation_axis": self.axis.tolist(),"joint_translation_axis":self.joint_axis.tolist(),
+                           "proof": "build-axis-equivariant kinematics, closed joint cycle, interval limits, prior-cycle support and collision, older-material and fixed-component separation"})
+        return commands, traces, shapes
+
+    def _copy_cycle(self, targets, copies, height, certificate):
+        p = self.planner
+        commands, traces, shapes = certificate
+        all_beads = []
+        extra = commands[len(p.plan.instructions)-self.start:]
+        self._write(extra, {}, {}, 0., 0, self.sources[-1][0], all_beads)
+        for copy in range(1, copies+1):
+            p.audit.checkpoint()
+            self._write(commands, traces, shapes, copy*height, copy*2,
+                        self.sources[0][0]+copy*len(self.sources), all_beads)
+        p.plan.stats["shortcut_instructions"] = p.plan.stats.get("shortcut_instructions", 0)+copies*len(commands)
+        p.plan.stats["shortcut_layers"] = p.plan.stats.get("shortcut_layers", 0)+copies*2
+        return CopyResult(targets, all_beads)
+
+    def _copy_bulk(self, copies, height, certificate, path_block):
+        from .instruction_blocks import recipe, records
+        from .planner import Instruction
+        p = self.planner
+        commands, _, _ = certificate
+        extra = commands[len(p.plan.instructions)-self.start:]
+        self._write(extra, {}, {}, 0., 0, self.sources[-1][0], [])
+        start = len(p.plan.instructions)
+        block = recipe(commands, copies, height, 1, 2, timing_guard=True,
+                       point_axis=self.axis,joint_axis=self.joint_axis)
+        p.audit.checkpoint()
+        copied = [Instruction(**record) for record in records(block)]
+        p.plan.instructions.extend(copied)
+        final = copied[-1]
+        p.q, p.current_point = np.asarray(final.joints), np.asarray(final.point)
+        p._context.update(layer=final.layer, role=final.role)
+        p._retracted = self.retracted
+        p.audit.emit('instruction_cycle', 'Copied the homogeneous layer range as one instruction block',
+                     data={'start_index': start, 'count': len(copied), 'block': block})
+        p.audit.set_state('planner', {'joints': p.q, 'point': p.current_point, 'context': p._context,
+                                      'retracted': p._retracted, 'field_active': False,
+                                      'contour_fallback': False, 'instruction_count': len(p.plan.instructions)})
+        offsets = np.arange(1, copies+1)[:,None]*height*self.axis
+        p.world.copy_material(self.material_start, offsets)
+        p.support.copy_material(self.support_start, offsets)
+        p._bulk_cycles.append((start, len(p.plan.instructions), block))
+        beads = [[start+copy*len(commands)+index-self.start, thickness, width]
+                 for copy in range(copies) for index, (thickness, width) in self.shapes.items()]
+        p.plan.stats['shortcut_instructions'] = p.plan.stats.get('shortcut_instructions', 0)+len(copied)
+        p.plan.stats['shortcut_layers'] = p.plan.stats.get('shortcut_layers', 0)+copies*2
+        return CopyResult([], beads, path_block)
+
+    def _write(self, commands, traces, shapes, dz, layer_delta, contour, beads):
+        p = self.planner
+        shift = dz*self.axis
+        source_starts = [start-self.start for _, _, start in self.sources]
+        for i, command in enumerate(commands):
+            p.audit.checkpoint()
+            p._context.update(layer=command.layer+layer_delta, role=command.role)
+            source_path = max(0, int(np.searchsorted(source_starts, i, side="right"))-1)
+            command_contour = contour+self.sources[source_path][0]-self.sources[0][0]
+            p._path_index = command_contour
+            q = np.asarray(command.joints).copy()
+            q += dz*self.joint_axis
+            point = np.asarray(command.point)+shift
+            p._source_calculation = ({"template_instruction": self.start+i,
+                                      "translation_mm": shift.tolist(),
+                                      "equations": ["q_copy = q_template + joint_axis_translation",
+                                                    "E_copy = E_template"],
+                                      "template_extrusion_mm": command.extrusion}
+                                     if dz and command.kind == "extrude" else None)
+            with p.audit.scope(layer=p._context["layer"], contour=command_contour, evaluation="instruction_shortcut"):
+                p._append(q, point, command.normal, command.kind, command.mode, command.extrusion,
+                          command.seconds*(1+1e-9)+1e-9,bead_height=command.bead_height)
+                if command.kind in ("retract", "unretract"):
+                    p._retracted = command.kind == "retract"
+                if i in traces:
+                    points, normals = traces[i]
+                    thickness, width = shapes[i]
+                    p._deposit_trace(points+shift, normals, thickness, width, affine=False)
+                    beads.append([len(p.plan.instructions)-1, thickness, width])
