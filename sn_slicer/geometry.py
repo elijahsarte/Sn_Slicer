@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import trimesh
 from shapely import make_valid
+from shapely.affinity import affine_transform
 from shapely.geometry import GeometryCollection, Polygon
 
 from .audit import PlanningError
@@ -74,6 +75,13 @@ def load_document(path, scale=1.0, center=True, audit=None) -> Document:
         shift = -np.array([*mesh.bounds.mean(axis=0)[:2], mesh.bounds[0, 2]])
         mesh.apply_translation(shift)
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    # Preserve original smooth surface/curve provenance *after* all global
+    # centering/scaling transformations. Exact source sections are available
+    # for unchanged root geometry; Boolean-derived chunks fall back to meshes.
+    if path.suffix.lower() in ('.step','.stp','.iges','.igs','.brep'):
+        mesh.metadata['native_section']={'path':str(path),'sha256':digest,
+                                         'scale':float(scale),'translation':shift.tolist(),
+                                         'bounds':np.asarray(mesh.bounds).tolist()}
     if audit:
         audit.emit("import", f"Loaded {path.name}: {len(mesh.faces):,} triangles", data={"path": str(path), "sha256": digest, "scale": scale, "translation": shift, "bounds": mesh.bounds, "volume": mesh.volume}, visual={"mesh": {"vertices": mesh.vertices, "faces": mesh.faces}})
     return Document(mesh, str(path), digest, shift)
@@ -88,6 +96,26 @@ def polygons(geometry):
 
 
 def section(mesh, height):
+    native=mesh.metadata.get('native_section')
+    if native:
+        from .cad import native_section
+        # Exact B-rep sampling is allowed only while the mesh still occupies
+        # its imported global bounds. A transformed/cropped child must not
+        # silently inherit sections from a different CAD coordinate frame.
+        same_bounds=np.allclose(np.asarray(native['bounds']),mesh.bounds,atol=1e-8,rtol=0)
+        if same_bounds and Path(native['path']).is_file():
+            z=(float(height)-native['translation'][2])/native['scale']
+            # Deflection is a world-space geometric tolerance: scale it back
+            # into the source CAD coordinate system before curve sampling.
+            exact=native_section(native['path'],z,chord_tolerance=max(1e-7,
+                                 float(mesh.metadata.get('cad_chord_tolerance',.02))/native['scale']))
+            result=GeometryCollection()
+            for poly in exact:
+                scaled=affine_transform(
+                    poly,(native['scale'],0,0,native['scale'],
+                          native['translation'][0],native['translation'][1]))
+                result=result.symmetric_difference(scaled)
+            return result
     path = mesh.section(plane_origin=(0, 0, height), plane_normal=(0, 0, 1))
     if path is None:
         return GeometryCollection()

@@ -146,6 +146,7 @@ class Settings(Model):
     layer_height: float = Field(default=0.4, gt=0, le=5)
     line_width: float = Field(default=0.45, gt=0, le=5)
     walls: int = Field(default=2, ge=1, le=20)
+    hollow: bool = True
     infill: float = Field(default=0.2, ge=0, le=1)
     solid_layers: int = Field(default=3, ge=0, le=30)
     print_speed: float = Field(default=30, gt=0)
@@ -204,6 +205,7 @@ class Settings(Model):
     collision_step_deg: float = Field(default=3, gt=0, le=15)
     retraction: float = Field(default=0.8, ge=0)
     travel_lift: float = Field(default=3, gt=0)
+    gpu_mode: Literal["auto", "off"] = "auto"  # Optional large-grid CUDA; VTK still uses OpenGL.
     visual_enabled: bool = True
     record_replay: bool = True
     record_state: bool = True
@@ -237,6 +239,15 @@ def default_machine() -> Machine:
     for letter, vector, limit in [("A", ("1", "0", "0"), 110), ("B", ("0", "1", "0"), 110), ("C", ("0", "0", "1"), 360)]:
         axes.append(Axis(name=letter, letter=letter, component="bed", minimum=-limit, maximum=limit, speed=40, transforms=[Transform(vector=vector)]))
     return Machine(components=components, axes=axes)
+
+
+def settings_from_saved(data):
+    """Read settings from a persisted job without changing pre-Hollow jobs."""
+    if isinstance(data, Settings):
+        return data
+    if isinstance(data, dict) and 'hollow' not in data:
+        data = {**data, 'hollow': False}
+    return Settings.model_validate(data)
 
 
 def load_machine(path: str | Path) -> Machine:

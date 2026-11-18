@@ -126,3 +126,15 @@ def held_translation_is_local_optimum(kin, candidate, normal):
     home=kin.forward(kin.home).frames[kin.machine.bed][:3,:3]
     home_upright=np.allclose(home@normal,[0.,0.,1.],atol=1e-12,rtol=0)
     return not home_upright or np.allclose(home,bed,atol=1e-12,rtol=0)
+
+
+def deposition_mode_rank(candidate, selected_mode, rotary_requested, directly_interpolatable):
+    """Compare candidates without confusing faster free-heading with rotary.
+
+    Geometry/normal alignment and interpolation feasibility precede preference;
+    only when those are equal does the declared rotary intent outrank time.
+    This operates on pose data alone, independent of axis topology.
+    """
+    values = candidate_quality(candidate)
+    mode_penalty = int(bool(rotary_requested) and selected_mode != 'rotary')
+    return (not bool(directly_interpolatable), *values[:4], mode_penalty, *values[4:])

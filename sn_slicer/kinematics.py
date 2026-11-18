@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import itertools
 import warnings
 from collections import OrderedDict
@@ -64,6 +64,7 @@ class Kinematics:
         self.compiled = []
         self._forward_cache = OrderedDict()
         self._wrist_cache = OrderedDict()
+        self._solve_cache = OrderedDict()  # Exact-input memoization; machine-local.
         for axis in machine.axes:
             operations = [(t, [expression(v) for v in t.vector], expression(t.amount)) for t in axis.transforms]
             self.compiled.append(operations)
@@ -73,6 +74,11 @@ class Kinematics:
         self.analytic_cartesian = self._is_cartesian_bed()
         from .wrist import detect_wrist
         self.wrist_sequence=detect_wrist(machine)
+        # General-purpose acceleration is available for *every* component
+        # hierarchy / transform-expression topology, including arrangements
+        # for which no exact analytic inverse was proved.
+        from .generic_ik import GenericIK
+        self.generic_ik = GenericIK(self)
 
     def _is_cartesian_bed(self):
         """Prove the exact stock XYZ + bed Rx Ry Rz transform topology.
@@ -170,13 +176,7 @@ class Kinematics:
             normals[upright] = [0., 0., 1.]
             return points, normals
         if not self.analytic_cartesian:
-            points, normals = [], []
-            for q in joints:
-                pose = self.forward(q)
-                bed = pose.frames[self.machine.bed]
-                points.append(bed[:3, :3].T @ (pose.tip-bed[:3, 3]))
-                normals.append(bed[:3, :3].T @ pose.up)
-            return np.asarray(points).reshape(-1, 3), np.asarray(normals).reshape(-1, 3)
+            return self.generic_ik.part_poses(joints)
         tips = joints[:, :3]+self.machine.tcp
         a, b, c = np.deg2rad(joints[:, 3:]).T
         ca, cb, cc = np.cos(a), np.cos(b), np.cos(c)
@@ -313,54 +313,163 @@ class Kinematics:
             helper = [1., 0, 0] if abs(normal[0]) < .8 else [0., 1, 0]
             tangent = np.cross(normal, helper)
         tangent = unit(tangent)
+        # An identical inverse problem has the same feasible endpoints and
+        # physical quality score. Cache only bit-identical inputs, *never*
+        # proximity-quantized poses, and clone mutable Candidate wrappers so
+        # later collision / clearance decisions cannot poison the cache.
+        cache_key = (np.asarray(point,dtype=np.float64).tobytes(),
+                     np.asarray(normal,dtype=np.float64).tobytes(),
+                     np.asarray(tangent,dtype=np.float64).tobytes(),
+                     np.asarray(current,dtype=np.float64).tobytes(),
+                     bool(rotary), bool(broad), bool(world), bool(force_numeric),
+                     int(settings.ik_seeds), int(settings.ik_evaluations),
+                     float(settings.position_tolerance), float(settings.orientation_tolerance))
+        audit.checkpoint()
+        cached = self._solve_cache.get(cache_key)
+        if cached is not None:
+            self._solve_cache.move_to_end(cache_key)
+            return [replace(c) for c in cached]
+
+        def remember(found):
+            self._solve_cache[cache_key] = [replace(c) for c in found]
+            if len(self._solve_cache) > 128:
+                self._solve_cache.popitem(last=False)
+            return found
+
         if getattr(self,'wrist_sequence',None) and not force_numeric:
             from .wrist import solve_wrist
             exact=solve_wrist(self,point,normal,tangent,current,settings,audit,rotary,broad,world)
-            if exact:return exact
+            if exact:return remember(exact)
         if self.analytic_cartesian and not force_numeric:
-            return self._analytic_solve(point, normal, tangent, current, settings, audit, rotary, broad, world)
+            return remember(self._analytic_solve(point, normal, tangent, current, settings, audit, rotary, broad, world))
+        # Derive exact affine-translation continuation from the declared
+        # transforms; do not require a stock XYZ or a specific wrist layout.
+        # Broader searches intentionally stay available when a local endpoint
+        # is obstructed, insufficiently supported, or not optimal for routing.
+        if not force_numeric and not broad:
+            affine = self.generic_ik.affine_continuation(
+                point, normal, tangent, current, settings, rotary, world)
+            if affine is not None:
+                return remember([affine])
+            if rotary:
+                # Continue the requested nozzle orientation using the actual
+                # arbitrary-axis Jacobian before exploring distant IK seeds.
+                aligned = self.generic_ik.rotary_orientation_continuation(
+                    point, normal, tangent, current, settings, world)
+                if aligned is not None:
+                    return remember([aligned])
         candidates = []
         count = settings.ik_seeds if broad else 1
+        # Derive variable influence from the actual tool/bed ancestry rather
+        # than a fixed XYZ/ABC/wrist axis index.  Joints outside this ancestry
+        # retain their seed value (they can still affect collision clearance).
+        influencing = self.generic_ik.active_indices(world)
         for seed_index, seed in enumerate(self.seed_states(current, count)):
             audit.checkpoint()
             evaluations = 0
-            def residual(q):
+            last_numeric = {"x": None, "result": None}
+
+            def full_joints(x):
+                q = np.array(seed, copy=True)
+                q[influencing] = x
+                return q
+
+            def fast_evaluation(x):
+                key = np.asarray(x, dtype=float).tobytes()
+                if last_numeric["x"] != key:
+                    last_numeric["x"] = key
+                    last_numeric["result"] = self.generic_ik.calculate(
+                        full_joints(x), point, normal, tangent, current,
+                        rotary=rotary, world=world, derivatives=True)
+                return last_numeric["result"]
+
+            def jacobian(x):
+                return fast_evaluation(x)[1][:, influencing]
+
+            def residual(x):
+                q = full_joints(x)
                 nonlocal evaluations
                 if evaluations % 10 == 0:
                     audit.checkpoint()
-                pose = self.forward(q)
-                bed = np.eye(4) if world else pose.frames[self.machine.bed]
-                target = transform_points(bed, point)
-                up = bed[:3, :3] @ normal
-                values = [(pose.tip-target)*10, (pose.up-up)*10]
-                if rotary:
-                    tangent_world = bed[:3, :3] @ tangent
-                    tool_y = pose.frames[self.machine.tool][:3, :3] @ self.tool_tangent
-                    values.append((tangent_world-tool_y)*4)
-                # Tiny tie breaker stabilizes null-space motion. Final selection
-                # uses the explicit lexicographic quality tuple below.
-                values.append((q-current)/(self.maximum-self.minimum)*1e-5)
-                result = np.concatenate(values)
+                result, _, geometry = fast_evaluation(x)
+                target = geometry["target_world"]
+                up = geometry["normal_world"]
+                tip = geometry["tcp_world"]
+                actual_up = geometry["tool_up_world"]
+                bed = geometry["bed_part_to_world"]
                 evaluations += 1
+                diagnostic = {"q": q, "residual": result, "target_world": target,
+                              "tcp_world": tip, "tool_up_world": actual_up,
+                              "normal_world": up, "position_error_world": tip-target,
+                              "point_part": point if not world else None,
+                              "normal_part": normal if not world else None,
+                              "tangent_part": tangent if not world else None,
+                              "bed_part_to_world": bed if not world else None,
+                              "seed_index": seed_index, "iteration": evaluations,
+                              "rotary": bool(rotary),
+                              "axis_names": [a.name for a in self.machine.axes],
+                              "current_q": current,
+                              "axis_limits": np.column_stack((self.minimum,self.maximum)),
+                              "tangent_world": geometry["tangent_world"],
+                              "tool_tangent_world": geometry["tool_tangent_world"],
+                              "weighted_position_residual": result[:3],
+                              "weighted_normal_residual": result[3:6],
+                              "weighted_tangent_residual": result[6:9] if rotary else None,
+                              "weighted_joint_regularizer": result[9:] if rotary else result[6:],
+                              "sum_of_squared_residuals": float(np.dot(result,result)),
+                              "scipy_half_squared_cost": float(np.dot(result,result))*.5}
+                if hasattr(audit, 'record_solver_evaluation'):
+                    audit.record_solver_evaluation(diagnostic)
                 if settings.log_solver_iterations or (settings.record_state and settings.state_solver_iterations):
-                    values = {"q": q, "residual": result, "target": target, "TCP": pose.tip, "tool_up": pose.up, "target_up": up, "iteration": evaluations}
+                    values = {**diagnostic, "target": target, "TCP": tip,
+                              "tool_up": actual_up, "target_up": up}
                     if settings.log_solver_iterations:
-                        values["frames"] = pose.frames
+                        values["frames"] = self.forward(q).frames
                     audit.emit("ik_iteration", "Inverse kinematics residual", level="DEBUG", math=values)
                 return result
-            result = least_squares(residual, np.clip(seed, self.minimum+1e-8, self.maximum-1e-8), bounds=(self.minimum, self.maximum), max_nfev=settings.ik_evaluations, x_scale="jac", ftol=1e-8, xtol=1e-8, gtol=1e-8)
-            pose = self.forward(result.x)
+            if len(influencing):
+                initial = np.clip(seed[influencing], self.minimum[influencing]+1e-8,
+                                  self.maximum[influencing]-1e-8)
+                # Supply the machine-derived Jacobian directly. Its columns
+                # account for the full ordered transforms and parent chains.
+                result = least_squares(residual, initial,
+                                       jac=jacobian,
+                                       bounds=(self.minimum[influencing], self.maximum[influencing]),
+                                       max_nfev=settings.ik_evaluations, x_scale="jac",
+                                       ftol=1e-8, xtol=1e-8, gtol=1e-8)
+                q_solution = full_joints(result.x)
+                jacobian_full = fast_evaluation(result.x)[1]
+            else:
+                # No joint affects the geometric target. Keep all seed joints
+                # as-is and assess physical feasibility without an optimizer.
+                q_solution = np.array(seed, copy=True)
+                residual(q_solution[:0])
+                from types import SimpleNamespace
+                result = SimpleNamespace(x=np.empty(0), fun=last_numeric["result"][0],
+                                         success=True, message="No influencing joints")
+                jacobian_full = last_numeric["result"][1]
+            pose = self.forward(q_solution)
             bed = np.eye(4) if world else pose.frames[self.machine.bed]
             target = transform_points(bed, point)
+            if hasattr(audit, 'record_solver_result'):
+                audit.record_solver_result({"q": q_solution, "jacobian": jacobian_full,
+                                        "residual": result.fun, "target_world": target,
+                                        "tcp_world": pose.tip, "tool_up_world": pose.up,
+                                        "normal_world": bed[:3, :3] @ normal,
+                                        "seed_index": seed_index,
+                                        "point_part": point if not world else None,
+                                        "normal_part": normal if not world else None,
+                                        "solver_success": bool(result.success),
+                                        "solver_message": str(result.message)})
             position_error = float(np.linalg.norm(pose.tip-target))
             orientation_error = angle(pose.up, bed[:3, :3] @ normal)
             tangent_error = angle(pose.frames[self.machine.tool][:3, :3] @ self.tool_tangent, bed[:3, :3] @ tangent) if rotary else 0.0
             score = pose_quality(self, pose, target, current)
             feasible = position_error <= settings.position_tolerance and orientation_error <= settings.orientation_tolerance and (not rotary or tangent_error <= settings.orientation_tolerance)
-            audit.emit("ik_candidate", "Reachable pose" if feasible else "Pose rejected by geometric constraints", level="DEBUG", data={"feasible": feasible, "seed": seed_index, "position_error": position_error, "orientation_error": orientation_error, "tangent_error": tangent_error, "score": score, "rotary": rotary}, math={"q": result.x, "target": target, "TCP": pose.tip, "frames": pose.frames, "quality_order": QUALITY_ORDER, "fidelity_is_feasibility_constraint": True})
+            audit.emit("ik_candidate", "Reachable pose" if feasible else "Pose rejected by geometric constraints", level="DEBUG", data={"feasible": feasible, "seed": seed_index, "position_error": position_error, "orientation_error": orientation_error, "tangent_error": tangent_error, "score": score, "rotary": rotary}, math={"q": q_solution, "target": target, "TCP": pose.tip, "frames": pose.frames, "quality_order": QUALITY_ORDER, "fidelity_is_feasibility_constraint": True})
             if feasible and not any(np.linalg.norm(pose.q-c.pose.q) < 1e-3 for c in candidates):
                 candidates.append(Candidate(pose, score, position_error, orientation_error, tangent_error, rotary))
-        return sorted(candidates, key=lambda c: c.score)
+        return remember(sorted(candidates, key=lambda c: c.score))
 
     def check_limits(self, q):
         if np.any(q < self.minimum-1e-7) or np.any(q > self.maximum+1e-7):

@@ -3,13 +3,14 @@ from __future__ import annotations
 import io
 import json
 import zipfile
+from pathlib import Path
 from contextlib import suppress
 
 import numpy as np
 import trimesh
 
 from .audit import PlanningError
-from .config import Machine, Settings
+from .config import Machine, Settings, settings_from_saved
 from .geometry import allowed_path, geometry_mesh
 
 
@@ -106,6 +107,24 @@ def export_program(plan, path):
     return path
 
 
+def export_gcode_sidecar(plan, proprietary_path):
+    """Export the same verified plan to G-code without changing the native job.
+
+    No controller-agnostic mapping exists for unlabeled or unsupported custom
+    axes. In that case record the reason rather than emitting unsafe motions.
+    """
+    machine=Machine.model_validate(plan.machine)
+    if any(not axis.letter for axis in machine.axes):
+        return {'status':'requires_axis_mapping',
+                'missing':[axis.name for axis in machine.axes if not axis.letter]}
+    target=allowed_path(proprietary_path).with_suffix('.gcode')
+    if target==allowed_path(proprietary_path):
+        return {'status':'already_gcode','path':str(target)}
+    export_program(plan,target)
+    return {'status':'written','path':str(target),
+            'controller_requirement':'G93 inverse-time feed and every configured mapped axis'}
+
+
 def gcode(plan, machine):
     # OUTPUT CONVENTION ADAPTED from main.ipynb cell 18, lines 8-73:
     # absolute joint coordinates, relative E and G93 inverse-time F. Unlike the
@@ -135,10 +154,23 @@ def save_replay(path, document, machine, settings, events_path, plan=None, state
     memory = io.BytesIO()
     np.savez_compressed(memory, vertices=document.mesh.vertices, faces=document.mesh.faces)
     metadata = {"schema": 1, "machine": machine.model_dump(), "settings": settings.model_dump(), "source": document.source, "source_sha256": document.digest, "complete": bool(plan and plan.complete)}
+    native=document.mesh.metadata.get('native_section')
+    native_file=None
+    if native is not None:
+        import hashlib
+        candidate=allowed_path(native['path'])
+        if candidate.is_file() and hashlib.sha256(candidate.read_bytes()).hexdigest()==document.digest:
+            metadata['native_section']={key:value for key,value in native.items() if key!='path'}
+            metadata['native_suffix']=candidate.suffix.lower()
+            native_file=candidate
     temporary = path.with_name(path.name+".tmp")
     with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("manifest.json", json.dumps(metadata, allow_nan=False))
         archive.writestr("model.npz", memory.getvalue())
+        if native_file is not None:
+            # A replay owns the original native geometry, not only a mesh
+            # approximation. This preserves analytic surfaces when reopened.
+            archive.write(native_file,'model.native')
         custom = [component for component in machine.components if component.collision and component.geometry.kind == "mesh"]
         saved_meshes = {}
         if state_path is not None and state_path.exists():
@@ -206,14 +238,36 @@ def load_replay(path, event_sink=None, include_program=False):
         if not {"manifest.json", "model.npz", "events.jsonl"}.issubset(members):
             raise ValueError("Replay is missing required data")
         metadata = json.loads(archive.read("manifest.json"))
+        if 'model.native' in members:
+            # No implicit execution.  The native source is only opened by
+            # OpenCascade if the user starts a new geometry-slicing job.
+            import hashlib
+            import tempfile
+            suffix=metadata.get('native_suffix','')
+            if suffix not in ('.step','.stp','.iges','.igs','.brep'):
+                raise ValueError('Invalid native CAD source suffix')
+            contents=archive.read('model.native')
+            if hashlib.sha256(contents).hexdigest()!=metadata.get('source_sha256'):
+                raise ValueError('Replay native source hash mismatch')
+            cache=Path(tempfile.gettempdir())/'sn-slicer-native-models'
+            cache.mkdir(parents=True,exist_ok=True)
+            filename=cache/(metadata['source_sha256']+suffix)
+            if not filename.is_file() or hashlib.sha256(filename.read_bytes()).hexdigest()!=metadata['source_sha256']:
+                temporary=filename.with_suffix(filename.suffix+'.tmp')
+                temporary.write_bytes(contents)
+                temporary.replace(filename)
+            metadata['native_source']=str(filename)
         if metadata.get("schema") != 1:
             raise ValueError("Unsupported replay schema")
         machine = Machine.model_validate(metadata["machine"])
-        settings = Settings.model_validate(metadata["settings"])
+        settings = settings_from_saved(metadata["settings"])
         if include_program and "plan.json" in members:
             metadata["program"] = decode_program(json.loads(archive.read("plan.json")))
         with _checked_npz(archive, "model.npz") as data:
             mesh = trimesh.Trimesh(**_checked_mesh(data["vertices"], data["faces"]), process=False)
+        if metadata.get('native_source') and metadata.get('native_section'):
+            mesh.metadata['native_section']={**metadata['native_section'],
+                                             'path':metadata['native_source']}
         if "components.npz" in members:
             with _checked_npz(archive, "components.npz") as data:
                 metadata["component_meshes"] = {c.name: _checked_mesh(data[f"{c.name}/vertices"], data[f"{c.name}/faces"])

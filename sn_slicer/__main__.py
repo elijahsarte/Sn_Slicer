@@ -19,6 +19,7 @@ def main(argv=None):
     parser.add_argument("--settings", help="Slicing settings JSON")
     parser.add_argument("--output", help="Output .snjob or mapped .gcode")
     parser.add_argument("--resume-from", help="Headless: resume from a .snlog or .snreplay")
+    parser.add_argument('--restart-from-replay',help='Headless: start a new run from a saved replay, with --through-instruction N')
     parser.add_argument('--resume-latest',action='store_true',help='Resume the latest stopped terminal job in the configured run directory')
     parser.add_argument('--fresh',action='store_true',help='Start a new job instead of automatically recovering a matching interrupted terminal job')
     parser.add_argument('--override-quality-limit',type=float,metavar='DEGREES',
@@ -30,6 +31,14 @@ def main(argv=None):
     parser.add_argument("--scale", type=float, default=1, help="Input length multiplier (25.4 for inch meshes)")
     parser.add_argument("--write-examples", action="store_true", help="Create examples/ and profiles/ without slicing")
     args = parser.parse_args(argv)
+    if args.restart_from_replay:
+        if args.resume_from or args.resume_latest:
+            parser.error('--restart-from-replay conflicts with other resume options')
+        from .native_formats import REPLAY_SUFFIXES
+        if Path(args.restart_from_replay).suffix.lower() not in REPLAY_SUFFIXES:
+            parser.error('--restart-from-replay requires a replay file')
+        args.resume_from=args.restart_from_replay
+        args.fresh=True
     if args.progress_interval<0 or not __import__('math').isfinite(args.progress_interval):
         parser.error('--progress-interval must be finite and nonnegative')
     if args.resume_from and (not args.headless or args.model or args.demo or args.machine or args.parallel is not None or args.list_chunks or args.test_chunks):

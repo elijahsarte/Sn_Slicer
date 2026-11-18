@@ -345,3 +345,17 @@ def test_subdivision_cannot_redefine_a_degraded_pose_as_the_intended_source(tmp_
         np.testing.assert_allclose(children[0],intended,atol=1e-12)
         assert not p.plan.instructions
     finally:audit.close()
+
+
+def test_known_all_choices_block_sibling_access_fails_closed(tmp_path, monkeypatch):
+    p, chunks, paths, audit = setup(tmp_path)
+    try:
+        def confirmed_blockage(self, chosen, siblings, deadline):
+            return (1, 1, 1, 0, 0, 0, 0, chosen.id)
+        monkeypatch.setattr(SiblingScheduler, 'score', confirmed_blockage)
+        with pytest.raises(PlanningError) as raised:
+            for task in SiblingScheduler(p, chunks, paths):
+                list(task.cursor)
+        assert raised.value.code == 'SCHEDULE_ACCESS_RISK'
+    finally:
+        audit.close()

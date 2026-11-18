@@ -95,6 +95,7 @@ class CollisionWorld:
         self._points = np.empty((0, 3))
         self._radii = np.empty(0)
         self._index_blocks = {}
+        self._block_extrema = {}
         self.index_build_points = 0
         self._deposit_index = 0
         self.record_deposits = True
@@ -203,8 +204,14 @@ class CollisionWorld:
             p=points[offset:offset+size].copy();r=radii[offset:offset+size].copy();offset+=size
             while level in self._index_blocks:
                 previous=self._index_blocks.pop(level)
+                self._block_extrema.pop(level,None)
                 p=np.vstack((previous[0],p));r=np.r_[previous[1],r];level+=1
             self._index_blocks[level]=(p,r,cKDTree(p))
+            # Six extrema of this entire continuous occupied-material block
+            # safely reject remote machine geometry before querying any beads.
+            # Extrema are an acceleration, never a collision certificate.
+            margin=float(np.max(r,initial=0.))
+            self._block_extrema[level]=(p.min(axis=0)-margin,p.max(axis=0)+margin)
             self.index_build_points+=len(p)
         self._indexed=len(self.centers)
 
@@ -233,6 +240,9 @@ class CollisionWorld:
         if len(self.centers)-self._indexed >= 128 or (not self._index_blocks and self.centers):self._index_pending()
         chunks=[];sizes=[]
         for level in sorted(self._index_blocks,reverse=True):
+            bounds=self._block_extrema.get(level)
+            if bounds is not None and (np.any(center+radius<bounds[0]) or np.any(center-radius>bounds[1])):
+                continue
             points,radii,tree=self._index_blocks[level]
             indices=tree.query_ball_point(center,radius)
             if indices:chunks.append(points[indices]);sizes.append(radii[indices])
@@ -249,7 +259,12 @@ class CollisionWorld:
         if len(centers)==1:return self._nearby(centers[0],float(radius[0]))
         if len(self.centers)-self._indexed>=128 or (not self._index_blocks and self.centers):self._index_pending()
         chunks=[];sizes=[]
+        query_min=np.min(centers-radius[:,None],axis=0)
+        query_max=np.max(centers+radius[:,None],axis=0)
         for level in sorted(self._index_blocks,reverse=True):
+            bounds=self._block_extrema.get(level)
+            if bounds is not None and (np.any(query_max<bounds[0]) or np.any(query_min>bounds[1])):
+                continue
             points,radii,tree=self._index_blocks[level]
             groups=tree.query_ball_point(centers,radius)
             groups=[np.asarray(ids,dtype=np.int64) for ids in groups if len(ids)]

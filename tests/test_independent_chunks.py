@@ -86,8 +86,8 @@ def test_parallel_chunk_paths_equal_serial_and_fail_closed(tmp_path):
     previews = []
 
     def capture(event):
-        if "parallel_nozzle" in event.get("visual", {}):
-            previews.append(event["visual"]["parallel_nozzle"])
+        if "parallel_preparation" in event.get("visual", {}):
+            previews.append(event["visual"]["parallel_preparation"])
 
     audit = Audit(s, tmp_path, callback=capture)
     try:
@@ -108,7 +108,8 @@ def test_parallel_chunk_paths_equal_serial_and_fail_closed(tmp_path):
             elif update["action"] == "done":
                 assert active.pop(slot) == chunk_id
             else:
-                assert active[slot] == chunk_id and update["points"]
+                assert active[slot] == chunk_id
+                assert update["action"] in ("progress", "stage")
         assert maximum == 2 and not active
         for chunk in chunks:
             serial_paths = list(chunk_paths(chunk, s, audit))

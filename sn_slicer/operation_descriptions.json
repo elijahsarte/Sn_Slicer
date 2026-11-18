@@ -1,0 +1,502 @@
+{
+  "adaptive_gap_fill": {
+    "category": "geometry_path",
+    "general_math": "A planned source segment connects `A` and `B`; its length is `L = ‖B − A‖`. A midpoint subdivision uses `M = (A+B)/2` for a straight edge, or the midpoint on the true source arc if a circular path is active, and produces `A→M` and `M→B`. A circle fit only passes if its maximum source deviation is within the configured tolerance; an interpolation check compares the *actual* part-space nozzle trajectory against the desired source edge.",
+    "summary": "The ordinary walls and infill leave a narrow crack. A variable-width path is proposed to fill that remaining space without overfilling neighboring walls."
+  },
+  "affine_path": {
+    "category": "geometry_path",
+    "general_math": "A planned source segment connects `A` and `B`; its length is `L = ‖B − A‖`. A midpoint subdivision uses `M = (A+B)/2` for a straight edge, or the midpoint on the true source arc if a circular path is active, and produces `A→M` and `M→B`. A circle fit only passes if its maximum source deviation is within the configured tolerance; an interpolation check compares the *actual* part-space nozzle trajectory against the desired source edge.",
+    "summary": "The prepared straight sections contain redundant repeated samples. Consecutive segments that really form the same straight motion can be combined without moving their geometric endpoints."
+  },
+  "affine_shortcut_declined": {
+    "category": "command",
+    "general_math": "A final instruction records machine joints, part-space tool point, duration, and filament length. Timing is constrained by the slowest simultaneously moving joint: `t_motion = max_j t_j`. The exporter uses inverse-time feed `F_G93 = 60/t_seconds`; signed filament volume is `V = E·π(d_filament/2)²`.",
+    "summary": "The program considered copying an already verified repeated-motion template, but the proof did not cover the entire region. It falls back to ordinary instruction-by-instruction planning instead of guessing."
+  },
+  "alignment_support_rejected": {
+    "category": "material",
+    "general_math": "The deposited bead has nonzero width and height, so support depends on the area/volume beneath it, not merely whether the path center has a close neighbor. Permitted bridge spans and overhang tolerances are checked against deposited material and available substrate.",
+    "summary": "Rotating the nozzle into its preferred orientation would leave an extrusion unsupported. That alignment is rejected before moving the machine."
+  },
+  "assumed_substrate": {
+    "category": "material",
+    "general_math": "The deposited bead has nonzero width and height, so support depends on the area/volume beneath it, not merely whether the path center has a close neighbor. Permitted bridge spans and overhang tolerances are checked against deposited material and available substrate.",
+    "summary": "During an isolated chunk test, an already-printed prerequisite solid is treated as present, so the test can analyze this branch without rebuilding everything before it."
+  },
+  "attachment": {
+    "category": "schedule",
+    "general_math": "Regions and layers form an ordering problem with dependencies: a later bead cannot use support material that has not been printed yet. Geometry and reachability checks may rule out an otherwise simple order. This group contains orchestration decisions, so there is not one universal numeric equation.",
+    "summary": "Two pieces touch across a shared face. That contact surface becomes a possible local build platform for a subsequently printed piece."
+  },
+  "chunk": {
+    "category": "schedule",
+    "general_math": "Regions and layers form an ordering problem with dependencies: a later bead cannot use support material that has not been printed yet. Geometry and reachability checks may rule out an otherwise simple order. This group contains orchestration decisions, so there is not one universal numeric equation.",
+    "summary": "A large solid is divided (or intentionally retained whole) into printable regions, each with its own attachment and build direction."
+  },
+  "chunk_begin": {
+    "category": "schedule",
+    "general_math": "Regions and layers form an ordering problem with dependencies: a later bead cannot use support material that has not been printed yet. Geometry and reachability checks may rule out an otherwise simple order. This group contains orchestration decisions, so there is not one universal numeric equation.",
+    "summary": "The planner has started a new region of the part; the planning context, local coordinate frame, and layer sequence now correspond to that region."
+  },
+  "chunk_classification": {
+    "category": "schedule",
+    "general_math": "Regions and layers form an ordering problem with dependencies: a later bead cannot use support material that has not been printed yet. Geometry and reachability checks may rule out an otherwise simple order. This group contains orchestration decisions, so there is not one universal numeric equation.",
+    "summary": "For this region, the slicer decides which layer contours and contact surfaces are appropriate for a conventional or field-guided deposition path."
+  },
+  "chunk_complete": {
+    "category": "schedule",
+    "general_math": "Regions and layers form an ordering problem with dependencies: a later bead cannot use support material that has not been printed yet. Geometry and reachability checks may rule out an otherwise simple order. This group contains orchestration decisions, so there is not one universal numeric equation.",
+    "summary": "All planned paths for the current region have passed their required checks. The program moves to the next region."
+  },
+  "chunk_test": {
+    "category": "schedule",
+    "general_math": "Regions and layers form an ordering problem with dependencies: a later bead cannot use support material that has not been printed yet. Geometry and reachability checks may rule out an otherwise simple order. This group contains orchestration decisions, so there is not one universal numeric equation.",
+    "summary": "The user requested a restricted test of selected chunks. Prerequisite solids may be assumed to exist, and this diagnostic result is not an exportable printer job."
+  },
+  "chunk_test_plane": {
+    "category": "schedule",
+    "general_math": "Regions and layers form an ordering problem with dependencies: a later bead cannot use support material that has not been printed yet. Geometry and reachability checks may rule out an otherwise simple order. This group contains orchestration decisions, so there is not one universal numeric equation.",
+    "summary": "A user-drawn plane isolates a piece of the model for testing; the plane defines a half-space or cut used to select the test region."
+  },
+  "chunks": {
+    "category": "schedule",
+    "general_math": "Regions and layers form an ordering problem with dependencies: a later bead cannot use support material that has not been printed yet. Geometry and reachability checks may rule out an otherwise simple order. This group contains orchestration decisions, so there is not one universal numeric equation.",
+    "summary": "Reports the finished collection of regions and their dependency relationships. This is a summary of the region-decomposition stage."
+  },
+  "circle_path": {
+    "category": "geometry_path",
+    "general_math": "A planned source segment connects `A` and `B`; its length is `L = ‖B − A‖`. A midpoint subdivision uses `M = (A+B)/2` for a straight edge, or the midpoint on the true source arc if a circular path is active, and produces `A→M` and `M→B`. A circle fit only passes if its maximum source deviation is within the configured tolerance; an interpolation check compares the *actual* part-space nozzle trajectory against the desired source edge.",
+    "summary": "Instead of many near-collinear little steps, the geometry can be approximated by a circle when its maximum deviation stays within the configured path tolerance."
+  },
+  "classify": {
+    "category": "schedule",
+    "general_math": "Regions and layers form an ordering problem with dependencies: a later bead cannot use support material that has not been printed yet. Geometry and reachability checks may rule out an otherwise simple order. This group contains orchestration decisions, so there is not one universal numeric equation.",
+    "summary": "Examine a path and its changing surface normal. Choose conventional deposition for nearly straight/planar behavior, or rotary/field-following for appropriately curved behavior."
+  },
+  "clearance_alignment": {
+    "category": "collision_motion",
+    "general_math": "A joint-space motion interpolates coordinates `q(t) = (1−t)q_A + tq_B`, `0 ≤ t ≤ 1`. The full machine is transformed at sampled values of `t` and checked for forbidden overlaps. Valid endpoints alone do not prove the connecting motion is safe.",
+    "summary": "At the previous extrusion endpoint, change the machine pose along a travel route that has been checked for collisions before the next short extrusion."
+  },
+  "collision": {
+    "category": "collision_motion",
+    "general_math": "A joint-space motion interpolates coordinates `q(t) = (1−t)q_A + tq_B`, `0 ≤ t ≤ 1`. The full machine is transformed at sampled values of `t` and checked for forbidden overlaps. Valid endpoints alone do not prove the connecting motion is safe.",
+    "summary": "Checks whether solids on the moving machine overlap any forbidden component or deposited material. Endpoints alone are not enough; motion between poses is sampled."
+  },
+  "collision_sample": {
+    "category": "collision_motion",
+    "general_math": "A joint-space motion interpolates coordinates `q(t) = (1−t)q_A + tq_B`, `0 ≤ t ≤ 1`. The full machine is transformed at sampled values of `t` and checked for forbidden overlaps. Valid endpoints alone do not prove the connecting motion is safe.",
+    "summary": "This is one specific intermediate joint configuration on a candidate motion. The collision tester places the actual machine geometry at that configuration."
+  },
+  "complete": {
+    "category": "command",
+    "general_math": "A final instruction records machine joints, part-space tool point, duration, and filament length. Timing is constrained by the slowest simultaneously moving joint: `t_motion = max_j t_j`. The exporter uses inverse-time feed `F_G93 = 60/t_seconds`; signed filament volume is `V = E·π(d_filament/2)²`.",
+    "summary": "The run has reached its end, and summary statistics are written. This does not mean every proposed route was accepted, only that the completed program meets the active checks."
+  },
+  "contact_clearance": {
+    "category": "geometry_path",
+    "general_math": "A planned source segment connects `A` and `B`; its length is `L = ‖B − A‖`. A midpoint subdivision uses `M = (A+B)/2` for a straight edge, or the midpoint on the true source arc if a circular path is active, and produces `A→M` and `M→B`. A circle fit only passes if its maximum source deviation is within the configured tolerance; an interpolation check compares the *actual* part-space nozzle trajectory against the desired source edge.",
+    "summary": "Before giving up on a source segment, try deposition poses that maintain actual physical contact with the previous material."
+  },
+  "core_staging": {
+    "category": "schedule",
+    "general_math": "Regions and layers form an ordering problem with dependencies: a later bead cannot use support material that has not been printed yet. Geometry and reachability checks may rule out an otherwise simple order. This group contains orchestration decisions, so there is not one universal numeric equation.",
+    "summary": "A large, simple central part can be interleaved with attached outer regions so that each new region receives its required material support in time."
+  },
+  "core_staging_declined": {
+    "category": "schedule",
+    "general_math": "Regions and layers form an ordering problem with dependencies: a later bead cannot use support material that has not been printed yet. Geometry and reachability checks may rule out an otherwise simple order. This group contains orchestration decisions, so there is not one universal numeric equation.",
+    "summary": "A proposed split of the central piece could not be proven safe and geometrically faithful. The original unsplit central geometry is preserved."
+  },
+  "deferred_subdivision": {
+    "category": "geometry_path",
+    "general_math": "A planned source segment connects `A` and `B`; its length is `L = ‖B − A‖`. A midpoint subdivision uses `M = (A+B)/2` for a straight edge, or the midpoint on the true source arc if a circular path is active, and produces `A→M` and `M→B`. A circle fit only passes if its maximum source deviation is within the configured tolerance; an interpolation check compares the *actual* part-space nozzle trajectory against the desired source edge.",
+    "summary": "The planner could not find a valid machine motion for the whole edge. It splits that exact source edge at a recorded midpoint and plans two shorter edges separately."
+  },
+  "deformation": {
+    "category": "field",
+    "general_math": "A field gives a preferred direction `n(x)` at each point inside a tetrahedral 3D region. A point in a tetrahedron can be interpolated with barycentric weights: `p = Σ λᵢ vᵢ`, with `Σ λᵢ = 1`. Deformation lets the slicer form conventional layers in a mapped domain, then inverse-map their points and normals back onto the actual part.",
+    "summary": "The curved-field domain has been deformed into a slicing-friendly domain. Ordinary layers can be planned there and later mapped back to the original shape."
+  },
+  "deformation_candidate": {
+    "category": "field",
+    "general_math": "A field gives a preferred direction `n(x)` at each point inside a tetrahedral 3D region. A point in a tetrahedron can be interpolated with barycentric weights: `p = Σ λᵢ vᵢ`, with `Σ λᵢ = 1`. Deformation lets the slicer form conventional layers in a mapped domain, then inverse-map their points and normals back onto the actual part.",
+    "summary": "One attempt at deforming the volumetric field mesh was evaluated. The event describes whether the resulting cells remain valid and suitable for slicing."
+  },
+  "deformation_repair": {
+    "category": "field",
+    "general_math": "A field gives a preferred direction `n(x)` at each point inside a tetrahedral 3D region. A point in a tetrahedron can be interpolated with barycentric weights: `p = Σ λᵢ vᵢ`, with `Σ λᵢ = 1`. Deformation lets the slicer form conventional layers in a mapped domain, then inverse-map their points and normals back onto the actual part.",
+    "summary": "A local repair tried to prevent folded, inverted or otherwise invalid tetrahedral cells. A failed repair rejects the candidate instead of hiding broken geometry."
+  },
+  "degenerate_path": {
+    "category": "geometry_path",
+    "general_math": "A planned source segment connects `A` and `B`; its length is `L = ‖B − A‖`. A midpoint subdivision uses `M = (A+B)/2` for a straight edge, or the midpoint on the true source arc if a circular path is active, and produces `A→M` and `M→B`. A circle fit only passes if its maximum source deviation is within the configured tolerance; an interpolation check compares the *actual* part-space nozzle trajectory against the desired source edge.",
+    "summary": "A proposed line is so short that it is effectively numerical noise at the configured precision. The slicer removes it or accounts for its material elsewhere."
+  },
+  "deposition_chord_rejected": {
+    "category": "geometry_path",
+    "general_math": "A planned source segment connects `A` and `B`; its length is `L = ‖B − A‖`. A midpoint subdivision uses `M = (A+B)/2` for a straight edge, or the midpoint on the true source arc if a circular path is active, and produces `A→M` and `M→B`. A circle fit only passes if its maximum source deviation is within the configured tolerance; an interpolation check compares the *actual* part-space nozzle trajectory against the desired source edge.",
+    "summary": "A candidate machine motion would deviate too far from the requested printed segment. The planner rejects it even if both ends are individually reachable."
+  },
+  "deposition_endpoint_rejected": {
+    "category": "collision_motion",
+    "general_math": "A joint-space motion interpolates coordinates `q(t) = (1−t)q_A + tq_B`, `0 ≤ t ≤ 1`. The full machine is transformed at sampled values of `t` and checked for forbidden overlaps. Valid endpoints alone do not prove the connecting motion is safe.",
+    "summary": "The machine pose at a proposed endpoint collides with an object. Searching a connecting motion cannot make that endpoint safe."
+  },
+  "deposition_support": {
+    "category": "material",
+    "general_math": "The deposited bead has nonzero width and height, so support depends on the area/volume beneath it, not merely whether the path center has a close neighbor. Permitted bridge spans and overhang tolerances are checked against deposited material and available substrate.",
+    "summary": "Checks whether the underside of the deposited bead actually contacts permitted existing material (or meets a permitted bridge/overhang rule)."
+  },
+  "evaluation": {
+    "category": "schedule",
+    "general_math": "Regions and layers form an ordering problem with dependencies: a later bead cannot use support material that has not been printed yet. Geometry and reachability checks may rule out an otherwise simple order. This group contains orchestration decisions, so there is not one universal numeric equation.",
+    "summary": "A scoped algorithm operation is beginning. It marks a boundary in the event log and supplies a context for subsequent details."
+  },
+  "external": {
+    "category": "schedule",
+    "general_math": "Regions and layers form an ordering problem with dependencies: a later bead cannot use support material that has not been printed yet. Geometry and reachability checks may rule out an otherwise simple order. This group contains orchestration decisions, so there is not one universal numeric equation.",
+    "summary": "An optional external slicing backend was invoked or its result considered. It is distinct from the built-in geometry preparation pipeline."
+  },
+  "failure": {
+    "category": "command",
+    "general_math": "A final instruction records machine joints, part-space tool point, duration, and filament length. Timing is constrained by the slowest simultaneously moving joint: `t_motion = max_j t_j`. The exporter uses inverse-time feed `F_G93 = 60/t_seconds`; signed filament volume is `V = E·π(d_filament/2)²`.",
+    "summary": "A bounded search, geometry operation, or other requirement failed and the run stopped. Read the preceding events to see unsuccessful attempts, not just the final exception."
+  },
+  "fallback": {
+    "category": "schedule",
+    "general_math": "Regions and layers form an ordering problem with dependencies: a later bead cannot use support material that has not been printed yet. Geometry and reachability checks may rule out an otherwise simple order. This group contains orchestration decisions, so there is not one universal numeric equation.",
+    "summary": "One preferred deposition strategy did not pass required checks; a permitted alternative is tried, without compromising mandatory safety and support constraints."
+  },
+  "field_chart_proposal": {
+    "category": "field",
+    "general_math": "A field gives a preferred direction `n(x)` at each point inside a tetrahedral 3D region. A point in a tetrahedron can be interpolated with barycentric weights: `p = Σ λᵢ vᵢ`, with `Σ λᵢ = 1`. Deformation lets the slicer form conventional layers in a mapped domain, then inverse-map their points and normals back onto the actual part.",
+    "summary": "A different rigid chart/orientation for interpreting a curved attached region is being tested against its actual source geometry."
+  },
+  "field_chart_selected": {
+    "category": "field",
+    "general_math": "A field gives a preferred direction `n(x)` at each point inside a tetrahedral 3D region. A point in a tetrahedron can be interpolated with barycentric weights: `p = Σ λᵢ vᵢ`, with `Σ λᵢ = 1`. Deformation lets the slicer form conventional layers in a mapped domain, then inverse-map their points and normals back onto the actual part.",
+    "summary": "The candidate coordinate chart passed the implemented constraints and was selected for field preparation."
+  },
+  "field_domain": {
+    "category": "field",
+    "general_math": "A field gives a preferred direction `n(x)` at each point inside a tetrahedral 3D region. A point in a tetrahedron can be interpolated with barycentric weights: `p = Σ λᵢ vᵢ`, with `Σ λᵢ = 1`. Deformation lets the slicer form conventional layers in a mapped domain, then inverse-map their points and normals back onto the actual part.",
+    "summary": "Prepares a tetrahedral volumetric region over which the rotation field will be defined. Reports mesher retries and domain validity."
+  },
+  "field_domain_check": {
+    "category": "field",
+    "general_math": "A field gives a preferred direction `n(x)` at each point inside a tetrahedral 3D region. A point in a tetrahedron can be interpolated with barycentric weights: `p = Σ λᵢ vᵢ`, with `Σ λᵢ = 1`. Deformation lets the slicer form conventional layers in a mapped domain, then inverse-map their points and normals back onto the actual part.",
+    "summary": "Verifies that a proposed field mesh has suitable geometric validity before asking the machine whether it can physically print it."
+  },
+  "field_mesh_variant": {
+    "category": "field",
+    "general_math": "A field gives a preferred direction `n(x)` at each point inside a tetrahedral 3D region. A point in a tetrahedron can be interpolated with barycentric weights: `p = Σ λᵢ vᵢ`, with `Σ λᵢ = 1`. Deformation lets the slicer form conventional layers in a mapped domain, then inverse-map their points and normals back onto the actual part.",
+    "summary": "Tries an alternate but geometrically equivalent tessellation of the same boundary to see if the field mesh can be built robustly."
+  },
+  "field_normal_cones": {
+    "category": "field",
+    "general_math": "A field gives a preferred direction `n(x)` at each point inside a tetrahedral 3D region. A point in a tetrahedron can be interpolated with barycentric weights: `p = Σ λᵢ vᵢ`, with `Σ λᵢ = 1`. Deformation lets the slicer form conventional layers in a mapped domain, then inverse-map their points and normals back onto the actual part.",
+    "summary": "Restricts proposed build-normal directions to appropriate forward hemispheres so the resulting field does not point backwards through the substrate."
+  },
+  "field_support_check": {
+    "category": "field",
+    "general_math": "A field gives a preferred direction `n(x)` at each point inside a tetrahedral 3D region. A point in a tetrahedron can be interpolated with barycentric weights: `p = Σ λᵢ vᵢ`, with `Σ λᵢ = 1`. Deformation lets the slicer form conventional layers in a mapped domain, then inverse-map their points and normals back onto the actual part.",
+    "summary": "After a field deformation, tests that its layers can be printed in a physically sensible order and attached to real material."
+  },
+  "fixed_core": {
+    "category": "field",
+    "general_math": "A field gives a preferred direction `n(x)` at each point inside a tetrahedral 3D region. A point in a tetrahedron can be interpolated with barycentric weights: `p = Σ λᵢ vᵢ`, with `Σ λᵢ = 1`. Deformation lets the slicer form conventional layers in a mapped domain, then inverse-map their points and normals back onto the actual part.",
+    "summary": "Keeps a known-conventional central area unchanged while more complex neighboring geometry receives field-guided processing."
+  },
+  "fixed_tcp_rotary_route": {
+    "category": "collision_motion",
+    "general_math": "A joint-space motion interpolates coordinates `q(t) = (1−t)q_A + tq_B`, `0 ≤ t ≤ 1`. The full machine is transformed at sampled values of `t` and checked for forbidden overlaps. Valid endpoints alone do not prove the connecting motion is safe.",
+    "summary": "A rotary move changes joint angles while trying to preserve the same part-space nozzle contact point; intermediate waypoints are checked."
+  },
+  "free_heading_candidate": {
+    "category": "inverse_kinematics",
+    "general_math": "The joint vector `q = (q₁, …, qₙ)` drives the full machine through forward kinematics. `TCP(q)` is the resulting tool-tip position and `R_bed(q)` turns the part normal into world coordinates. For the *numerical* solver the actual objective is `min ½‖r(q)‖²` with bounded joints; its residual stacks `10(TCP − target)`, `10(tool_up − target_up)`, optionally `4(target_tangent − tool_tangent)`, and the small joint-motion tie-breaker `10⁻⁵(q − q_previous)/(q_max − q_min)`. The angle acceptance threshold is separate from this squared objective.",
+    "summary": "Some nozzles can rotate about their own normal without changing deposition direction. An alternate heading is tried to gain body clearance."
+  },
+  "geometry_preflight": {
+    "category": "schedule",
+    "general_math": "Regions and layers form an ordering problem with dependencies: a later bead cannot use support material that has not been printed yet. Geometry and reachability checks may rule out an otherwise simple order. This group contains orchestration decisions, so there is not one universal numeric equation.",
+    "summary": "Checks geometry before expensive machine routing, to detect invalid regions and avoid spending solver time on fundamentally unprintable source data."
+  },
+  "height_profile": {
+    "category": "material",
+    "general_math": "The deposited bead has nonzero width and height, so support depends on the area/volume beneath it, not merely whether the path center has a close neighbor. Permitted bridge spans and overhang tolerances are checked against deposited material and available substrate.",
+    "summary": "Assigns actual bead heights to mapped points when layer spacing varies across a curved or sloping surface."
+  },
+  "homogeneity": {
+    "category": "schedule",
+    "general_math": "Regions and layers form an ordering problem with dependencies: a later bead cannot use support material that has not been printed yet. Geometry and reachability checks may rule out an otherwise simple order. This group contains orchestration decisions, so there is not one universal numeric equation.",
+    "summary": "Tests whether repeated sections have sufficiently identical geometry for certified reuse of layer instructions."
+  },
+  "ik_analytic_wrist": {
+    "category": "inverse_kinematics",
+    "general_math": "The joint vector `q = (q₁, …, qₙ)` drives the full machine through forward kinematics. `TCP(q)` is the resulting tool-tip position and `R_bed(q)` turns the part normal into world coordinates. For the *numerical* solver the actual objective is `min ½‖r(q)‖²` with bounded joints; its residual stacks `10(TCP − target)`, `10(tool_up − target_up)`, optionally `4(target_tangent − tool_tangent)`, and the small joint-motion tie-breaker `10⁻⁵(q − q_previous)/(q_max − q_min)`. The angle acceptance threshold is separate from this squared objective.",
+    "summary": "For a recognized wrist structure, exact kinematic branches are enumerated instead of optimizing every joint numerically."
+  },
+  "ik_candidate": {
+    "category": "inverse_kinematics",
+    "general_math": "The joint vector `q = (q₁, …, qₙ)` drives the full machine through forward kinematics. `TCP(q)` is the resulting tool-tip position and `R_bed(q)` turns the part normal into world coordinates. For the *numerical* solver the actual objective is `min ½‖r(q)‖²` with bounded joints; its residual stacks `10(TCP − target)`, `10(tool_up − target_up)`, optionally `4(target_tangent − tool_tangent)`, and the small joint-motion tie-breaker `10⁻⁵(q − q_previous)/(q_max − q_min)`. The angle acceptance threshold is separate from this squared objective.",
+    "summary": "The solver has produced a candidate whole-machine joint configuration. It checks position/orientation tolerances, quality ranking and optional tangent following."
+  },
+  "ik_iteration": {
+    "category": "inverse_kinematics",
+    "general_math": "The joint vector `q = (q₁, …, qₙ)` drives the full machine through forward kinematics. `TCP(q)` is the resulting tool-tip position and `R_bed(q)` turns the part normal into world coordinates. For the *numerical* solver the actual objective is `min ½‖r(q)‖²` with bounded joints; its residual stacks `10(TCP − target)`, `10(tool_up − target_up)`, optionally `4(target_tangent − tool_tangent)`, and the small joint-motion tie-breaker `10⁻⁵(q − q_previous)/(q_max − q_min)`. The angle acceptance threshold is separate from this squared objective.",
+    "summary": "One actual residual-function call in the numerical inverse-kinematics solver. The machine is positioned using q and its tool tip and up vector are compared with the target."
+  },
+  "import": {
+    "category": "schedule",
+    "general_math": "Regions and layers form an ordering problem with dependencies: a later bead cannot use support material that has not been printed yet. Geometry and reachability checks may rule out an otherwise simple order. This group contains orchestration decisions, so there is not one universal numeric equation.",
+    "summary": "Reads the selected geometry file, prepares triangle/part metadata, and detects unsupported or malformed source geometry."
+  },
+  "independence": {
+    "category": "schedule",
+    "general_math": "Regions and layers form an ordering problem with dependencies: a later bead cannot use support material that has not been printed yet. Geometry and reachability checks may rule out an otherwise simple order. This group contains orchestration decisions, so there is not one universal numeric equation.",
+    "summary": "Determines whether a chunk can have its geometry prepared independently from the rest of the model without losing essential context."
+  },
+  "instruction": {
+    "category": "command",
+    "general_math": "A final instruction records machine joints, part-space tool point, duration, and filament length. Timing is constrained by the slowest simultaneously moving joint: `t_motion = max_j t_j`. The exporter uses inverse-time feed `F_G93 = 60/t_seconds`; signed filament volume is `V = E·π(d_filament/2)²`.",
+    "summary": "An accepted and checked printer motion was appended to the output program; the event contains its joint coordinates, tip location, time and extrusion."
+  },
+  "instruction_cycle": {
+    "category": "command",
+    "general_math": "A final instruction records machine joints, part-space tool point, duration, and filament length. Timing is constrained by the slowest simultaneously moving joint: `t_motion = max_j t_j`. The exporter uses inverse-time feed `F_G93 = 60/t_seconds`; signed filament volume is `V = E·π(d_filament/2)²`.",
+    "summary": "An entire verified block of previously proved instructions is recovered or reproduced, instead of rebuilding every identical command separately."
+  },
+  "instruction_shortcut": {
+    "category": "command",
+    "general_math": "A final instruction records machine joints, part-space tool point, duration, and filament length. Timing is constrained by the slowest simultaneously moving joint: `t_motion = max_j t_j`. The exporter uses inverse-time feed `F_G93 = 60/t_seconds`; signed filament volume is `V = E·π(d_filament/2)²`.",
+    "summary": "Proves that a repeated geometry/instruction pattern is equivalent to an existing block and safe to reuse without re-solving every step."
+  },
+  "interpolation": {
+    "category": "geometry_path",
+    "general_math": "A planned source segment connects `A` and `B`; its length is `L = ‖B − A‖`. A midpoint subdivision uses `M = (A+B)/2` for a straight edge, or the midpoint on the true source arc if a circular path is active, and produces `A→M` and `M→B`. A circle fit only passes if its maximum source deviation is within the configured tolerance; an interpolation check compares the *actual* part-space nozzle trajectory against the desired source edge.",
+    "summary": "Samples the joint motion between two machine configurations and compares the resulting nozzle trajectory with the requested printed edge."
+  },
+  "interrupted": {
+    "category": "command",
+    "general_math": "A final instruction records machine joints, part-space tool point, duration, and filament length. Timing is constrained by the slowest simultaneously moving joint: `t_motion = max_j t_j`. The exporter uses inverse-time feed `F_G93 = 60/t_seconds`; signed filament volume is `V = E·π(d_filament/2)²`.",
+    "summary": "The run was interrupted, but a recoverable committed boundary was saved so it may be resumed rather than silently exporting an incomplete job."
+  },
+  "inverse_map": {
+    "category": "field",
+    "general_math": "A field gives a preferred direction `n(x)` at each point inside a tetrahedral 3D region. A point in a tetrahedron can be interpolated with barycentric weights: `p = Σ λᵢ vᵢ`, with `Σ λᵢ = 1`. Deformation lets the slicer form conventional layers in a mapped domain, then inverse-map their points and normals back onto the actual part.",
+    "summary": "A point created on deformed/flattened field geometry is mapped into its original part location using barycentric weights inside a tetrahedron."
+  },
+  "inverse_roundoff_compaction": {
+    "category": "geometry_path",
+    "general_math": "A planned source segment connects `A` and `B`; its length is `L = ‖B − A‖`. A midpoint subdivision uses `M = (A+B)/2` for a straight edge, or the midpoint on the true source arc if a circular path is active, and produces `A→M` and `M→B`. A circle fit only passes if its maximum source deviation is within the configured tolerance; an interpolation check compares the *actual* part-space nozzle trajectory against the desired source edge.",
+    "summary": "Removes tiny subdivisions introduced only by numeric inverse-mapping noise, while retaining a strict bound on physical path deviation."
+  },
+  "layer_height_boundary": {
+    "category": "material",
+    "general_math": "The deposited bead has nonzero width and height, so support depends on the area/volume beneath it, not merely whether the path center has a close neighbor. Permitted bridge spans and overhang tolerances are checked against deposited material and available substrate.",
+    "summary": "Preserves the correct left- and right-side bead heights where two field regions meet. The boundary is not allowed to erase a real layer-height transition."
+  },
+  "layer_paths": {
+    "category": "geometry_path",
+    "general_math": "A planned source segment connects `A` and `B`; its length is `L = ‖B − A‖`. A midpoint subdivision uses `M = (A+B)/2` for a straight edge, or the midpoint on the true source arc if a circular path is active, and produces `A→M` and `M→B`. A circle fit only passes if its maximum source deviation is within the configured tolerance; an interpolation check compares the *actual* part-space nozzle trajectory against the desired source edge.",
+    "summary": "Creates actual per-layer outlines, walls and fill lines from an already accepted region and slicing plane."
+  },
+  "layer_reuse": {
+    "category": "geometry_path",
+    "general_math": "A planned source segment connects `A` and `B`; its length is `L = ‖B − A‖`. A midpoint subdivision uses `M = (A+B)/2` for a straight edge, or the midpoint on the true source arc if a circular path is active, and produces `A→M` and `M→B`. A circle fit only passes if its maximum source deviation is within the configured tolerance; an interpolation check compares the *actual* part-space nozzle trajectory against the desired source edge.",
+    "summary": "Reuses a verified layer path pattern where geometric conditions prove it can be moved to another section unchanged."
+  },
+  "lookahead": {
+    "category": "collision_motion",
+    "general_math": "A joint-space motion interpolates coordinates `q(t) = (1−t)q_A + tq_B`, `0 ≤ t ≤ 1`. The full machine is transformed at sampled values of `t` and checked for forbidden overlaps. Valid endpoints alone do not prove the connecting motion is safe.",
+    "summary": "A candidate pose might work right now but run out of joint travel on the next contour. The planner rejects it after looking ahead."
+  },
+  "machine": {
+    "category": "schedule",
+    "general_math": "Regions and layers form an ordering problem with dependencies: a later bead cannot use support material that has not been printed yet. Geometry and reachability checks may rule out an otherwise simple order. This group contains orchestration decisions, so there is not one universal numeric equation.",
+    "summary": "Loads the machine parts, axis transforms, joint limits, tool/bed relationship, and initial joint configuration."
+  },
+  "motion_support_rejected": {
+    "category": "material",
+    "general_math": "The deposited bead has nonzero width and height, so support depends on the area/volume beneath it, not merely whether the path center has a close neighbor. Permitted bridge spans and overhang tolerances are checked against deposited material and available substrate.",
+    "summary": "A candidate joint motion fails a deposited-material contact requirement somewhere along its route, so it cannot become an extrusion instruction."
+  },
+  "native_mesher_report": {
+    "category": "field",
+    "general_math": "A field gives a preferred direction `n(x)` at each point inside a tetrahedral 3D region. A point in a tetrahedron can be interpolated with barycentric weights: `p = Σ λᵢ vᵢ`, with `Σ λᵢ = 1`. Deformation lets the slicer form conventional layers in a mapped domain, then inverse-map their points and normals back onto the actual part.",
+    "summary": "Preserves errors and geometry from an external native mesher, including rejected boundaries. This is diagnostic evidence, not acceptance."
+  },
+  "nominal_support_declined": {
+    "category": "material",
+    "general_math": "The deposited bead has nonzero width and height, so support depends on the area/volume beneath it, not merely whether the path center has a close neighbor. Permitted bridge spans and overhang tolerances are checked against deposited material and available substrate.",
+    "summary": "The nominal surface normal does not give good contact, but alternative real nozzle poses will still be checked rather than rejecting the part too early."
+  },
+  "normal_clearance_candidate": {
+    "category": "inverse_kinematics",
+    "general_math": "The joint vector `q = (q₁, …, qₙ)` drives the full machine through forward kinematics. `TCP(q)` is the resulting tool-tip position and `R_bed(q)` turns the part normal into world coordinates. For the *numerical* solver the actual objective is `min ½‖r(q)‖²` with bounded joints; its residual stacks `10(TCP − target)`, `10(tool_up − target_up)`, optionally `4(target_tangent − tool_tangent)`, and the small joint-motion tie-breaker `10⁻⁵(q − q_previous)/(q_max − q_min)`. The angle acceptance threshold is separate from this squared objective.",
+    "summary": "Finds a machine pose by slightly changing deposition direction without exceeding the permitted normal-angle error."
+  },
+  "normal_cone_obstruction": {
+    "category": "inverse_kinematics",
+    "general_math": "The joint vector `q = (q₁, …, qₙ)` drives the full machine through forward kinematics. `TCP(q)` is the resulting tool-tip position and `R_bed(q)` turns the part normal into world coordinates. For the *numerical* solver the actual objective is `min ½‖r(q)‖²` with bounded joints; its residual stacks `10(TCP − target)`, `10(tool_up − target_up)`, optionally `4(target_tangent − tool_tangent)`, and the small joint-motion tie-breaker `10⁻⁵(q − q_previous)/(q_max − q_min)`. The angle acceptance threshold is separate from this squared objective.",
+    "summary": "Proves that a whole permitted cone of orientations collides, so individually testing every orientation in it would be wasted work."
+  },
+  "notebook_deformation": {
+    "category": "field",
+    "general_math": "A field gives a preferred direction `n(x)` at each point inside a tetrahedral 3D region. A point in a tetrahedron can be interpolated with barycentric weights: `p = Σ λᵢ vᵢ`, with `Σ λᵢ = 1`. Deformation lets the slicer form conventional layers in a mapped domain, then inverse-map their points and normals back onto the actual part.",
+    "summary": "Refines compatibility of a volumetric deformation according to the rotational-field objective inherited from the foundational math."
+  },
+  "notebook_field": {
+    "category": "field",
+    "general_math": "A field gives a preferred direction `n(x)` at each point inside a tetrahedral 3D region. A point in a tetrahedron can be interpolated with barycentric weights: `p = Σ λᵢ vᵢ`, with `Σ λᵢ = 1`. Deformation lets the slicer form conventional layers in a mapped domain, then inverse-map their points and normals back onto the actual part.",
+    "summary": "Computes a radial/rotational direction field and penalizes unsuitable overhang directions according to the underlying field objective."
+  },
+  "parallel": {
+    "category": "schedule",
+    "general_math": "Regions and layers form an ordering problem with dependencies: a later bead cannot use support material that has not been printed yet. Geometry and reachability checks may rule out an otherwise simple order. This group contains orchestration decisions, so there is not one universal numeric equation.",
+    "summary": "Chooses whether independent geometry-preparation tasks can be processed concurrently. Physical printing remains ordered by support dependencies."
+  },
+  "parallel_worker": {
+    "category": "schedule",
+    "general_math": "Regions and layers form an ordering problem with dependencies: a later bead cannot use support material that has not been printed yet. Geometry and reachability checks may rule out an otherwise simple order. This group contains orchestration decisions, so there is not one universal numeric equation.",
+    "summary": "Reports one background geometry-preparation job, including completion or failure; does not imply simultaneous machine motion."
+  },
+  "path_roundoff_transfer": {
+    "category": "geometry_path",
+    "general_math": "A planned source segment connects `A` and `B`; its length is `L = ‖B − A‖`. A midpoint subdivision uses `M = (A+B)/2` for a straight edge, or the midpoint on the true source arc if a circular path is active, and produces `A→M` and `M→B`. A circle fit only passes if its maximum source deviation is within the configured tolerance; an interpolation check compares the *actual* part-space nozzle trajectory against the desired source edge.",
+    "summary": "A sub-resolution amount of commanded filament associated with a microscopic path is moved into a neighboring validated motion, preserving material volume."
+  },
+  "planning_status": {
+    "category": "schedule",
+    "general_math": "Regions and layers form an ordering problem with dependencies: a later bead cannot use support material that has not been printed yet. Geometry and reachability checks may rule out an otherwise simple order. This group contains orchestration decisions, so there is not one universal numeric equation.",
+    "summary": "States that preliminary geometry preparation stopped or succeeded. It does not yet certify that a physically valid machine route exists."
+  },
+  "position_clearance": {
+    "category": "inverse_kinematics",
+    "general_math": "The joint vector `q = (q₁, …, qₙ)` drives the full machine through forward kinematics. `TCP(q)` is the resulting tool-tip position and `R_bed(q)` turns the part normal into world coordinates. For the *numerical* solver the actual objective is `min ½‖r(q)‖²` with bounded joints; its residual stacks `10(TCP − target)`, `10(tool_up − target_up)`, optionally `4(target_tangent − tool_tangent)`, and the small joint-motion tie-breaker `10⁻⁵(q − q_previous)/(q_max − q_min)`. The angle acceptance threshold is separate from this squared objective.",
+    "summary": "Tries a small, bounded adjustment to the tool-tip position to gain clearance while staying inside the physical positional error tolerance."
+  },
+  "prepared_path": {
+    "category": "schedule",
+    "general_math": "Regions and layers form an ordering problem with dependencies: a later bead cannot use support material that has not been printed yet. Geometry and reachability checks may rule out an otherwise simple order. This group contains orchestration decisions, so there is not one universal numeric equation.",
+    "summary": "A complete source path for a region has been generated and recorded before inverse-kinematics and collision planning."
+  },
+  "prepared_recovery": {
+    "category": "schedule",
+    "general_math": "Regions and layers form an ordering problem with dependencies: a later bead cannot use support material that has not been printed yet. Geometry and reachability checks may rule out an otherwise simple order. This group contains orchestration decisions, so there is not one universal numeric equation.",
+    "summary": "Previously calculated geometry preparation is loaded from verified saved data, reducing restart work without silently changing geometry."
+  },
+  "program_support_check": {
+    "category": "material",
+    "general_math": "The deposited bead has nonzero width and height, so support depends on the area/volume beneath it, not merely whether the path center has a close neighbor. Permitted bridge spans and overhang tolerances are checked against deposited material and available substrate.",
+    "summary": "Replays the completed printer instructions against deposited material to verify that the claimed program has physically supported extrusions."
+  },
+  "quality_cone_obstruction": {
+    "category": "inverse_kinematics",
+    "general_math": "The joint vector `q = (q₁, …, qₙ)` drives the full machine through forward kinematics. `TCP(q)` is the resulting tool-tip position and `R_bed(q)` turns the part normal into world coordinates. For the *numerical* solver the actual objective is `min ½‖r(q)‖²` with bounded joints; its residual stacks `10(TCP − target)`, `10(tool_up − target_up)`, optionally `4(target_tangent − tool_tangent)`, and the small joint-motion tie-breaker `10⁻⁵(q − q_previous)/(q_max − q_min)`. The angle acceptance threshold is separate from this squared objective.",
+    "summary": "Proves that even within a wider, explicitly allowed quality-degradation cone, no collison-free pose exists."
+  },
+  "quality_degradation": {
+    "category": "inverse_kinematics",
+    "general_math": "The joint vector `q = (q₁, …, qₙ)` drives the full machine through forward kinematics. `TCP(q)` is the resulting tool-tip position and `R_bed(q)` turns the part normal into world coordinates. For the *numerical* solver the actual objective is `min ½‖r(q)‖²` with bounded joints; its residual stacks `10(TCP − target)`, `10(tool_up − target_up)`, optionally `4(target_tangent − tool_tangent)`, and the small joint-motion tie-breaker `10⁻⁵(q − q_previous)/(q_max − q_min)`. The angle acceptance threshold is separate from this squared objective.",
+    "summary": "Accepts a geometric pose that differs from the ideal surface normal, but only after satisfying the active material/contact and fidelity rules."
+  },
+  "resume": {
+    "category": "command",
+    "general_math": "A final instruction records machine joints, part-space tool point, duration, and filament length. Timing is constrained by the slowest simultaneously moving joint: `t_motion = max_j t_j`. The exporter uses inverse-time feed `F_G93 = 60/t_seconds`; signed filament volume is `V = E·π(d_filament/2)²`.",
+    "summary": "Reconstructs the previous accepted instruction prefix, machine pose and material state before continuing unfinished work."
+  },
+  "resume_checkpoint": {
+    "category": "command",
+    "general_math": "A final instruction records machine joints, part-space tool point, duration, and filament length. Timing is constrained by the slowest simultaneously moving joint: `t_motion = max_j t_j`. The exporter uses inverse-time feed `F_G93 = 60/t_seconds`; signed filament volume is `V = E·π(d_filament/2)²`.",
+    "summary": "A verified instruction/path boundary is recorded to allow safe recovery after interruption."
+  },
+  "resume_progress": {
+    "category": "command",
+    "general_math": "A final instruction records machine joints, part-space tool point, duration, and filament length. Timing is constrained by the slowest simultaneously moving joint: `t_motion = max_j t_j`. The exporter uses inverse-time feed `F_G93 = 60/t_seconds`; signed filament volume is `V = E·π(d_filament/2)²`.",
+    "summary": "Reports progress while restoring prior accepted commands. These instructions are verified against previously saved states."
+  },
+  "rotary_alignment": {
+    "category": "collision_motion",
+    "general_math": "A joint-space motion interpolates coordinates `q(t) = (1−t)q_A + tq_B`, `0 ≤ t ≤ 1`. The full machine is transformed at sampled values of `t` and checked for forbidden overlaps. Valid endpoints alone do not prove the connecting motion is safe.",
+    "summary": "Changes rotary axes without extruding filament so a later short path can be printed in the preferred orientation."
+  },
+  "rotation_field": {
+    "category": "field",
+    "general_math": "A field gives a preferred direction `n(x)` at each point inside a tetrahedral 3D region. A point in a tetrahedron can be interpolated with barycentric weights: `p = Σ λᵢ vᵢ`, with `Σ λᵢ = 1`. Deformation lets the slicer form conventional layers in a mapped domain, then inverse-map their points and normals back onto the actual part.",
+    "summary": "Finds smoothly varying preferred build directions across a volumetric region, while satisfying substrate and overhang constraints."
+  },
+  "route_search": {
+    "category": "collision_motion",
+    "general_math": "A joint-space motion interpolates coordinates `q(t) = (1−t)q_A + tq_B`, `0 ≤ t ≤ 1`. The full machine is transformed at sampled values of `t` and checked for forbidden overlaps. Valid endpoints alone do not prove the connecting motion is safe.",
+    "summary": "Searches for a collision-free travel route through joint space instead of moving directly between two valid endpoints."
+  },
+  "run": {
+    "category": "command",
+    "general_math": "A final instruction records machine joints, part-space tool point, duration, and filament length. Timing is constrained by the slowest simultaneously moving joint: `t_motion = max_j t_j`. The exporter uses inverse-time feed `F_G93 = 60/t_seconds`; signed filament volume is `V = E·π(d_filament/2)²`.",
+    "summary": "Creates the run directory and logs the exact configuration and software revision for reproducibility."
+  },
+  "schedule_batch": {
+    "category": "schedule",
+    "general_math": "Regions and layers form an ordering problem with dependencies: a later bead cannot use support material that has not been printed yet. Geometry and reachability checks may rule out an otherwise simple order. This group contains orchestration decisions, so there is not one universal numeric equation.",
+    "summary": "Chooses which region/layer to print next, accounting for support dependencies and access."
+  },
+  "schedule_lookahead": {
+    "category": "schedule",
+    "general_math": "Regions and layers form an ordering problem with dependencies: a later bead cannot use support material that has not been printed yet. Geometry and reachability checks may rule out an otherwise simple order. This group contains orchestration decisions, so there is not one universal numeric equation.",
+    "summary": "Checks what printing a candidate layer now would do to access/support for upcoming layers before committing the order."
+  },
+  "section": {
+    "category": "geometry_path",
+    "general_math": "A planned source segment connects `A` and `B`; its length is `L = ‖B − A‖`. A midpoint subdivision uses `M = (A+B)/2` for a straight edge, or the midpoint on the true source arc if a circular path is active, and produces `A→M` and `M→B`. A circle fit only passes if its maximum source deviation is within the configured tolerance; an interpolation check compares the *actual* part-space nozzle trajectory against the desired source edge.",
+    "summary": "Intersects part geometry with a slicing plane to generate the outlines and interior material regions at that height."
+  },
+  "segment_begin": {
+    "category": "geometry_path",
+    "general_math": "A planned source segment connects `A` and `B`; its length is `L = ‖B − A‖`. A midpoint subdivision uses `M = (A+B)/2` for a straight edge, or the midpoint on the true source arc if a circular path is active, and produces `A→M` and `M→B`. A circle fit only passes if its maximum source deviation is within the configured tolerance; an interpolation check compares the *actual* part-space nozzle trajectory against the desired source edge.",
+    "summary": "Defines the next requested source edge, its normal and the starting machine point before proposing a machine pose."
+  },
+  "shortcut_declined": {
+    "category": "command",
+    "general_math": "A final instruction records machine joints, part-space tool point, duration, and filament length. Timing is constrained by the slowest simultaneously moving joint: `t_motion = max_j t_j`. The exporter uses inverse-time feed `F_G93 = 60/t_seconds`; signed filament volume is `V = E·π(d_filament/2)²`.",
+    "summary": "A layer/instruction reuse attempt could not be certified. The regular planner is used instead."
+  },
+  "staged_withdrawal_route": {
+    "category": "collision_motion",
+    "general_math": "A joint-space motion interpolates coordinates `q(t) = (1−t)q_A + tq_B`, `0 ≤ t ≤ 1`. The full machine is transformed at sampled values of `t` and checked for forbidden overlaps. Valid endpoints alone do not prove the connecting motion is safe.",
+    "summary": "The nozzle first withdraws safely, reorients away from nearby solid material, then returns on a checked approach path."
+  },
+  "strategy": {
+    "category": "schedule",
+    "general_math": "Regions and layers form an ordering problem with dependencies: a later bead cannot use support material that has not been printed yet. Geometry and reachability checks may rule out an otherwise simple order. This group contains orchestration decisions, so there is not one universal numeric equation.",
+    "summary": "Selects how source geometry will be prepared: ordinary planar sections or curved-field treatment, based on the detected shape and settings."
+  },
+  "substrate": {
+    "category": "field",
+    "general_math": "A field gives a preferred direction `n(x)` at each point inside a tetrahedral 3D region. A point in a tetrahedron can be interpolated with barycentric weights: `p = Σ λᵢ vᵢ`, with `Σ λᵢ = 1`. Deformation lets the slicer form conventional layers in a mapped domain, then inverse-map their points and normals back onto the actual part.",
+    "summary": "Prepares a curved attachment as a local flat reference in the field domain, without claiming the real attachment has become flat."
+  },
+  "support_analysis": {
+    "category": "material",
+    "general_math": "The deposited bead has nonzero width and height, so support depends on the area/volume beneath it, not merely whether the path center has a close neighbor. Permitted bridge spans and overhang tolerances are checked against deposited material and available substrate.",
+    "summary": "Analyzes proposed supports and overhangs before routing, including where additional support material might be necessary."
+  },
+  "support_analysis_failure": {
+    "category": "material",
+    "general_math": "The deposited bead has nonzero width and height, so support depends on the area/volume beneath it, not merely whether the path center has a close neighbor. Permitted bridge spans and overhang tolerances are checked against deposited material and available substrate.",
+    "summary": "Could not construct a reliable support proposal; the recorded reason distinguishes a support-analysis problem from a proven machine failure."
+  },
+  "support_proposal": {
+    "category": "material",
+    "general_math": "The deposited bead has nonzero width and height, so support depends on the area/volume beneath it, not merely whether the path center has a close neighbor. Permitted bridge spans and overhang tolerances are checked against deposited material and available substrate.",
+    "summary": "Describes added support geometry proposed for otherwise unanchored or overhanging regions; verify that it can actually be fabricated."
+  },
+  "tetrahedralize": {
+    "category": "field",
+    "general_math": "A field gives a preferred direction `n(x)` at each point inside a tetrahedral 3D region. A point in a tetrahedron can be interpolated with barycentric weights: `p = Σ λᵢ vᵢ`, with `Σ λᵢ = 1`. Deformation lets the slicer form conventional layers in a mapped domain, then inverse-map their points and normals back onto the actual part.",
+    "summary": "Fills a 3D region with small tetrahedral cells so a continuous rotation field can be represented and sampled inside it."
+  }
+}

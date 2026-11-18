@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+from collections import deque
 import json
 import os
 import platform
@@ -71,6 +72,13 @@ class Audit:
         self._start = time.monotonic()
         self.last = None
         self.in_memory_failure = None
+        # Compact, bounded diagnostics maintained even if full-state logging
+        # or per-iteration text logging is disabled. Do not retain meshes.
+        self._recent_solver = deque(maxlen=40)
+        self._recent_segments = deque(maxlen=20)
+        self._recent_planning_events = deque(maxlen=48)
+        self._current_segment = None
+        self._completed_solver_result = None
         self._deadline = None
         self._deadline_details = {}
         self.cancel = threading.Event()
@@ -90,7 +98,7 @@ class Audit:
         if self._deadline is not None:
             self._deadline += time.monotonic()-pause_started
             if time.monotonic() > self._deadline:
-                raise PlanningError("SEGMENT_TIME_LIMIT", "This source segment exceeded its planning time budget; no complete program was exported", **self._deadline_details)
+                raise PlanningError("SEGMENT_TIME_LIMIT", "Slicing timed out because this segment took too long.", **self._deadline_details)
 
     @contextlib.contextmanager
     def deadline(self, seconds, **details):
@@ -129,6 +137,31 @@ class Audit:
         with self._lock:
             self._counter += 1
             event = {"schema": 1, "run_id": self.run_id, "sequence": self._counter, "elapsed": time.monotonic()-self._start, "utc": datetime.now(timezone.utc).isoformat(), "stage": stage, "message": message, "level": level, "context": dict(_context.get())}
+            # Ring-buffer the immediately preceding distinct planning stages.
+            # Exclude dense solver callbacks (captured separately) and large
+            # mesh/array payloads so the failure JSON remains reasonably sized.
+            if stage not in ('ik_iteration','failure'):
+                fields = ('point','normal','tangent','start','end','midpoint','depth',
+                          'seed','feasible','position_error','orientation_error',
+                          'tangent_error','score','rotary','remaining_work',
+                          'work_limit','time_limit','collision','clearance',
+                          'reason','mode','instruction','index','iteration')
+                selected = {}
+                if isinstance(data, dict):
+                    for key in fields:
+                        if key not in data:continue
+                        value = data[key]
+                        # Never duplicate a full instruction or nested mesh.
+                        if isinstance(value, dict):continue
+                        try:
+                            if isinstance(value, (np.ndarray,list,tuple)) and np.asarray(value).size > 32:continue
+                        except (ValueError,TypeError):continue
+                        selected[key] = json_value(value)
+                self._recent_planning_events.append({
+                    'sequence': self._counter, 'elapsed': event['elapsed'],
+                    'stage':stage, 'level':level, 'message':message,
+                    'context':{key:value for key,value in event['context'].items() if key!='chunk_frame'},
+                    'data':selected})
             if self.state_log and not self.state_log.closed:
                 # The single-file log is independent of text verbosity and
                 # visualization: keep rejected candidates and mathematics too.
@@ -200,8 +233,59 @@ class Audit:
         finally:
             _context.reset(token)
 
+    def record_segment_geometry(self, start, end, normal, tangent, depth, remaining_work, *, midpoint=None):
+        """Preserve actual segment geometry before a checkpoint can time out."""
+        sample = json_value({"start": start, "end": end, "point": end, "normal": normal,
+                             "tangent": tangent, "depth": depth,
+                             "remaining_work": remaining_work, "midpoint": midpoint,
+                             "context": dict(_context.get())})
+        self._current_segment = sample
+        self._recent_segments.append(sample)
+
+    def record_solver_evaluation(self, sample):
+        """Retain the most recent real residual evaluations, without I/O."""
+        self._recent_solver.append(json_value({**sample, 'context': dict(_context.get())}))
+
+    def record_solver_result(self, sample):
+        self._completed_solver_result = json_value({**sample, 'context': dict(_context.get())})
+
     def failure(self, exc):
         diagnostic = {"type": type(exc).__name__, "code": getattr(exc, "code", "UNEXPECTED_ERROR"), "error": str(exc), "details": getattr(exc, "details", {}), "context": dict(_context.get()), "previous_event": self.last, "traceback": traceback.format_exc(), "settings": self.settings.model_dump()}
+        # The old failure record included only the final stage/traceback.
+        # These samples are actual quantities obtained during planning, not
+        # geometry guessed from the traceback. Missing Jacobian columns remain
+        # explicitly missing; the solver's exact last result is included only
+        # where least_squares returned normally.
+        from .json_geometry import observed_jacobian
+        recent = list(self._recent_solver)
+        diagnostic['geometry_debug'] = {
+            'schema': 1,
+            'coordinate_frames': {
+                'point_part/start/end/normal_part/tangent_part': 'model / part-space millimeters (directions unitless)',
+                'target_world/tcp_world/position_error_world/normal_world/tool_up_world': 'world-space millimeters (directions unitless)',
+                'q': 'machine joint units; not a 3D spatial vector',
+                'residual': 'weighted, unitless least-squares residual vector',
+                'bed_part_to_world': '4x4 homogeneous transform; when recorded',
+                'jacobian': 'residual derivatives with respect to joint coordinates',
+            },
+            'current_segment': self._current_segment,
+            'recent_segments': list(self._recent_segments)[-12:],
+            'recent_planning_events': list(self._recent_planning_events),
+            'recent_solver_evaluations': recent,
+            'finite_difference_jacobian': observed_jacobian(recent),
+            'last_completed_solver_result': self._completed_solver_result,
+            'equations': {
+                'target_world': 'T_bed(q) @ [point_part, 1] (or point directly for world-space solve)',
+                'position_error_world': 'TCP(q) - target_world [millimeters]',
+                'weighted_position_residual': '10 * (TCP(q) - target_world)',
+                'weighted_normal_residual': '10 * (tool_up_world(q) - normal_world)',
+                'weighted_tangent_residual': '4 * (tangent_world - tool_tangent_world(q)) when rotary=True',
+                'weighted_joint_regularizer': '1e-5 * (q-current_q)/(joint_max-joint_min)',
+                'scipy_half_squared_cost': '0.5 * sum(weighted_residual_i**2)',
+                'finite_difference_jacobian': 'J_ij estimated from recorded pairs differing only in q_j: (r_i(q+h e_j)-r_i(q))/h. Unobserved columns are not assumed.',
+            },
+            'limitations': 'Observed finite differences are NOT the solver internal Jacobian. Joint/pose history prior to these samples may require session.snlog. No unrecorded values are invented.',
+        }
         self.in_memory_failure = diagnostic
         try:
             (self.directory / "failure.json").write_text(json.dumps(json_value(diagnostic), indent=2, allow_nan=False), encoding="utf-8")

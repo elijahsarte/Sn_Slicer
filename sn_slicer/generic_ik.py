@@ -1,0 +1,424 @@
+"""Topology-independent inverse-kinematics linearization.
+
+Each axis is an ordered product of user-specified homogeneous transforms.  The
+chain rule propagates *local* transform derivatives through the component tree,
+instead of perturbing the entire machine for every Jacobian column.  No joint
+count, axis letter, axis direction, tool/bed attachment, or Euler order is
+assumed.  This module is independent of the specialized exact-pose shortcuts.
+
+Numerical differentiation, where needed, is confined to a single joint's own
+custom transform product; it is not a finite difference of the whole robot.
+No collisions, joint limits, or deposition support checks are relaxed.
+"""
+from __future__ import annotations
+
+import ast
+
+import numpy as np
+
+from .math3d import rotation, translation
+
+
+class GenericIK:
+    """Evaluate tool/bed frames and their derivatives for any configured axes.
+
+    The dependency graph is built once from arbitrary component parent links.
+    Unrelated joints are *not* IK variables, but their configured coordinates
+    remain unchanged.  A world-space solve does not require bed ancestors.
+    """
+
+    def __init__(self, kin):
+        self.kin = kin
+        self.machine = kin.machine
+        self.count = len(self.machine.axes)
+        self.operations = kin.compiled
+        self._components = kin.components
+        self._axis_by_component = {name: [] for name in self._components}
+        for i, axis in enumerate(self.machine.axes):
+            self._axis_by_component[axis.component].append(i)
+        # Determine constant-vs-variable transforms from the expression AST,
+        # never by sampling a fixed set of joint values.  This is valid even
+        # with custom trigonometric and nonlinear expressions.
+        self._constant_axis = {}
+        for i, axis in enumerate(self.machine.axes):
+            varying = False
+            for transform in axis.transforms:
+                strings = transform.vector
+                if transform.kind == 'rotate':
+                    strings = (*strings, transform.amount)
+                varying |= any(any(isinstance(n, ast.Name) and n.id == 'q'
+                                   for n in ast.walk(ast.parse(expr, mode='eval')))
+                               for expr in strings)
+            if not varying:
+                self._constant_axis[i] = self._axis_matrix(i, axis.home)
+        self._plans = {False: self._make_plan(False), True: self._make_plan(True)}
+        self.affine_translation_axes = self._translation_axes()
+
+    @staticmethod
+    def _affine_expression(source):
+        """Prove an axis expression is a*q+b without relying on samples.
+
+        Unsupported user functions/expressions remain on the unrestricted
+        nonlinear solver.  Only exact algebraic constant and q operations
+        enter the shortcut; this works for arbitrary axis names and parents.
+        """
+        def visit(node):
+            if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+                return (0., float(node.value))
+            if isinstance(node, ast.Name) and node.id == 'q':
+                return (1., 0.)
+            if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+                pair = visit(node.operand)
+                return None if pair is None else tuple((-v if isinstance(node.op, ast.USub) else v) for v in pair)
+            if isinstance(node, ast.BinOp):
+                left, right = visit(node.left), visit(node.right)
+                if left is None or right is None:
+                    return None
+                a, b = left
+                c, d = right
+                if isinstance(node.op, ast.Add):
+                    return a+c, b+d
+                if isinstance(node.op, ast.Sub):
+                    return a-c, b-d
+                if isinstance(node.op, ast.Mult):
+                    if a and c:
+                        return None
+                    return a*d+b*c, b*d
+                if isinstance(node.op, ast.Div) and c == 0. and d != 0.:
+                    return a/d, b/d
+            return None
+        try:
+            result = visit(ast.parse(str(source), mode='eval').body)
+            return result if result is not None and np.isfinite(result).all() else None
+        except (SyntaxError, ValueError, TypeError, OverflowError):
+            return None
+
+    def _translation_axes(self):
+        """Certify axes whose moving part is an affine translation.
+
+        Constant rotations/offsets within the axis are allowed.  A variable
+        rotation, q-dependent rotation axis, or nonlinear translation fails
+        closed to the general Jacobian optimizer.  Multiple independent
+        translation axes can be on either the bed or tool ancestor chain.
+        """
+        proven = []
+        for i, axis in enumerate(self.machine.axes):
+            has_variable_translation = False
+            ok = True
+            for transform in axis.transforms:
+                coefficients = [self._affine_expression(value) for value in transform.vector]
+                if any(value is None for value in coefficients):
+                    ok = False
+                    break
+                varying = any(abs(value[0]) > 0. for value in coefficients)
+                if transform.kind == 'rotate':
+                    amount = self._affine_expression(transform.amount)
+                    if varying or amount is None or amount[0] != 0.:
+                        ok = False
+                        break
+                else:
+                    has_variable_translation |= varying
+            if ok and has_variable_translation:
+                proven.append(i)
+        return frozenset(proven)
+
+    def affine_continuation(self, point, normal, tangent, current, settings,
+                            rotary=False, world=False):
+        """Solve *only* certified linear translations with all rotations held.
+
+        The tool and bed transform chains are arbitrary.  Their relative TCP
+        displacement is affine in these coordinates, even with multiple
+        translation joints on different parents.  Validate the resulting
+        full forward pose; do not infer collision or deposited support here.
+        """
+        from .math3d import angle, transform_points
+        from .quality import pose_quality
+        from .kinematics import Candidate
+
+        indices = [i for i in self._plans[bool(world)][1]
+                   if i in self.affine_translation_axes]
+        if not indices:
+            return None
+        current = np.asarray(current, dtype=float)
+        point = np.asarray(point, dtype=float)
+        pose = self.kin.forward(current)
+        bed = np.eye(4) if world else pose.frames[self.machine.bed]
+        target = transform_points(bed, point)
+        normal_target = bed[:3, :3] @ normal
+        if angle(pose.up, normal_target) > settings.orientation_tolerance:
+            return None
+        if rotary and angle(pose.frames[self.machine.tool][:3, :3] @ self.kin.tool_tangent,
+                            bed[:3, :3] @ tangent) > settings.orientation_tolerance:
+            return None
+        error = pose.tip - target
+        columns = []
+        for index in indices:
+            h = min(1., (self.kin.maximum[index]-current[index])*.5)
+            if h <= 1e-8:
+                h = -min(1., (current[index]-self.kin.minimum[index])*.5)
+            if abs(h) <= 1e-8:
+                return None
+            trial = current.copy()
+            trial[index] += h
+            moved = self.kin.forward(trial)
+            moved_bed = np.eye(4) if world else moved.frames[self.machine.bed]
+            moved_error = moved.tip-transform_points(moved_bed, point)
+            columns.append((moved_error-error)/h)
+        jacobian = np.asarray(columns).T
+        if not np.isfinite(jacobian).all():
+            return None
+        # A small minimum-distance correction among redundant translational
+        # axes.  If joint limits prevent it, use the full nonlinear optimizer.
+        change = np.linalg.lstsq(jacobian, -error, rcond=1e-12)[0]
+        q = current.copy()
+        q[indices] += change
+        if np.any(q < self.kin.minimum-1e-9) or np.any(q > self.kin.maximum+1e-9):
+            return None
+        q = np.clip(q, self.kin.minimum, self.kin.maximum)
+        result = self.kin.forward(q)
+        result_bed = np.eye(4) if world else result.frames[self.machine.bed]
+        result_target = transform_points(result_bed, point)
+        position_error = float(np.linalg.norm(result.tip-result_target))
+        orientation_error = angle(result.up, result_bed[:3, :3] @ normal)
+        tangent_error = (angle(result.frames[self.machine.tool][:3, :3] @ self.kin.tool_tangent,
+                               result_bed[:3, :3] @ tangent) if rotary else 0.)
+        if (position_error > settings.position_tolerance or
+                orientation_error > settings.orientation_tolerance or
+                (rotary and tangent_error > settings.orientation_tolerance)):
+            return None
+        return Candidate(result, pose_quality(self.kin, result, result_target, current),
+                         position_error, orientation_error, tangent_error, bool(rotary))
+
+    def rotary_orientation_continuation(self, point, normal, tangent, current,
+                                        settings, world=False):
+        """Locally align rotary orientation on *any* declared moving chains.
+
+        The derivative comes from the configured transform graph, never from
+        an assumed A/B/C layout. Certified affine translations subsequently
+        place the TCP exactly while preserving the solved tool orientation.
+        Full numerical IK remains the fallback for nonlinear translation-only
+        chains, out-of-bounds motion, or a local orientation minimum.
+        This is an endpoint proposal only; the planner still checks every
+        collision, bead support, travel and interpolated deposition motion.
+        """
+        from .math3d import angle
+        active = self._plans[bool(world)][1]
+        rotations = [int(i) for i in active if i not in self.affine_translation_axes]
+        if not rotations or not any(i in self.affine_translation_axes for i in active):
+            return None
+        q = np.asarray(current, dtype=float).copy()
+        point = np.asarray(point, dtype=float)
+        normal = np.asarray(normal, dtype=float)
+        tangent = np.asarray(tangent, dtype=float)
+        # Small angular target for contour fidelity, but never relax the
+        # user-requested orientation tolerance to get a 'fast' result.
+        target_angle = min(float(settings.orientation_tolerance), .1)
+        for step in range(16):
+            residual, jacobian, geometry = self.calculate(
+                q, point, normal, tangent, current, rotary=True,
+                world=world, derivatives=True)
+            normal_error = angle(geometry['tool_up_world'], geometry['normal_world'])
+            tangent_error = angle(geometry['tool_tangent_world'], geometry['tangent_world'])
+            if max(normal_error, tangent_error) <= target_angle:
+                break
+            orientation = residual[3:9]
+            linear = jacobian[3:9, rotations]
+            if not (np.isfinite(orientation).all() and np.isfinite(linear).all()):
+                return None
+            correction = np.linalg.lstsq(linear, -orientation, rcond=1e-10)[0]
+            if not np.isfinite(correction).all():
+                return None
+            old_cost = float(orientation @ orientation)
+            progressed = False
+            for fraction in (1., .5, .25, .125, .0625):
+                trial = q.copy()
+                trial[rotations] = np.clip(
+                    q[rotations] + fraction*correction,
+                    self.kin.minimum[rotations], self.kin.maximum[rotations])
+                if np.array_equal(trial, q):
+                    continue
+                trial_residual, _, _ = self.calculate(
+                    trial, point, normal, tangent, current, rotary=True,
+                    world=world, derivatives=False)
+                trial_orientation = trial_residual[3:9]
+                if (np.isfinite(trial_orientation).all() and
+                        float(trial_orientation @ trial_orientation) < old_cost-1e-12):
+                    q = trial
+                    progressed = True
+                    break
+            if not progressed:
+                break
+        return self.affine_continuation(point, normal, tangent, q, settings,
+                                         rotary=True, world=world)
+
+    def _make_plan(self, world):
+        names = set()
+        for endpoint in ((self.machine.tool,) if world else (self.machine.tool, self.machine.bed)):
+            node = endpoint
+            while node != 'world':
+                names.add(node)
+                node = self._components[node].parent
+        order = []
+        visited = set()
+        def visit(node):
+            if node == 'world' or node in visited:
+                return
+            visit(self._components[node].parent)
+            visited.add(node)
+            order.append(node)
+        for node in names:
+            visit(node)
+        active = sorted(i for name in names for i in self._axis_by_component[name]
+                        if i not in self._constant_axis)
+        return tuple(order), np.array(active, dtype=int)
+
+    def active_indices(self, world=False):
+        return self._plans[bool(world)][1].copy()
+
+    def _axis_matrix(self, i, value):
+        if i in self._constant_axis:
+            return self._constant_axis[i]
+        axis = self.machine.axes[i]
+        matrix = np.eye(4)
+        for operation_index, (transform, vectors, amount) in enumerate(self.operations[i]):
+            try:
+                vector = [func(value) for func in vectors]
+                if transform.kind == 'rotate' and not any(vector):
+                    from .audit import PlanningError
+                    raise PlanningError('ROTATION_AXIS_ZERO',
+                        f'Axis {axis.name}, operation {operation_index+1}: rotation around nothing is not permitted.',
+                        axis=axis.name, operation=operation_index+1, q=float(value))
+                piece = translation(vector) if transform.kind == 'translate' else rotation(vector, amount(value), transform.origin)
+                matrix = matrix @ piece
+            except (ValueError, OverflowError, ZeroDivisionError) as exc:
+                from .audit import PlanningError
+                raise PlanningError('TRANSFORM_DOMAIN',
+                    f'Axis {axis.name}, operation {operation_index+1}, q={value:g}: {exc}',
+                    axis=axis.name, component=axis.component,
+                    operation=transform.model_dump(), q=float(value)) from exc
+        return matrix
+
+    def _axis_with_derivative(self, i, value, minimum, maximum):
+        """Differentiate a *local* joint, respecting configured joint bounds.
+
+        Central differences generally have second-order truncation error;
+        one-sided differences are used only where an endpoint forbids a
+        symmetric perturbation.  Nonlinear axis expressions are supported.
+        """
+        center = self._axis_matrix(i, value)
+        if i in self._constant_axis:
+            return center, np.zeros((4, 4))
+        h = 3e-6 * max(1., abs(value))
+        lo, hi = max(minimum, value-h), min(maximum, value+h)
+        if hi <= lo:
+            raise ValueError('Cannot differentiate a zero-width joint interval')
+        if lo < value and hi > value:
+            before = self._axis_matrix(i, lo)
+            after = self._axis_matrix(i, hi)
+            derivative = (after-before)/(hi-lo)
+        elif hi > value:
+            after = self._axis_matrix(i, hi)
+            derivative = (after-center)/(hi-value)
+        else:
+            before = self._axis_matrix(i, lo)
+            derivative = (center-before)/(value-lo)
+        return center, derivative
+
+    def _frames(self, q, world=False, derivatives=False):
+        """Propagate only tool/bed ancestor frames, plus chain-rule tangents."""
+        order, _ = self._plans[world]
+        identity = np.eye(4)
+        frames = {'world': identity}
+        dframes = {'world': np.zeros((self.count, 4, 4))} if derivatives else None
+        for name in order:
+            component = self._components[name]
+            parent = component.parent
+            parent_matrix = frames[parent]
+            local = translation(component.origin)
+            if derivatives:
+                dlocal = np.zeros((self.count, 4, 4))
+            for i in self._axis_by_component[name]:
+                if derivatives:
+                    axis_matrix, axis_derivative = self._axis_with_derivative(
+                        i, q[i], self.kin.minimum[i], self.kin.maximum[i])
+                    dlocal = np.matmul(dlocal, axis_matrix)
+                    dlocal[i] += local @ axis_derivative
+                else:
+                    axis_matrix = self._axis_matrix(i, q[i])
+                local = local @ axis_matrix
+            frames[name] = parent_matrix @ local
+            if derivatives:
+                dframes[name] = np.matmul(dframes[parent], local) + np.matmul(parent_matrix, dlocal)
+
+        return frames, dframes
+
+    def part_poses(self, joints):
+        """Part-space tool poses for any number, kind and ordering of axes."""
+        joints = np.asarray(joints, dtype=float)
+        points = np.empty((len(joints), 3))
+        normals = np.empty((len(joints), 3))
+        tcp = np.asarray(self.machine.tcp, dtype=float)
+        up = np.asarray(self.machine.tool_up, dtype=float)
+        up /= np.linalg.norm(up)
+        for index, q in enumerate(joints):
+            frames, _ = self._frames(q)
+            tool = frames[self.machine.tool]
+            bed = frames[self.machine.bed]
+            tip = tool[:3, :3] @ tcp + tool[:3, 3]
+            points[index] = bed[:3, :3].T @ (tip-bed[:3, 3])
+            normals[index] = bed[:3, :3].T @ (tool[:3, :3] @ up)
+        return points, normals
+
+    def calculate(self, q, point, normal, tangent, current, rotary=False, world=False, derivatives=True):
+        """Return SciPy residual, Jacobian, and world-space geometric facts.
+
+        q/current are full joint vectors, even when optimizing only the
+        influencing joints. The residual has exactly the same weighting,
+        ordering and tiny joint regularizer as Kinematics.solve().
+        """
+        q = np.asarray(q, dtype=float)
+        current = np.asarray(current, dtype=float)
+        point = np.asarray(point, dtype=float)
+        normal = np.asarray(normal, dtype=float)
+        tangent = np.asarray(tangent, dtype=float)
+        world = bool(world)
+        frames, dframes = self._frames(q, world, derivatives)
+        identity = np.eye(4)
+        tool = frames[self.machine.tool]
+        bed = identity if world else frames[self.machine.bed]
+        tcp_local = np.asarray(self.machine.tcp, dtype=float)
+        up_local = np.asarray(self.machine.tool_up, dtype=float)
+        up_local /= np.linalg.norm(up_local)
+        tool_tip = tool[:3, :3] @ tcp_local + tool[:3, 3]
+        tool_up = tool[:3, :3] @ up_local
+        target = bed[:3, :3] @ point + bed[:3, 3]
+        target_up = bed[:3, :3] @ normal
+        values = [(tool_tip-target)*10., (tool_up-target_up)*10.]
+        if rotary:
+            tangent_world = bed[:3, :3] @ tangent
+            tool_tangent = tool[:3, :3] @ self.kin.tool_tangent
+            values.append((tangent_world-tool_tangent)*4.)
+        else:
+            tangent_world = tool_tangent = None
+        values.append((q-current)/(self.kin.maximum-self.kin.minimum)*1e-5)
+        residual = np.concatenate(values)
+        jacobian = None
+        if derivatives:
+            dtool = dframes[self.machine.tool]
+            dbed = np.zeros_like(dtool) if world else dframes[self.machine.bed]
+            dtip = np.einsum('ijk,k->ij', dtool[:, :3, :3], tcp_local) + dtool[:, :3, 3]
+            dtarget = np.einsum('ijk,k->ij', dbed[:, :3, :3], point) + dbed[:, :3, 3]
+            dup = np.einsum('ijk,k->ij', dtool[:, :3, :3], up_local)
+            dtarget_up = np.einsum('ijk,k->ij', dbed[:, :3, :3], normal)
+            rows = [(dtip-dtarget)*10., (dup-dtarget_up)*10.]
+            if rotary:
+                dtan = np.einsum('ijk,k->ij', dtool[:, :3, :3], self.kin.tool_tangent)
+                dtarget_tan = np.einsum('ijk,k->ij', dbed[:, :3, :3], tangent)
+                rows.append((dtarget_tan-dtan)*4.)
+            rows.append(np.diag(1e-5/(self.kin.maximum-self.kin.minimum)))
+            jacobian = np.concatenate(rows, axis=1).T
+        geometry = {'tcp_world': tool_tip, 'target_world': target,
+                    'tool_up_world': tool_up, 'normal_world': target_up,
+                    'tangent_world': tangent_world, 'tool_tangent_world': tool_tangent,
+                    'bed_part_to_world': bed}
+        return residual, jacobian, geometry

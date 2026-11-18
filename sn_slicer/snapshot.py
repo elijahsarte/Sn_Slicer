@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 from contextlib import closing
 import io
+import lzma
 import json
 import os
 import sqlite3
@@ -24,7 +25,7 @@ import msgpack
 from .log_codec import RecordCodec
 
 
-SCHEMA = 3
+SCHEMA = 4
 
 
 def inflate(data, *, dictionary=None):
@@ -39,27 +40,34 @@ def pack_array(array):
     stream = io.BytesIO()
     np.save(stream, array, allow_pickle=False)
     raw = stream.getvalue()
-    best = zlib.compress(raw, 4)
+    best = zlib.compress(raw, 9)
+    if len(raw)>32768:
+        # Store exact bytes; this is an additional codec, not a quantization.
+        xz=lzma.compress(raw,preset=9 | lzma.PRESET_EXTREME)
+        if len(xz)+1<len(best):best=b'L'+xz
     width = array.dtype.itemsize
     if width > 1 and array.nbytes:
         offset = len(raw)-array.nbytes
         shuffled = np.frombuffer(raw, dtype=np.uint8, offset=offset).reshape(-1, width).T.tobytes()
-        alternative = b"S"+struct.pack("<II", offset, width)+zlib.compress(raw[:offset]+shuffled, 4)
-        if len(alternative) < len(best):
-            return alternative
+        alternative = b"S"+struct.pack("<II", offset, width)+zlib.compress(raw[:offset]+shuffled, 9)
+        if len(alternative) < len(best):best=alternative
+        if len(raw)>32768:
+            alternative=b'T'+struct.pack('<II',offset,width)+lzma.compress(
+                raw[:offset]+shuffled,preset=9 | lzma.PRESET_EXTREME)
+            if len(alternative)<len(best):best=alternative
     return best
 
 
 def unpack_array(payload):
-    if payload[:1] == b"S":
+    if payload[:1] in (b'S',b'T'):
         offset, width = struct.unpack("<II", payload[1:9])
-        raw = inflate(payload[9:])
+        raw = lzma.decompress(payload[9:]) if payload[:1]==b'T' else inflate(payload[9:])
         if not 0 < offset < len(raw) or not 1 < width <= len(raw)-offset:
             raise ValueError("Invalid shuffled log array")
         unshuffled = np.frombuffer(raw, dtype=np.uint8, offset=offset).reshape(width, -1).T.tobytes()
         raw = raw[:offset]+unshuffled
     else:
-        raw = inflate(payload)
+        raw = lzma.decompress(payload[1:]) if payload[:1]==b'L' else inflate(payload)
     return np.load(io.BytesIO(raw), allow_pickle=False)
 
 
@@ -92,6 +100,7 @@ class StateLog:
             CREATE TABLE contexts(id INTEGER PRIMARY KEY, hash BLOB UNIQUE, payload BLOB NOT NULL);
             CREATE TABLE event_records(sequence INTEGER PRIMARY KEY, elapsed REAL, utc INTEGER,
                                        type_id INTEGER, context_id INTEGER, payload BLOB NOT NULL);
+            CREATE TABLE event_record_blocks(id INTEGER PRIMARY KEY, payload BLOB NOT NULL);
             CREATE VIEW events AS SELECT e.sequence,e.elapsed,t.stage,t.level,t.message,e.payload,e.utc,e.context_id
                                   FROM event_records e JOIN event_types t ON e.type_id=t.id;
             CREATE TABLE state(key TEXT PRIMARY KEY, sequence INTEGER, payload BLOB NOT NULL);
@@ -104,6 +113,10 @@ class StateLog:
             self.db.execute("INSERT INTO metadata VALUES('schema',?)", (str(SCHEMA),))
             self.db.execute("INSERT INTO metadata VALUES('format','\"Sn Slicer dictionary-coded full state log\"')")
         self.schema = int(self.db.execute("SELECT value FROM metadata WHERE key='schema'").fetchone()[0])
+        # Existing logs remain appendable; old event rows are read unchanged.
+        if self.schema>=4:
+            self.db.execute('CREATE TABLE IF NOT EXISTS event_record_blocks(id INTEGER PRIMARY KEY, payload BLOB NOT NULL)')
+        self._pending_block=[]
         self.codec = RecordCodec(self.db, writing=True) if self.schema >= 2 else None
         self._event_types = {tuple(row[1:]): row[0] for row in self.db.execute("SELECT id,stage,level,message FROM event_types")} if self.codec else {}
         self._contexts = OrderedDict()
@@ -142,11 +155,11 @@ class StateLog:
     def pack(self, value, compress=True):
         encoded = self.encode(value)
         if not self.codec:
-            return zlib.compress(json.dumps(encoded, separators=(",", ":"), allow_nan=False).encode(), 1)
+            return zlib.compress(json.dumps(encoded, separators=(",", ":"), allow_nan=False).encode(), 9)
         raw = self.codec.pack(encoded)
         if compress and self.schema >= 3 and len(raw) >= 128:
             # 0xc1 is reserved in MessagePack and cannot prefix a valid record.
-            packed = b"\xc1"+zlib.compress(raw, 1)
+            packed = b"\xc1"+zlib.compress(raw, 9)
             if len(packed) < len(raw):
                 return packed
         return raw
@@ -184,30 +197,44 @@ class StateLog:
                 utc = (elapsed.days*86400+elapsed.seconds)*1000000+elapsed.microseconds
             raw = self.pack(body, compress=False)
             payload = b"F"+raw
-            delta_key = type_id if self.schema >= 3 else (type_id, context_id)
-            previous = self._delta_previous.get(delta_key)
-            depth = 0
-            if previous and previous[2] < 31 and len(previous[1]) == len(raw):
-                changed = np.flatnonzero(np.frombuffer(previous[1], dtype=np.uint8) != np.frombuffer(raw, dtype=np.uint8))
-                runs = np.split(changed, np.flatnonzero(np.diff(changed) > 4)+1) if len(changed) else []
-                edits = [(int(run[0]), raw[int(run[0]):int(run[-1])+1]) for run in runs]
-                delta = b"D"+msgpack.packb([previous[0], len(raw), edits], use_bin_type=True)
-                if len(delta) < len(payload)*.85:
-                    payload = delta; depth = previous[2]+1
-            if self.schema >= 3 and len(raw) >= 80:
-                compressed = b"Z"+zlib.compress(raw, 1)
-                if len(compressed) < len(payload):
-                    payload, depth = compressed, 0
-                if previous and previous[2] < 31:
-                    compressor = zlib.compressobj(1, wbits=-15, zdict=previous[1][-32768:])
-                    encoded = compressor.compress(raw)+compressor.flush()
-                    candidate = b"P"+msgpack.packb([previous[0], encoded], use_bin_type=True)
-                    if len(candidate) < len(payload):
-                        payload, depth = candidate, previous[2]+1
-            self._delta_previous[delta_key] = (seq, raw, depth)
-            self._delta_previous.move_to_end(delta_key)
-            if len(self._delta_previous) > 1024: self._delta_previous.popitem(last=False)
-            self.db.execute("INSERT INTO event_records VALUES(?,?,?,?,?,?)", (seq, event["elapsed"], utc, type_id, context_id, payload))
+            if self.schema < 4:
+                # Older journals use independently compressed/linked payloads.
+                # Preserve their on-disk encoding exactly when appending.
+                delta_key = type_id if self.schema >= 3 else (type_id, context_id)
+                previous = self._delta_previous.get(delta_key)
+                depth = 0
+                if previous and previous[2] < 31 and len(previous[1]) == len(raw):
+                    changed = np.flatnonzero(np.frombuffer(previous[1], dtype=np.uint8) != np.frombuffer(raw, dtype=np.uint8))
+                    runs = np.split(changed, np.flatnonzero(np.diff(changed) > 4)+1) if len(changed) else []
+                    edits = [(int(run[0]), raw[int(run[0]):int(run[-1])+1]) for run in runs]
+                    delta = b"D"+msgpack.packb([previous[0], len(raw), edits], use_bin_type=True)
+                    if len(delta) < len(payload)*.85:
+                        payload = delta; depth = previous[2]+1
+                if self.schema >= 3 and len(raw) >= 80:
+                    compressed = b"Z"+zlib.compress(raw, 9)
+                    if len(compressed) < len(payload):
+                        payload, depth = compressed, 0
+                    if previous and previous[2] < 31:
+                        compressor = zlib.compressobj(9, wbits=-15, zdict=previous[1][-32768:])
+                        encoded = compressor.compress(raw)+compressor.flush()
+                        candidate = b"P"+msgpack.packb([previous[0], encoded], use_bin_type=True)
+                        if len(candidate) < len(payload):
+                            payload, depth = candidate, previous[2]+1
+                self._delta_previous[delta_key] = (seq, raw, depth)
+                self._delta_previous.move_to_end(delta_key)
+                if len(self._delta_previous) > 1024: self._delta_previous.popitem(last=False)
+            # In schema 4, cross-record byte deltas or per-event zlib-9 would
+            # re-compress the same information thousands of times and impede
+            # independent random event access. Leave individual exact MessagePack
+            # records raw, then compress the *whole 256-event block* once using
+            # the strongest effective lossless codec. This is faster to write,
+            # smaller for homogeneous solver events, and needs no delta-chain
+            # reconstruction when exploring one arbitrary event.
+            if self.schema>=4:
+                self._pending_block.append((seq,event['elapsed'],utc,type_id,context_id,payload))
+                if len(self._pending_block)>=256:self._flush_event_block()
+            else:
+                self.db.execute("INSERT INTO event_records VALUES(?,?,?,?,?,?)", (seq, event["elapsed"], utc, type_id, context_id, payload))
         else:
             self.db.execute("INSERT INTO events VALUES(?,?,?,?,?,?)", (seq, event["elapsed"], event["stage"], event["level"], event["message"], self.pack(event)))
             self.set_state("current_evaluation", {"sequence": seq, "stage": event["stage"], "context": event["context"]}, seq)
@@ -238,7 +265,30 @@ class StateLog:
     def material(self, index, value, sequence):
         self.db.execute("INSERT INTO material VALUES(?,?,?)", (index, sequence, self.pack(value)))
 
+    def _flush_event_block(self):
+        """Group adjacent losslessly encoded records before strong compression.
+
+        Retain each original sequence, type, context and timestamp row for the
+        existing SQL/GUIs, but avoid paying for a separately compressed payload
+        and its SQLite cell overhead on every solver iteration.
+        """
+        records=self._pending_block
+        if not records:return
+        bodies=[row[-1] for row in records]
+        plain=msgpack.packb(bodies,use_bin_type=True)
+        zlib_data=zlib.compress(plain,9)
+        payload=b'Z'+zlib_data
+        if len(plain)>8192:
+            extreme=lzma.compress(plain,preset=9 | lzma.PRESET_EXTREME)
+            if len(extreme)+1<len(payload):payload=b'L'+extreme
+        block=self.db.execute('INSERT INTO event_record_blocks(payload) VALUES(?)',(payload,)).lastrowid
+        self.db.executemany('INSERT INTO event_records VALUES(?,?,?,?,?,?)',
+            ((seq,elapsed,utc,typ,ctx,b'B'+struct.pack('<QH',block,i))
+             for i,(seq,elapsed,utc,typ,ctx,_) in enumerate(records)))
+        records.clear()
+
     def flush(self):
+        self._flush_event_block()
         self.db.commit(); self._last_commit = time.monotonic(); self._pending = 0
 
     def save(self, target):
@@ -279,12 +329,13 @@ class StateReader:
         self.db = sqlite3.connect(self.path.as_uri()+"?mode=ro", uri=True, timeout=.05)
         self.db.execute("PRAGMA query_only=ON")
         schema = self.db.execute("SELECT value FROM metadata WHERE key='schema'").fetchone()
-        if schema not in (("1",), ("2",), (str(SCHEMA),)):
+        if schema not in (("1",), ("2",), ("3",), (str(SCHEMA),)):
             self.db.close(); raise ValueError("Unsupported state-log schema")
         self.schema = int(schema[0])
         self.codec = RecordCodec(self.db) if self.schema >= 2 else None
         self._contexts = OrderedDict()
         self._raw_events = OrderedDict()
+        self._event_blocks=OrderedDict()
         row = self.db.execute("SELECT value FROM metadata WHERE key='run_id'").fetchone()
         self.run_id = json.loads(row[0]) if row else ""
 
@@ -349,6 +400,21 @@ class StateReader:
             row = self.db.execute("SELECT payload FROM event_records WHERE sequence=?", (sequence,)).fetchone()
             if row is None: raise ValueError("Missing log delta base")
             payload = row[0]
+        if payload[:1] == b'B':
+            if len(payload)!=11:raise ValueError('Malformed compressed event-block reference')
+            block,index=struct.unpack('<QH',payload[1:])
+            if block not in self._event_blocks:
+                row=self.db.execute('SELECT payload FROM event_record_blocks WHERE id=?',(block,)).fetchone()
+                if row is None:raise ValueError('Missing compressed event block')
+                content=row[0]
+                if content[:1]==b'L':decoded=lzma.decompress(content[1:])
+                elif content[:1]==b'Z':decoded=inflate(content[1:])
+                else:raise ValueError('Unknown compressed event-block codec')
+                self._event_blocks[block]=msgpack.unpackb(decoded,raw=False)
+                if len(self._event_blocks)>12:self._event_blocks.popitem(last=False)
+            records=self._event_blocks[block]
+            if index>=len(records):raise ValueError('Invalid event-block offset')
+            payload=records[index]
         if payload[:1] == b"D":
             base, length, edits = msgpack.unpackb(payload[1:], raw=False)
             if not isinstance(base, int) or base >= sequence: raise ValueError("Invalid log delta reference")

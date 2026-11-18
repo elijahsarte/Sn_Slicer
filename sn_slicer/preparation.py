@@ -12,6 +12,9 @@ import contextlib
 import io
 import json
 import multiprocessing as mp
+import multiprocessing.connection
+import queue
+import threading
 import time
 import traceback
 import zipfile
@@ -27,6 +30,7 @@ from .field import IdentityField, MappedPath, RotationField
 from .geometry import polygons, section
 from .chunks import _unsupported
 from .solid_boolean import boolean
+from .math3d import transform_points
 
 
 def has_curvature(mesh, settings):
@@ -94,7 +98,11 @@ def certify_chunks(chunks, source, settings, audit):
     if volume_error > tolerance:
         reasons.append("Partition does not conserve the original volume")
     max_overlap = 0.
-    if len(chunks) <= 64 and not reasons:
+    # A missing *motion-testing* frame transition does not invalidate a
+    # read-only geometry preparation proof. Still perform the normal mesh
+    # disjointness checks before permitting same-frame preparation.
+    nongeometric_reason = "No distinct attached chunks separated by a frame transition"
+    if len(chunks) <= 64 and not any(r != nongeometric_reason for r in reasons):
         for i, a in enumerate(meshes):
             for b in meshes[i+1:]:
                 audit.checkpoint()
@@ -117,6 +125,17 @@ def certify_chunks(chunks, source, settings, audit):
                     reasons.append("Cannot establish disjoint interiors: "+str(exc))
     if not transition_ids:
         reasons.append("No intermediate chunk-frame transformation")
+    # A frame transition is required for *isolated motion testing*, not for
+    # independent geometry preparation. Every chunk's section/path mapping is
+    # a pure function of its own immutable mesh, attachment and settings.
+    # Keep the original conservative motion-test certification unchanged.
+    isolated_test_only = {
+        "No distinct attached chunks separated by a frame transition",
+        "No intermediate chunk-frame transformation",
+    }
+    preparation_reasons = [reason for reason in reasons
+                           if reason not in isolated_test_only]
+    can_prepare_independently = len(chunks) >= 2 and not preparation_reasons
     records = []
     for c in chunks:
         ancestors=set();pending=[c.parent,*c.after]
@@ -127,6 +146,8 @@ def certify_chunks(chunks, source, settings, audit):
         records.append({"id": c.id, "parent": c.parent, "order_after":list(c.after),
                         "prerequisites": [node.id for node in chunks if node.id in ancestors],
                         "eligible": not reasons and c.id in transition_ids,
+                        "preparation_eligible": can_prepare_independently,
+                        "preparation_reasons": preparation_reasons,
                         "reasons": reasons or ([] if c.id in transition_ids else ["No frame transition for this chunk"])})
     report = {"scope": "chunk fields, sections, perimeters, infill and inverse mapping only",
               "proof": "Each call reads only immutable chunk geometry, fixed substrate and settings; results consumed in original order. IK, collision occupancy and travel remain sequential.",
@@ -192,6 +213,9 @@ def _chunk_paths(chunk, settings, audit, control):
     else:deformation=IdentityField(chunk.mesh)
     audit.emit("strategy", f"{chunk.id}: {'rotation-field domain' if use_field else 'conventional domain'}",
                data=classification)
+    if settings.hollow and settings.backend != 'builtin':
+        raise PlanningError('HOLLOW_BACKEND_UNSUPPORTED',
+                            'Hollow requires the built-in geometry engine; select Built-in under Slicing settings')
     generator = conventional_paths if settings.backend == "builtin" else external_paths
     paths=(conventional_paths(deformation.mesh,settings,audit,centered_sections=True,
                               homogeneous=chunk.homogeneity if settings.instruction_shortcut_version >= 2 and settings.fast_slicing else (),
@@ -199,7 +223,9 @@ def _chunk_paths(chunk, settings, audit, control):
                               internal_top=chunk.internal_top,layer_offset=chunk.layer_offset,
                               skin_context=chunk.skin_context)
            if settings.backend=='builtin' and isinstance(deformation,IdentityField) else
-           conventional_paths(deformation.mesh,settings,audit,adaptive_gaps=True)
+           conventional_paths(deformation.mesh,settings,audit,adaptive_gaps=True,
+                              internal_bottom=chunk.internal_bottom,
+                              internal_top=chunk.internal_top)
            if settings.backend=='builtin' else generator(deformation.mesh,settings,audit))
     for index, path in enumerate(paths):
         with audit.scope(chunk=chunk.id, layer=path.layer, contour=index+control.contour_offset, evaluation="prepare_path"):
@@ -210,25 +236,99 @@ def _chunk_paths(chunk, settings, audit, control):
 
 
 def _write_chunk(chunk, settings, audit, target):
+    """Persist complete prepared geometry plus atomic layer windows.
+
+    A branch may have many expensive field-map sections.  Each completed
+    layer is immediately consumable by the authoritative sequential planner,
+    without waiting for a whole chunk or passing NumPy arrays through pipes.
+    The final archive is retained for recovery and previous consumers.
+    """
     count = 0
-    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as archive:
-        for index, (path, mapped) in enumerate(chunk_paths(chunk, settings, audit)):
-            count += 1
-            arrays = {"source": path.points, "points": mapped.points, "normals": mapped.normals,
-                      "scales": mapped.volume_scales, "mapped_source": mapped.source_points}
-            if path.extrusion is not None:
-                arrays["extrusion"] = path.extrusion
-            if path.widths is not None:arrays['widths']=path.widths
-            if mapped.thickness_scales is not None:arrays['thickness_scales']=mapped.thickness_scales
-            meta = {"layer": path.layer, "role": path.role, "height": path.height, "thickness": path.thickness, "arrays": list(arrays)}
-            for name, value in arrays.items():
-                data = io.BytesIO(); np.save(data, value, allow_pickle=False)
-                archive.writestr(f"{index}/{name}.npy", data.getvalue())
-            archive.writestr(f"{index}/meta.json", json.dumps(meta))
-            audit.emit("prepared_path", "Independent chunk path prepared", level="DEBUG", data={"chunk": chunk.id, "path": index, **meta}, math=arrays)
-        archive.writestr("count.json", json.dumps(count))
+    layered = isinstance(audit, _WorkerAudit)
+    layer_dir = audit.directory / 'prepared_layers' / chunk.id if layered else None
+    if layered:
+        layer_dir.mkdir(parents=True, exist_ok=True)
+    layer_archive = None
+    layer_number = None
+    layer_count = 0
+    layer_filename = None
+    layer_serial = 0
+
+    def write_record(archive, index, arrays, meta):
+        for name, value in arrays.items():
+            data = io.BytesIO()
+            np.save(data, value, allow_pickle=False)
+            archive.writestr(f"{index}/{name}.npy", data.getvalue())
+        archive.writestr(f"{index}/meta.json", json.dumps(meta))
+
+    def publish_layer():
+        nonlocal layer_archive, layer_serial
+        if layer_archive is None:
+            return
+        layer_archive.writestr('count.json', json.dumps(layer_count))
+        layer_archive.close()
+        # Only a finalized, closed archive becomes visible to the planner.
+        ready = layer_filename.with_suffix('.snpaths')
+        layer_filename.replace(ready)
+        audit.pipe.send(('layer', int(layer_number), str(ready)))
+        layer_serial += 1
+        layer_archive = None
+
+    try:
+        with zipfile.ZipFile(target, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=1) as archive:
+            for index, (path, mapped) in enumerate(chunk_paths(chunk, settings, audit)):
+                count += 1
+                arrays = {'source': path.points, 'points': mapped.points, 'normals': mapped.normals,
+                          'scales': mapped.volume_scales, 'mapped_source': mapped.source_points}
+                if path.extrusion is not None:
+                    arrays['extrusion'] = path.extrusion
+                if path.widths is not None:
+                    arrays['widths'] = path.widths
+                if mapped.thickness_scales is not None:
+                    arrays['thickness_scales'] = mapped.thickness_scales
+                meta = {'layer': path.layer, 'role': path.role, 'height': path.height,
+                        'thickness': path.thickness, 'arrays': list(arrays)}
+                write_record(archive, index, arrays, meta)
+                if layered:
+                    if layer_number != path.layer:
+                        publish_layer()
+                        layer_number, layer_count = path.layer, 0
+                        # Repeated layer numbers can occur in unusual field
+                        # charts. A stable publication ordinal guarantees that
+                        # no earlier, already-consumed archive is overwritten.
+                        layer_filename = layer_dir / f'part-{layer_serial:09d}-layer-{path.layer:09d}.pending'
+                        layer_archive = zipfile.ZipFile(layer_filename, 'w', compression=zipfile.ZIP_DEFLATED,
+                                                        compresslevel=1)
+                    write_record(layer_archive, layer_count, arrays, meta)
+                    layer_count += 1
+                    if count == 1 or count % 24 == 0:
+                        # Source/model coordinates, NOT machine-space nozzle
+                        # coordinates.  Workers publish just a bounded visual
+                        # sample; the complete path remains in .snpaths.
+                        pts = np.asarray(mapped.points, dtype=float)
+                        if pts.ndim == 2 and pts.shape[1] == 3 and len(pts):
+                            sample = pts[np.linspace(0, len(pts)-1,
+                                                    min(96, len(pts)), dtype=int)]
+                            preview = transform_points(chunk.to_part, sample).tolist()
+                        else:
+                            preview = []
+                        audit.emit('prepared_path', 'Prepared geometry (not printed)', level='DEBUG',
+                                   data={'chunk': chunk.id, 'path': index, 'layer': path.layer,
+                                         'role': path.role, 'phase': 'geometry_only'},
+                                   visual={'parallel_preparation': {'chunk': chunk.id, 'action': 'progress',
+                                                                    'paths': count, 'layer': path.layer,
+                                                                    'preview_path': preview}})
+                else:
+                    audit.emit('prepared_path', 'Independent chunk path prepared', level='DEBUG',
+                               data={'chunk': chunk.id, 'path': index, **meta}, math=arrays)
+            archive.writestr('count.json', json.dumps(count))
+        if layered:
+            publish_layer()
+    finally:
+        if layer_archive is not None:
+            layer_archive.close()
     if not count:
-        raise PlanningError("UNPRINTABLE_THIN_CHUNK", "No deposition paths fit inside a chunk", chunk=chunk.id)
+        raise PlanningError('UNPRINTABLE_THIN_CHUNK', 'No deposition paths fit inside a chunk', chunk=chunk.id)
 
 
 def read_paths(path):
@@ -275,6 +375,7 @@ class _WorkerAudit:
     def __init__(self, pipe, settings, stop, resume, directory, context):
         self.pipe, self.settings, self.stop, self.resume = pipe, settings, stop, resume
         self.directory, self.context = Path(directory), context
+        self._fine_events = {}
 
     def checkpoint(self):
         while not self.resume.wait(.1):
@@ -282,6 +383,24 @@ class _WorkerAudit:
         if self.stop.is_set(): raise Cancelled()
 
     def emit(self, stage, message, **kwargs):
+        # The complete mapped points/flow/normals go into immutable prepared
+        # path files.  Tens of thousands of repeated DEBUG inverse-map records
+        # per field chunk used to saturate the worker IPC pipe and block both
+        # geometry preparation and the planner's next ready branch.  Keep
+        # periodic explicitly counted diagnostic samples instead of pretending
+        # that omitted iterations are printed nozzle motion.
+        if stage == 'inverse_map' and kwargs.get('level') == 'DEBUG':
+            count = self._fine_events.get(stage, 0) + 1
+            self._fine_events[stage] = count
+            if count > 1 and count % 128:
+                if count % 32 == 0:
+                    self.checkpoint()
+                return
+            kwargs = dict(kwargs)
+            kwargs['data'] = {**kwargs.get('data', {}),
+                              'diagnostic_sample': count,
+                              'diagnostic_sample_every': 128,
+                              'complete_mapped_geometry_in_snpaths': True}
         self.checkpoint()
         self.pipe.send(("event", dict(self.context), stage, message, kwargs))
 
@@ -298,98 +417,355 @@ class _WorkerAudit:
             self.context = old
 
 
-def _worker(chunk, settings, connection, stop, resume, directory, target):
-    audit = _WorkerAudit(connection, settings, stop, resume, directory,
-                         {"chunk": chunk.id, "chunk_frame": chunk.to_part.tolist(), "evaluation": "parallel_preparation"})
+def _pooled_worker(jobs, connection, settings, stop, resume, directory):
+    """Persistent geometry worker; one assigned chunk at a time.
+
+    No solver, machine or global occupancy objects enter this process. A
+    failure is reported and the worker exits; no later task may silently
+    proceed after a failed geometry preparation.
+    """
     try:
-        _write_chunk(chunk, settings, audit, target)
-        connection.send(("done",))
-    except BaseException as exc:
-        connection.send(("failure", getattr(exc, "code", "CHUNK_PREPARATION"), str(exc),
-                         traceback.format_exc(), getattr(exc, "details", {})))
+        while not stop.is_set():
+            try:
+                task = jobs.get(timeout=.1)
+            except queue.Empty:
+                continue
+            if task is None:
+                return
+            chunk, target = task
+            audit = _WorkerAudit(connection, settings, stop, resume, directory,
+                                 {"chunk": chunk.id, "chunk_frame": chunk.to_part.tolist(),
+                                  "evaluation": "parallel_preparation"})
+            try:
+                _write_chunk(chunk, settings, audit, target)
+            except BaseException as exc:
+                if not stop.is_set():
+                    connection.send(("failure", getattr(exc, "code", "CHUNK_PREPARATION"),
+                                     str(exc), traceback.format_exc(),
+                                     getattr(exc, "details", {})))
+                return
+            connection.send(("done", chunk.id))
     finally:
         connection.close()
 
 
-def prepare_parallel(chunks, settings, audit, report):
-    eligible = {r["id"] for r in report["chunks"] if r["eligible"]}
+class ParallelPreparation:
+    """Persistent, work-conserving pool of independent geometry preparers.
+
+    Processes stay alive across assigned chunks. The coordinator supplies a
+    fresh immutable task to a free worker immediately on 'done', without
+    waiting for the planner to consume debug events. Shared machine motion,
+    support, deposited material, branch-clearance and printer instructions
+    remain exclusively on the sequential planner thread.
+    """
+
+    def __init__(self, chunks, settings, audit):
+        self.chunks = list(chunks)
+        self.settings, self.audit = settings, audit
+        self.selected = frozenset(c.id for c in chunks)
+        self.results = {}
+        self._published = set()
+        self._layers = {c.id: [] for c in chunks}
+        # Diagnostic output is best-effort. Completion and layer publication
+        # must never block behind a GUI/SQLite consumer busy routing a contour.
+        self._messages = queue.Queue()
+        self._dropped_diagnostics = 0
+        self._stopping = threading.Event()
+        self._finished = threading.Event()
+        self._failure = None
+        self._thread = threading.Thread(target=self._produce,
+                                        name="SnSlicerGeometryPreparation", daemon=True)
+        self._thread.start()
+
+    def _enqueue(self, message):
+        if self._stopping.is_set() or self.audit.cancel.is_set():
+            return
+        # The exact mapped paths live in immutable archives, not in these
+        # auxiliary audit messages. Drop only optional event telemetry if the
+        # owner thread cannot keep up; NEVER block worker scheduling or drop
+        # layer, start, done, state or failure lifecycle information.
+        if message[0] == "event" and self._messages.qsize() >= 2048:
+            self._dropped_diagnostics += 1
+            return
+        self._messages.put_nowait(message)
+
+    @staticmethod
+    def _source_preview(chunk):
+        vertices = np.asarray(chunk.mesh.vertices, dtype=float)
+        if vertices.ndim != 2 or vertices.shape[1] != 3 or not len(vertices):
+            return []
+        cloud = transform_points(chunk.to_part, vertices[
+            np.linspace(0, len(vertices) - 1, min(len(vertices), 1400), dtype=int)])
+        return cloud.tolist()
+
+    def _produce(self):
+        ctx = mp.get_context("spawn")
+        stop, resume = ctx.Event(), ctx.Event()
+        resume.set()
+        pending = iter(self.chunks)
+        workers = {}
+        try:
+            for slot in range(min(int(self.settings.parallel_workers), len(self.chunks))):
+                parent_events, child_events = ctx.Pipe(duplex=False)
+                jobs = ctx.Queue(maxsize=1)
+                process = ctx.Process(target=_pooled_worker,
+                                      args=(jobs, child_events, self.settings, stop, resume,
+                                            str(self.audit.directory)), daemon=True)
+                try:
+                    process.start()
+                except BaseException:
+                    child_events.close()
+                    parent_events.close()
+                    jobs.cancel_join_thread()
+                    jobs.close()
+                    raise
+                child_events.close()
+                workers[parent_events] = {"process": process, "jobs": jobs,
+                                          "slot": slot, "active": None}
+
+            def assign_next(worker):
+                chunk = next(pending, None)
+                if chunk is None:
+                    worker["active"] = None
+                    return False
+                target = self.audit.directory / (chunk.id + ".snpaths")
+                worker["active"] = (chunk, target)
+                # A per-worker single-job queue keeps the IPC feeder from
+                # blocking the coordinator while serializing a large mesh.
+                worker["jobs"].put_nowait((chunk, str(target)))
+                self._enqueue(("start", chunk.id, worker["slot"],
+                               self._source_preview(chunk)))
+                return True
+
+            for worker in workers.values():
+                assign_next(worker)
+
+            while any(w["active"] is not None for w in workers.values()):
+                if self._stopping.is_set() or self.audit.cancel.is_set():
+                    break
+                if self.audit.pause.is_set():
+                    resume.set()
+                else:
+                    resume.clear()
+                active_pipes = [pipe for pipe, w in workers.items()
+                                if w["active"] is not None]
+                ready = multiprocessing.connection.wait(active_pipes, timeout=.05)
+                for pipe in ready:
+                    worker = workers[pipe]
+                    if worker["active"] is None:
+                        continue
+                    process = worker["process"]
+                    chunk, target = worker["active"]
+                    for _ in range(32):
+                        if not pipe.poll():
+                            break
+                        try:
+                            message = pipe.recv()
+                        except EOFError as exc:
+                            raise PlanningError("CHUNK_WORKER_EXIT",
+                                                "Geometry worker disconnected",
+                                                chunk=chunk.id, exitcode=process.exitcode) from exc
+                        if message[0] in ("event", "state"):
+                            self._enqueue((message[0], worker["slot"], *message[1:]))
+                        elif message[0] == "failure":
+                            details = {**message[4], "chunk": chunk.id,
+                                       "worker_traceback": message[3]}
+                            raise PlanningError(message[1], f"{chunk.id}: {message[2]}", **details)
+                        elif message[0] == "layer":
+                            self._enqueue(("layer", chunk.id, worker["slot"],
+                                           message[1], Path(message[2])))
+                        elif message[0] == "done":
+                            if len(message) < 2 or message[1] != chunk.id:
+                                raise PlanningError("CHUNK_WORKER_OUTPUT",
+                                                    "Geometry worker completed an unexpected chunk",
+                                                    expected=chunk.id, received=message[1:])
+                            if not target.is_file():
+                                raise PlanningError("CHUNK_WORKER_OUTPUT",
+                                                    "Worker completed without paths", chunk=chunk.id)
+                            self.results[chunk.id] = target
+                            self._enqueue(("done", chunk.id, worker["slot"], target))
+                            # Immediately send the NEXT chunk to this SAME
+                            # long-lived process. No owner-thread drain or
+                            # GUI redraw is required to reuse the worker.
+                            assign_next(worker)
+                            break
+                        else:
+                            raise PlanningError("CHUNK_WORKER_PROTOCOL",
+                                                "Unrecognized geometry worker response",
+                                                chunk=chunk.id, kind=repr(message[0]))
+                    if worker["active"] is not None and not process.is_alive() and not pipe.poll():
+                        raise PlanningError("CHUNK_WORKER_EXIT",
+                                            "Geometry worker terminated unexpectedly",
+                                            chunk=worker["active"][0].id,
+                                            exitcode=process.exitcode)
+        except BaseException as exc:
+            self._failure = exc
+            self._failure_traceback = traceback.format_exc()
+        finally:
+            stop.set()
+            resume.set()
+            for pipe, worker in workers.items():
+                process, jobs = worker["process"], worker["jobs"]
+                if process.is_alive():
+                    try:
+                        jobs.put_nowait(None)
+                    except queue.Full:
+                        pass
+                process.join(timeout=.2)
+                if process.is_alive():
+                    process.terminate()
+                    process.join(timeout=2)
+                pipe.close()
+                # Cancellation must not wait for a blocked Queue feeder if a
+                # native mesher had to be terminated before accepting a task.
+                jobs.cancel_join_thread()
+                jobs.close()
+            self._finished.set()
+
+    def drain(self, max_items=256):
+        """Transfer worker records to the authoritative audit on its owner thread."""
+        for _ in range(max_items):
+            try:
+                message = self._messages.get_nowait()
+            except queue.Empty:
+                break
+            kind = message[0]
+            if kind == "event":
+                _, slot, context, stage, description, kwargs = message
+                from .audit import _context
+                token = _context.set(context)
+                try:
+                    if "parallel_preparation" in (kwargs.get("visual") or {}):
+                        kwargs = dict(kwargs)
+                        kwargs["visual"] = dict(kwargs["visual"])
+                        kwargs["visual"]["parallel_preparation"] = {
+                            **kwargs["visual"]["parallel_preparation"],
+                            "slot": slot}
+                    elif stage in ("tetrahedralize", "field_domain", "rotation_field",
+                                   "substrate", "deformation", "strategy", "section", "layer_paths"):
+                        # Surface genuinely costly non-path preparation work
+                        # so a meshing worker is not mistaken for an idle head.
+                        kwargs = dict(kwargs)
+                        kwargs["visual"] = {**(kwargs.get("visual") or {}),
+                            "parallel_preparation": {"slot": slot, "chunk": context.get("chunk"),
+                                                     "action": "stage", "stage": stage,
+                                                     "message": description}}
+                    self.audit.emit(stage, description, **kwargs)
+                finally:
+                    _context.reset(token)
+            elif kind == "state":
+                self.audit.set_state(f"preparation/{message[2]}", message[3])
+            elif kind == "layer":
+                _, chunk, slot, layer, path = message
+                self._layers[chunk].append(path)
+                self.audit.emit('prepared_layer', 'Independent chunk layer ready for ordered insertion',
+                                data={'chunk': chunk, 'layer': layer,
+                                      'prepared_layers': len(self._layers[chunk]),
+                                      'phase': 'geometry_only'},
+                                visual={'parallel_preparation': {'slot': slot, 'chunk': chunk,
+                                                                 'action': 'progress',
+                                                                 'layer': layer,
+                                                                 'layers': len(self._layers[chunk])}})
+            elif kind in ("start", "done"):
+                _, chunk, slot, *rest = message
+                action = "start" if kind == "start" else "done"
+                if kind == "done":
+                    self._published.add(chunk)
+                    self.audit.set_state("prepared_chunks", {k: str(v) for k,v in self.results.items()})
+                visual = {"slot": slot, "chunk": chunk, "action": action}
+                if kind == "start" and rest:
+                    visual["outline_points"] = rest[0]
+                self.audit.emit("parallel_worker", f"Preparation worker {slot+1} {action}: {chunk}",
+                                data={"chunk": chunk, "slot": slot, "phase": "geometry_only", "action": action},
+                                visual={"parallel_preparation": visual})
+        if self._failure is not None:
+            failure = self._failure
+            if isinstance(failure, PlanningError):
+                raise failure
+            raise PlanningError("PARALLEL_PREPARATION", "Parallel geometry preparation failed",
+                                cause=repr(failure),
+                                worker_traceback=getattr(self, "_failure_traceback", "")) from failure
+
+    def iter_paths(self, chunk_id):
+        """Yield closed layer archives as they arrive, never speculative motion.
+
+        The streaming iterator preserves source order and the global planner
+        retains every collision, deposition-support and motion check.  A
+        worker failure aborts instead of silently truncating a branch.
+        """
+        if chunk_id not in self.selected:
+            raise KeyError(chunk_id)
+        index = 0
+        while True:
+            self.drain(256)
+            layers = self._layers[chunk_id]
+            if index < len(layers):
+                path = layers[index]
+                index += 1
+                yield from read_paths(path)
+                continue
+            if chunk_id in self._published:
+                return
+            self.audit.checkpoint()
+            if self._finished.is_set() and self._messages.empty():
+                raise PlanningError('CHUNK_WORKER_OUTPUT',
+                                    'Worker stopped without publishing the final geometry layer',
+                                    chunk=chunk_id)
+            self._finished.wait(.03)
+
+    def wait_for(self, chunk_id):
+        if chunk_id not in self.selected:
+            raise KeyError(chunk_id)
+        while chunk_id not in self._published:
+            self.drain()
+            if chunk_id in self._published:
+                break
+            self.audit.checkpoint()
+            if self._finished.is_set() and self._messages.empty():
+                raise PlanningError("CHUNK_WORKER_OUTPUT", "Geometry worker finished without required chunk",
+                                    chunk=chunk_id)
+            self._finished.wait(.03)
+        self.drain()
+        return self.results[chunk_id]
+
+    def close(self):
+        self._stopping.set()
+        self._thread.join(timeout=5)
+        if self._thread.is_alive():
+            # No child process can be abandoned: _produce checks _stopping
+            # at every poll and its finally block terminates remaining jobs.
+            self._finished.wait(5)
+
+
+def prepare_parallel(chunks, settings, audit, report, *, stream=False):
+    """Prepare independent paths concurrently, or stream them to the planner.
+
+    stream=False retains the old all-prepared return contract for callers that
+    require geometry preflight. With stream=True machine planning may proceed
+    as soon as the next dependency-ready chunk's paths have completed.
+    """
+    eligible = {r["id"] for r in report["chunks"]
+                if r.get("preparation_eligible", r["eligible"])}
+    # A certified block-repetition shortcut requires a live skippable path
+    # cursor; preparing that chunk in advance would disable its speedup.
     selected = [c for c in chunks if c.id in eligible
                 and not (settings.fast_slicing and settings.instruction_shortcut_version >= 3 and c.homogeneity)]
     if not settings.parallel_slicing or len(selected) < 2 or settings.parallel_workers < 2:
-        audit.emit("parallel", "Sequential geometry preparation selected", data={"enabled": settings.parallel_slicing, "eligible_chunks": len(selected)})
-        return {}
-    # Isolated processes avoid the GIL and shared native TetGen/VTK state.
-    ctx = mp.get_context("spawn")
-    stop, resume = ctx.Event(), ctx.Event(); resume.set()
-    running, results = [], {}
-    pending = iter(selected)
-    audit.emit("parallel", "Preparing certified chunks concurrently; machine routes remain ordered", data={"workers": settings.parallel_workers, "chunks": [c.id for c in selected]})
-    def start_one():
-        chunk = next(pending, None)
-        if chunk is None: return False
-        parent, child = ctx.Pipe(duplex=False)
-        target = audit.directory/(chunk.id+".snpaths")
-        process = ctx.Process(target=_worker, args=(chunk, settings, child, stop, resume, str(audit.directory), str(target)), daemon=True)
-        process.start(); child.close()
-        running.append((process, parent, chunk, target))
-        slot = next(i for i in range(settings.parallel_workers) if i not in slots.values())
-        slots[chunk.id] = slot
-        point = chunk.mesh.vertices[np.argmin(chunk.mesh.vertices[:, 2])]
-        audit.emit("parallel_worker", f"Worker {slot+1} started {chunk.id}",
-                   visual={"parallel_nozzle": {"slot": slot, "chunk": chunk.id, "action": "start",
-                                               "points": [point @ chunk.to_part[:3, :3].T + chunk.to_part[:3, 3]],
-                                               "up": chunk.to_part[:3, 2]}})
-        return True
-    slots = {}
+        audit.emit("parallel", "Sequential geometry preparation selected",
+                   data={"enabled": settings.parallel_slicing, "eligible_chunks": len(selected)})
+        return None if stream else {}
+    audit.emit("parallel", "Preparing geometry concurrently; machine deposition and collision checks stay ordered",
+               data={"workers": settings.parallel_workers, "chunks": [c.id for c in selected],
+                     "pipelined": bool(stream), "nozzle_simulation": False,
+                     "machine_routes_parallel": False})
+    producer = ParallelPreparation(selected, settings, audit)
+    if stream:
+        return producer
     try:
-        for _ in range(min(settings.parallel_workers, len(selected))): start_one()
-        while running:
-            if audit.cancel.is_set(): raise Cancelled()
-            if audit.pause.is_set(): resume.set()
-            else: resume.clear()
-            progressed = False
-            for task in list(running):
-                process, pipe, chunk, target = task
-                for _ in range(64):
-                    if not pipe.poll(): break
-                    progressed = True
-                    try: message = pipe.recv()
-                    except EOFError:
-                        raise PlanningError("CHUNK_WORKER_EXIT", "Geometry worker exited without completing", chunk=chunk.id)
-                    if message[0] == "event":
-                        _, context, stage, text, kwargs = message
-                        if stage == "prepared_path" and (audit.settings.visual_enabled or audit.settings.record_replay):
-                            points = kwargs["math"]["points"]
-                            indices = np.linspace(0, len(points)-1, min(96, len(points)), dtype=int)
-                            kwargs["visual"] = {"parallel_nozzle": {"slot": slots[chunk.id], "chunk": chunk.id,
-                                                  "action": "path", "points": points[indices] @ chunk.to_part[:3, :3].T + chunk.to_part[:3, 3],
-                                                  "up": kwargs["math"]["normals"][0] @ chunk.to_part[:3, :3].T}}
-                        # Record original evaluation context without an extra
-                        # begin-event for every transported mathematical record.
-                        from .audit import _context
-                        token = _context.set(context)
-                        try: audit.emit(stage, text, **kwargs)
-                        finally: _context.reset(token)
-                    elif message[0] == "state":
-                        audit.set_state(f"preparation/{chunk.id}/{message[1]}", message[2])
-                    elif message[0] == "failure":
-                        details = {**message[4], "chunk": chunk.id, "worker_traceback": message[3]}
-                        raise PlanningError(message[1], f"{chunk.id}: {message[2]}", **details)
-                    elif message[0] == "done":
-                        process.join(timeout=2); pipe.close(); running.remove(task)
-                        results[chunk.id] = target
-                        audit.set_state("prepared_chunks", {k: str(v) for k, v in results.items()})
-                        slot = slots.pop(chunk.id)
-                        audit.emit("parallel_worker", f"Worker {slot+1} finished {chunk.id}",
-                                   visual={"parallel_nozzle": {"slot": slot, "chunk": chunk.id, "action": "done"}})
-                        start_one(); break
-                if task in running and not process.is_alive() and not pipe.poll():
-                    raise PlanningError("CHUNK_WORKER_EXIT", "Geometry worker terminated", chunk=chunk.id, exitcode=process.exitcode)
-            if not progressed: time.sleep(.01)
-        return results
+        for chunk in selected:
+            producer.wait_for(chunk.id)
+        while not producer._messages.empty():
+            producer.drain()
+        return dict(producer.results)
     finally:
-        stop.set(); resume.set()
-        for process, pipe, _, _ in running:
-            process.join(timeout=.2)
-            if process.is_alive(): process.terminate(); process.join(timeout=2)
-            pipe.close()
+        producer.close()

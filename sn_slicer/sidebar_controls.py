@@ -6,7 +6,7 @@ from .machine_profile import active_machine_path
 
 
 SLICING_FIELDS = (
-    "layer_height", "line_width", "walls", "infill", "solid_layers",
+    "layer_height", "line_width", "walls", "hollow", "infill", "solid_layers",
     "print_speed", "travel_speed", "backend", "intent", "smoothing",
     "parallel_slicing", "fast_slicing",
 )
@@ -41,6 +41,10 @@ class SidebarControls(W.QWidget):
             else:
                 w=W.QDoubleSpinBox(); w.setDecimals(3); w.setRange(0 if key=='infill' else .001,1 if key=='infill' else 5 if key in ('layer_height','line_width') else 1000); w.setSingleStep(.05); signal=w.valueChanged
             label = "Shortcut slicing" if key == "fast_slicing" else key.replace("_", " ").capitalize()
+            if key == "hollow":
+                label = "Hollow"
+                w.setToolTip("Build an outer shell and closed top/bottom surfaces with an empty interior. "
+                             "Shell thickness follows the number of walls and line width; infill is ignored while checked.")
             self.widgets[key]=w; form.addRow(label,w); signal.connect(lambda *_,k=key:self.changed(k))
         self.sync()
     def rename_machine(self):

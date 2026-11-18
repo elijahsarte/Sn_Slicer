@@ -34,14 +34,14 @@ class SettingsDialog(ResponsiveDialog):
         tabs.setMinimumSize(0, 0); tabs.setUsesScrollButtons(True)
         layout.addWidget(tabs, 1)
         groups = {
-            "Deposition": ["layer_height", "line_width", "walls", "infill", "solid_layers", "print_speed", "travel_speed", "segment_length", "chord_tolerance", "retraction", "travel_lift", "intent", "smoothing", "smoothing_length", "adaptive_gap_fill", "gap_min_width_ratio"],
+            "Deposition": ["layer_height", "line_width", "walls", "hollow", "infill", "solid_layers", "print_speed", "travel_speed", "segment_length", "chord_tolerance", "retraction", "travel_lift", "intent", "smoothing", "smoothing_length", "adaptive_gap_fill", "gap_min_width_ratio"],
             "Geometry and routing": ["field_enabled", "field_smoothing", "field_multiplier", "field_initial_smoothing", "field_angle", "field_max_cells", "field_meshing_time_limit", "field_max_steiner_points", "max_overhang", "max_bridge_span", "support_spacing", "chunking", "max_chunk_depth", "minimum_chunk_volume", "fast_slicing", "parallel_slicing", "parallel_workers", "geometry_preflight", "position_tolerance", "orientation_tolerance", "ik_evaluations", "ik_seeds", "route_samples", "segment_work_limit", "segment_time_limit", "arrival_time_limit", "allow_planar_fallback", "collision_step_mm", "collision_step_deg"],
             "Conventional engine": ["backend", "slicer_executable", "slicer_profile", "external_timeout"],
             "Access and posture": ['interleave_siblings','schedule_lookahead_layers','schedule_pose_samples',
                 'schedule_clearance_mm','schedule_choice_seconds'],
-            "Diagnostics": ["allow_fatal_configurations", "visual_enabled", "visual_segment_limit", "run_directory", "output_directory", "record_replay", "record_state", "state_solver_iterations", "log_steps", "text_log_detail", "instruction_math", "log_math", "log_solver_iterations", "log_level"],
+            "Diagnostics": ["gpu_mode", "allow_fatal_configurations", "visual_enabled", "visual_segment_limit", "run_directory", "output_directory", "record_replay", "record_state", "state_solver_iterations", "log_steps", "text_log_detail", "instruction_math", "log_math", "log_solver_iterations", "log_level"],
         }
-        enums = {"intent": ["auto", "curved", "faceted"], "backend": ["builtin", "prusa", "cura"], "log_level": ["DEBUG", "INFO", "WARNING", "ERROR"], "text_log_detail": ["summary", "full"]}
+        enums = {"intent": ["auto", "curved", "faceted"], "backend": ["builtin", "prusa", "cura"], "log_level": ["DEBUG", "INFO", "WARNING", "ERROR"], "text_log_detail": ["summary", "full"], "gpu_mode": ["auto", "off"]}
         for title, names in groups.items():
             container, form = W.QWidget(), W.QFormLayout()
             container.setLayout(form)
@@ -63,8 +63,15 @@ class SettingsDialog(ResponsiveDialog):
                 widget.setToolTip(name.replace("_", " "))
                 self.widgets[name] = widget
                 label = "List calculations for each instruction" if name == "instruction_math" else name.replace("_", " ").capitalize()
+                if name == "gpu_mode":
+                    label = "Large-grid CUDA acceleration"
+                    widget.setToolTip("auto: try CuPy/CUDA when the operation is large and VRAM suffices; fall back to CPU safely. off: do not use CUDA. Both 3D viewports use VTK/OpenGL whenever your GPU driver supports it.")
                 if name == "fast_slicing":
                     label = "Shortcut slicing"
+                if name == "hollow":
+                    label = "Hollow"
+                    widget.setToolTip("Carve out the inner volume in the generated geometry. "
+                                      "Keep exterior walls and closed surface skins; infill is ignored.")
                 if name == "instruction_math":
                     widget.setToolTip("Record equations, inputs and evaluated results for every emitted instruction. Select an instruction in the log to read them.")
                 if name == 'orientation_tolerance':

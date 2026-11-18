@@ -13,3 +13,10 @@
   cannot print a model. Distinguish geometry, IK, collision, material support and
   bounded-search failures; never bypass those checks to obtain a complete job.
 - Preserve original runs. Put investigations and reproduced runs in `artifacts`.
+
+- Core algorithms, speedups, caches and mathematical shortcuts must support arbitrary
+  machine topologies: any axis count/order, user-defined translation/rotation
+  transforms and expressions, component chains, bed/tool connections and
+  independent attachments. Derive safe optimizations dynamically from the actual
+  machine definition; never add a special-case fix solely for one machine.
+  Retain conservative general fallbacks and physical/quality validations.

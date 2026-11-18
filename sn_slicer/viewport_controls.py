@@ -15,7 +15,7 @@ class ViewCube(W.QWidget):
     def paintEvent(self,event):
         camera=self.plotter.camera; direction=np.array(camera.position)-np.array(camera.focal_point); direction/=max(np.linalg.norm(direction),1e-10)
         right=np.cross(np.array(camera.up),direction); right/=max(np.linalg.norm(right),1e-10); up=np.cross(direction,right)
-        painter=QtGui.QPainter(self); painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing); self.faces=[]
+        painter=QtGui.QPainter(self); painter.setFont(QtGui.QFont('Segoe UI', 9)); painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing); self.faces=[]
         for axis,names in enumerate((('LEFT','RIGHT'),('FRONT','BACK'),('BOTTOM','TOP'))):
             for sign,name in zip((-1,1),names):
                 normal=np.eye(3)[axis]*sign

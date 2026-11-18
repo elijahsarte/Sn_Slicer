@@ -14,33 +14,27 @@ from sn_slicer.preparation import certify_chunks
 from sn_slicer.audit import Audit
 
 
-def test_parallel_nozzles_move_and_finish_independently(qtbot, monkeypatch):
+def test_parallel_preparation_reports_workers_without_fake_printing(qtbot):
     from sn_slicer.gui import Viewport
-    import sn_slicer.parallel_preview as preview
-
     viewport = Viewport()
     qtbot.addWidget(viewport)
     viewport.set_machine(default_machine())
-    now = [1.0]
-    monkeypatch.setattr(preview.time, "monotonic", lambda: now[0])
-
-    def update(slot, action, points=None):
-        viewport.ingest({"visual": {"parallel_nozzle": {"slot": slot, "chunk": f"chunk-{slot}",
-                         "action": action, "points": points, "up": [0, 0, 1]}}})
-
-    update(0, "path", [[0, 0, 1], [4, 0, 1]])
-    update(1, "path", [[0, 3, 1], [4, 3, 1]])
-    now[0] += preview.SWEEP_SECONDS/2
+    viewport.ingest({'visual': {'parallel_preparation':
+                               {'slot': 0, 'chunk': 'base', 'action': 'start'}}})
+    viewport.ingest({'visual': {'parallel_preparation':
+                               {'slot': 1, 'chunk': 'branch', 'action': 'start'}}})
+    viewport.ingest({'visual': {'parallel_preparation':
+                               {'slot': 1, 'chunk': 'branch', 'action': 'stage', 'stage': 'tetrahedralize'}}})
     viewport.redraw()
     tracks = viewport.parallel_preview.tracks
     assert set(tracks) == {0, 1}
-    assert tracks[0]["nozzle"].prop.color != tracks[1]["nozzle"].prop.color
-    np.testing.assert_allclose(tracks[0]["nozzle"].user_matrix[:3, 3], [2, 0, 1])
-    np.testing.assert_allclose(tracks[1]["nozzle"].user_matrix[:3, 3], [2, 3, 1])
-    update(0, "done")
-    now[0] += preview.SWEEP_SECONDS
+    assert 'nozzle' not in tracks[0] and 'trail' not in tracks[0]
+    assert tracks[1]['status'] == 'tetrahedralize'
+    assert viewport.actors[viewport.machine.tool].visibility
+    viewport.ingest({'visual': {'parallel_preparation':
+                               {'slot': 0, 'chunk': 'base', 'action': 'done'}}})
     viewport.redraw()
-    assert set(tracks) == {1}
+    assert tracks[0]['state'] == 'ready'
     viewport.clear_paths()
     assert not tracks
     viewport.plotter.close()

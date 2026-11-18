@@ -69,6 +69,7 @@ def fork_world(world):
     result=copy.copy(world)
     result.centers=list(world.centers);result.radii=list(world.radii)
     result._index_blocks=dict(world._index_blocks)
+    result._block_extrema=dict(world._block_extrema)
     result.material_bounds=None if world.material_bounds is None else world.material_bounds.copy()
     result.record_deposits=False;result.audit=ProofAudit(world.audit)
     return result
@@ -104,6 +105,45 @@ class SiblingScheduler:
         self.streams={};self.done=set();self.history=[];self.replay=deque(history)
         self.enabled=planner.settings.interleave_siblings and planner.settings.schedule_version>=2
         self.candidates={};self.probe_coverage={}
+        self._partial_attachment_ready=set()
+        self._last_group=None
+        self._partial_parents=bool(self.enabled and planner.settings.parallel_slicing)
+
+    def _attachment_ready(self, chunk):
+        """Permit an early branch only after deposited material supports its interface.
+
+        This is a scheduling proposal, not a support certificate: the complete
+        mapped deposition and its actual tool pose must still pass the normal
+        full material/collision checks. Never substitute a future parent solid.
+        """
+        if chunk.id in self._partial_attachment_ready:
+            return True
+        points=np.asarray(chunk.support_points,dtype=float)
+        if points.ndim!=2 or points.shape[1]!=3 or len(points)<3:
+            return False
+        part=transform_points(chunk.to_part,points)
+        bounds=self.p.world.material_bounds
+        if bounds is None or np.any(part.min(axis=0)>bounds[1]+self.p.settings.layer_height):
+            return False
+        # Representative extrema and distributed interface sites screen for
+        # obviously missing support cheaply. The planner later checks *all*
+        # deposited path segments, and this positive result is not a proof.
+        indices={int(part[:,axis].argmin()) for axis in range(3)}
+        indices.update(int(part[:,axis].argmax()) for axis in range(3))
+        indices.update(np.linspace(0,len(part)-1,min(32,len(part)),dtype=int).tolist())
+        sample=part[sorted(indices)]
+        normal=chunk.to_part[:3,2]
+        if not np.isfinite(sample).all() or np.linalg.norm(normal)<1e-12:
+            return False
+        normals=np.broadcast_to(normal/np.linalg.norm(normal),sample.shape)
+        supported=self.p.support.contacts(sample,normals,self.p.settings.layer_height,anchors=True)
+        if bool(np.all(supported)):
+            self._partial_attachment_ready.add(chunk.id)
+            self.p.audit.emit('attachment_ready','Previously deposited material supports early branch scheduling',
+                              data={'chunk':chunk.id,'parent':chunk.parent,'tested_sites':len(sample),
+                                    'final_deposition_requires_full_support_check':True})
+            return True
+        return False
 
     def stream(self,chunk):
         if chunk.id not in self.streams:self.streams[chunk.id]=LayerStream(self.paths(chunk),chunk.support_points)
@@ -189,7 +229,10 @@ class SiblingScheduler:
     def corridor_clear(self,world,candidate,point):
         p=self.p
         if not world.check_pose(candidate.pose,point).clear:return False
-        if p.kinematics.analytic_cartesian or p.kinematics.wrist_sequence:
+        if p.kinematics.analytic_cartesian:
+            # Joint indices 0:3 only represent tool XYZ translations for a
+            # certified analytic Cartesian machine; do not use this shortcut
+            # for arbitrary wrist layouts or expression-defined axes.
             away=candidate.pose.q.copy();away[:3]+=candidate.pose.up*p.settings.travel_lift
             if np.any(away<p.kinematics.minimum) or np.any(away>p.kinematics.maximum):return False
             if not world.sweep(away,candidate.pose.q,point,travel=True).clear:return False
@@ -254,12 +297,28 @@ class SiblingScheduler:
             # Actual parent/explicit support dependencies are never advisory.
             ids={c.id for c in self.chunks}
             ready=[c for c in self.chunks if c.id not in self.done
-                   and (c.parent is None or c.parent in self.done or c.parent not in ids)
+                   and (c.parent is None or c.parent in self.done or c.parent not in ids
+                        or (self._partial_parents and self._attachment_ready(c)))
                    and all(name in self.done or name not in ids for name in c.after)]
             if not ready:raise PlanningError('SCHEDULE_DEPENDENCY','No ready chunk; support dependency graph is cyclic')
-            first=ready[0]
+            # Different attachment frames have incomparable axial front distances.
+            # Round-robin their *groups*; compare clearance scores only among
+            # siblings sharing an attachment frame, never unrelated axes.
+            parents=list(dict.fromkeys(c.parent for c in ready))
+            if self._partial_parents and len(parents)>1 and self._last_group in parents:
+                group=parents[(parents.index(self._last_group)+1)%len(parents)]
+                first=next(c for c in ready if c.parent==group)
+            else:
+                first=ready[0]
             siblings=[c for c in ready if c.parent==first.parent] if self.enabled else [first]
-            whole=len(siblings)==1 and not self.stream(first).buffered
+            has_dependents=(self._partial_parents and any(c.id not in self.done and
+                            (c.parent==first.id or first.id in c.after) for c in self.chunks))
+            # A newly eligible branch must not claim the entire machine while
+            # another parent front is still printable. Otherwise the first
+            # child re-creates the original multi-hour whole-chunk starvation.
+            competing_group=self._partial_parents and len(parents)>1
+            whole=(len(siblings)==1 and not self.stream(first).buffered
+                   and not has_dependents and not competing_group)
             decision=None
             if self.replay:
                 decision=self.replay.popleft()
@@ -282,6 +341,20 @@ class SiblingScheduler:
                 eligible=[c for c in siblings if self.stream(c).physical_front()<=minimum+self.p.settings.layer_height*.51]
                 allowance=self.p.settings.schedule_choice_seconds/len(eligible)
                 scores=[(self.score(c,siblings,time.monotonic()+allowance),c) for c in eligible]
+                # A first-layer future-access probe cannot prove the entire
+                # branch will remain reachable. It can, however, prove that a
+                # specific candidate would remove currently reachable access.
+                # Do not commit such a candidate when every eligible option
+                # causes known loss, and every probe was completed. A timeout
+                # is UNKNOWN, not a blockage and never a fabricated proof.
+                if (scores and len(eligible) > 1
+                        and all(len(score) >= 4 and score[0] > 0 and score[3] == 0
+                                for score, _ in scores)):
+                    raise PlanningError('SCHEDULE_ACCESS_RISK',
+                        'Every available sibling-layer choice blocks a known future tool-access witness; no safe next layer was established',
+                        choices=[{'chunk':c.id,'newly_blocked':score[0], 'lost_options':score[1]}
+                                 for score,c in scores],
+                        completed=[c.id for c in self.chunks if c.id in self.done])
                 _,chosen=min(scores,key=lambda pair:pair[0])
                 self.p.audit.emit('schedule_lookahead','Selected a sibling layer while preserving future tool access',
                     data={'choices':[{'chunk':c.id,'score':score[:-1]} for score,c in scores],
@@ -307,6 +380,7 @@ class SiblingScheduler:
             self.history.append(record)
             self.p.audit.emit('schedule_batch','Planning whole chunk' if whole else 'Planning shared-front sibling layer',data=record)
             self.p._schedule_interleaved=not whole
+            self._last_group=chosen.parent
             yield Task(chosen,cursor,whole,final)
             # Witness poses are immutable but can be numerous on long curves.
             # Never retain a completed front's cache for the whole model.

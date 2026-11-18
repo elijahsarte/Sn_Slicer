@@ -21,7 +21,7 @@ from pyvistaqt import QtInteractor
 
 from . import __version__
 from .audit import Audit, Cancelled
-from .config import Machine, Settings, default_machine, load_machine
+from .config import Machine, Settings, settings_from_saved, default_machine, load_machine
 from .machine_profile import active_machine_path, load_active_machine, save_machine_profile
 from .dialogs import MachineDialog, SettingsDialog
 from .axes_dialog import AxesDialog
@@ -47,7 +47,7 @@ PATH_LAYERS = (("wall", "Walls / boundaries"), ("solid", "Solid skins"), ("infil
                ("conventional", "Conventional motion"),
                ("rotary", "Rotary motion"), ("planar_fallback", "Planar fallback"),
                ("quality_fallback", "Adjusted print orientation"))
-SCENE_LAYERS = (("model", "Source model"), ("contour", "Active contour"), ("workers", "Parallel nozzles and trails"),
+SCENE_LAYERS = (("model", "Source model"), ("contour", "Active contour"), ("workers", "Concurrent geometry preparation (not printing)"),
                 ("proposed-supports", "Support columns"), ("unsupported-surface", "Exterior overhang faces"),
                 ("unsupported", "Rejected deposition samples"), ("substrate", "Assumed substrates"),
                 ("support", "Attachment points"), ("field", "Rotation field"), ("deformed", "Deformed domain"),
@@ -77,6 +77,9 @@ class SliceWorker(QtCore.QThread):
 
     def run(self):
         try:
+            # Retain v3's opt-in CUDA acceleration for large simulation grids;
+            # 3D VTK rendering independently uses OpenGL hardware acceleration.
+            os.environ['SN_SLICER_GPU'] = getattr(self.settings, 'gpu_mode', 'auto')
             self.audit = Audit(self.settings, callback=self.event_queue.put)
             if self.cancel_requested:
                 self.audit.cancel.set()
@@ -201,12 +204,59 @@ class Viewport(W.QFrame):
         self.pending_q = None
         self._last_redraw = 0.
         self.dirty = False
+        self._json_location_actors = []
+
+    def set_json_location(self, point, normal=None):
+        """Transient highlight of an actually recorded part-space location."""
+        self.clear_json_location()
+        if point is None or self.kinematics is None:return
+        try:
+            value = np.asarray(point,dtype=float)
+            if value.ndim == 2 and value.shape[1:] == (3,):
+                if not len(value) or not np.isfinite(value).all():return
+                # A single GPU actor shows *all* selected instruction points.
+                # They are overlays, never accepted extrusion.
+                actor = self.plotter.add_points(value[:256], color='#ea335d',
+                              point_size=11, render_points_as_spheres=True,
+                              name='json-multiple-locations', reset_camera=False,
+                              render=False)
+                self._json_location_actors.append(actor)
+                if self.current_q is not None:
+                    actor.user_matrix=self.kinematics.forward(self.current_q).frames[self.machine.bed]
+                self.dirty=True
+                return
+            if value.shape != (3,) or not np.isfinite(value).all():return
+            n = None if normal is None else np.asarray(normal,dtype=float)
+            if n is not None and (n.shape != (3,) or not np.isfinite(n).all()):n=None
+            marker = self.plotter.add_mesh(pv.Sphere(radius=.4, center=value),
+                                           color='#ea335d',lighting=False,render=False,
+                                           reset_camera=False,name='json-location-point')
+            self._json_location_actors.append(marker)
+            if n is not None and np.linalg.norm(n)>1e-10:
+                arrow = self.plotter.add_mesh(pv.Arrow(start=value,direction=n,scale=3.),
+                                              color='#15966c',lighting=False,render=False,
+                                              reset_camera=False,name='json-location-normal')
+                self._json_location_actors.append(arrow)
+            if self.current_q is not None:
+                bed = self.kinematics.forward(self.current_q).frames[self.machine.bed]
+                for actor in self._json_location_actors:actor.user_matrix=bed
+            self.dirty=True
+        except (ValueError,TypeError,RuntimeError,AttributeError):
+            self.clear_json_location()
+
+    def clear_json_location(self):
+        for actor in getattr(self,'_json_location_actors',[]):
+            try:self.plotter.remove_actor(actor,render=False)
+            except (RuntimeError,AttributeError):pass
+        self._json_location_actors=[]
+        self.dirty=True
 
     def set_machine(self, machine, q=None, meshes=None):
         # An explicitly saved fatal configuration may not be animatable.
         # Reject its pose before replacing the currently displayed assembly.
         kinematics = Kinematics(machine)
         kinematics.forward(kinematics.home if q is None else q)
+        self.clear_json_location()
         for actor in self.actors.values():
             self.plotter.remove_actor(actor, render=False)
         self.actors = {}
@@ -237,6 +287,8 @@ class Viewport(W.QFrame):
         if self.model_actor is not None:
             self.model_actor.user_matrix = bed
         for actor in self.part_actors.values():
+            actor.user_matrix = bed
+        for actor in self._json_location_actors:
             actor.user_matrix = bed
         self.dirty = True
 
@@ -285,10 +337,8 @@ class Viewport(W.QFrame):
         self.redraw()
 
     def apply_visibility(self):
-        workers = self.scene_visibility.get("workers", True)
         for name, actor in self.actors.items():
-            actor.visibility = (self.environment and self.component_visibility.get(name, True)
-                                and not (name == self.machine.tool and workers and self.parallel_preview.tracks))
+            actor.visibility = self.environment and self.component_visibility.get(name, True)
         if self.model_actor is not None:
             self.model_actor.visibility = self.scene_visibility.get("model", True)
         for name, actor in self.part_actors.items():
@@ -306,12 +356,13 @@ class Viewport(W.QFrame):
             if "line_width" in settings and "layer_height" in settings:
                 self.paths.set_dimensions(settings["line_width"], settings["layer_height"])
         visual = event.get("visual", {})
-        if "parallel_nozzle" in visual:
+        worker = visual.get("parallel_preparation")
+        if worker is not None:
             if render_visual:
-                self.parallel_preview.ingest(visual["parallel_nozzle"])
+                self.parallel_preview.ingest(worker)
                 self.dirty = True
             return
-        if event.get("stage") == "failure" and self.parallel_preview.tracks:
+        if event.get("stage") in ("failure", "complete") and self.parallel_preview.tracks:
             self.parallel_preview.clear()
             self.dirty = True
         instruction = visual.get("instruction")
@@ -382,7 +433,7 @@ class Viewport(W.QFrame):
         self.dirty = True
 
     def redraw(self):
-        if not self.dirty and (not self.parallel_preview.tracks or self.parallel_preview.frozen_at is not None):
+        if not self.dirty:
             return
         if self.pending_q is not None:
             self.update_joints(self.pending_q); self.pending_q = None
@@ -427,6 +478,8 @@ class MainWindow(W.QMainWindow):
         self._snapshot_reader = None
         self._compact_dock = False
         self._display_position = None
+        self._json_inspector = None
+        os.environ['SN_SLICER_GPU'] = getattr(self.settings, 'gpu_mode', 'auto')
         self.actions = {}
         # Keep explicit, correctly typed Python wrappers for native menus.
         # After OpenGL surface teardown, an implicit addMenu(text) was observed
@@ -474,12 +527,22 @@ class MainWindow(W.QMainWindow):
         panel = W.QWidget(); right = W.QVBoxLayout(panel); right.setContentsMargins(5, 5, 5, 5)
         self.stage_label = W.QLabel("Waiting for a model"); self.stage_label.setWordWrap(True); self.stage_label.setMaximumHeight(65); right.addWidget(self.stage_label)
         self.stats_label = W.QLabel("0 instructions"); self.stats_label.setWordWrap(True); self.stats_label.setObjectName("muted"); right.addWidget(self.stats_label)
+        json_buttons = W.QHBoxLayout()
+        inspect_json = W.QPushButton('Visualize selected JSON…')
+        inspect_json.setToolTip('Ctrl/Shift-select multiple instructions or events in the table to display all of their recorded geometry together')
+        inspect_json.clicked.connect(self.visualize_recorded_json)
+        json_buttons.addWidget(inspect_json,1)
+        load_failure = W.QPushButton('Open failure JSON…')
+        load_failure.clicked.connect(self.open_failure_json)
+        json_buttons.addWidget(load_failure)
+        right.addLayout(json_buttons)
         inspector = W.QSplitter(QtCore.Qt.Orientation.Vertical)
         self.log = W.QTableView(); self.log_model = EventTableModel(self.events, self); self.log.setModel(self.log_model)
-        self.log.setSelectionBehavior(W.QAbstractItemView.SelectionBehavior.SelectRows); self.log.setSelectionMode(W.QAbstractItemView.SelectionMode.SingleSelection)
+        self.log.setSelectionBehavior(W.QAbstractItemView.SelectionBehavior.SelectRows); self.log.setSelectionMode(W.QAbstractItemView.SelectionMode.ExtendedSelection)
         self.log.setWordWrap(False); self.log.verticalHeader().hide(); self.log.verticalHeader().setDefaultSectionSize(24)
         self.log.horizontalHeader().setStretchLastSection(True); self.log.setColumnWidth(0, 105)
         self.log.setMinimumSize(0, 50); self.log.selectionModel().currentRowChanged.connect(self.inspect_event)
+        self.log.doubleClicked.connect(lambda _index: self.visualize_recorded_json())
         inspector.addWidget(self.log)
         self.details = W.QPlainTextEdit(); self.details.setReadOnly(True); self.details.setMinimumSize(0, 40); self.details.setPlaceholderText("Select an evaluation…")
         inspector.addWidget(self.details); inspector.setSizes([280, 160]); right.addWidget(inspector, 1)
@@ -556,6 +619,7 @@ class MainWindow(W.QMainWindow):
         self.pause_action = self.action(slicing, "Pause / resume", self.pause_slice, "Space"); self.pause_action.setEnabled(False)
         self.cancel_action = self.action(slicing, "Cancel", self.cancel_slice, "Escape"); self.cancel_action.setEnabled(False)
         self.resume_file_action = self.action(slicing, "Resume from saved file…", self.resume_saved_slice)
+        self.action(slicing, "Start new slice from replay instruction…", self.start_from_replay_instruction)
         slicing.addSeparator()
         self.chunk_test_action = self.action(slicing, "Analyze independent chunks for testing…", self.analyze_chunks)
         self.chunk_test_action.setEnabled(False)
@@ -608,7 +672,8 @@ class MainWindow(W.QMainWindow):
     def update_labels(self):
         if hasattr(self, "sidebar_controls"): self.sidebar_controls.sync()
         self.machine_label.setText(f"{self.machine.name}\n{len(self.machine.axes)} axes · {len(self.machine.components)} components")
-        self.settings_label.setText(f"{self.settings.layer_height:g} mm layers · {self.settings.walls} walls\n{self.settings.infill:.0%} infill · {self.settings.backend}\nIntent: {self.settings.intent} · Rotary preferred")
+        fill = "Hollow shell" if self.settings.hollow else f"{self.settings.infill:.0%} infill"
+        self.settings_label.setText(f"{self.settings.layer_height:g} mm layers · {self.settings.walls} walls\n{fill} · {self.settings.backend}\nIntent: {self.settings.intent} · Rotary preferred")
         self.refresh_visibility_tree()
 
     def refresh_visibility_tree(self):
@@ -719,6 +784,9 @@ class MainWindow(W.QMainWindow):
         show_error(self, title, display_text(exc))
 
     def reset_history(self, store=None):
+        if self._json_inspector is not None:
+            self._json_inspector.close()
+            self._json_inspector=None
         previous = self.events
         self._session_finished = False
         self._replay_overlays = None
@@ -886,6 +954,34 @@ class MainWindow(W.QMainWindow):
         except Exception as exc:
             self.error("Could not resume slicing", exc)
 
+    def start_from_replay_instruction(self):
+        """Run a fresh audit from a saved replay's accepted instruction boundary."""
+        if self.worker and self.worker.isRunning():
+            return
+        from .recovery import load_saved_slice
+        source=getattr(self,'_loaded_replay_path',None)
+        if not source:
+            source,_=W.QFileDialog.getOpenFileName(
+                self,'Choose replay for a new slice',self.settings.run_directory,
+                'Sn Slicer replay (*.snreplay *.ffreplay)')
+        if not source:return
+        try:
+            saved=load_saved_slice(source)
+            default=min(len(saved.instructions),max(0,int(getattr(self,'_selected_replay_instruction_count',0))))
+            count,accepted=W.QInputDialog.getInt(self,'Start from replay instruction',
+                'Number of accepted commands to keep (zero starts from the beginning):',
+                default,0,len(saved.instructions))
+            if not accepted:return
+            resume=saved.at(count)
+            destinations={'run_directory':self.settings.run_directory,
+                          'output_directory':self.settings.output_directory}
+            self.settings=saved.settings.model_copy(update=destinations)
+            self.machine=saved.machine
+            self.set_document(saved.document,saved.component_meshes)
+            self.update_labels()
+            self.start_slice(resume=resume)
+        except Exception as exc:self.error('Could not start from replay',exc)
+
     def analyze_chunks(self, checked=False, plane=None):
         if self.document is None or (self.worker and self.worker.isRunning()): return
         self.playing = False; self.plan = None; self.reset_history(); self.viewport.clear_paths()
@@ -910,7 +1006,7 @@ class MainWindow(W.QMainWindow):
             if document.digest != program.source_sha256:
                 raise ValueError('The source model has changed. Open the original model paired with this program.')
             self.machine = Machine.model_validate(program.machine)
-            self.settings = Settings.model_validate(program.settings).model_copy(update={
+            self.settings = settings_from_saved(program.settings).model_copy(update={
                 'run_directory': self.settings.run_directory, 'output_directory': self.settings.output_directory})
             self.set_document(document)
             self.update_labels()
@@ -1024,6 +1120,73 @@ class MainWindow(W.QMainWindow):
         if self._closing:
             self.close()
 
+    def _display_json_record(self, record):
+        from .json_geometry_dialog import RecordedGeometryDialog
+        if self._json_inspector is not None:
+            self._json_inspector.close()
+            self._json_inspector = None
+        mesh = self.document.mesh if self.document is not None else None
+        self._json_inspector = RecordedGeometryDialog(
+            record, mesh, self, focus_callback=self.viewport.set_json_location)
+        self._json_inspector.show()
+
+    def visualize_recorded_json(self):
+        rows = sorted({index.row() for index in self.log.selectionModel().selectedRows()})
+        selection = self.log.currentIndex()
+        if not rows and selection.isValid():
+            rows = [selection.row()]
+        if len(rows)>64:
+            self.error('Too many selected events', 'Select at most 64 events for one 3D inspection.')
+            return
+        records = []
+        audit = self.worker.audit if self.worker and self.worker.isRunning() else self.last_audit
+        path = getattr(audit, 'state_path', None)
+        reader = None
+        try:
+            if rows and path is not None and path.exists():
+                reader = StateReader(path)
+            for row in rows:
+                record = self.log_model.event(row)
+                if reader is not None:
+                    try:
+                        record = reader.event(record['sequence'])
+                    except (IndexError, KeyError, ValueError):
+                        pass  # The live display record remains available.
+                records.append(record)
+        except (IndexError, OSError, sqlite3.Error, ValueError, KeyError) as exc:
+            self.error('Cannot load selected records', exc)
+            return
+        finally:
+            if reader is not None:
+                reader.close()
+        if not records:
+            failure = getattr(audit, 'in_memory_failure', None)
+            if failure is not None:
+                records.append(failure)
+        if not records:
+            self.open_failure_json()
+            return
+        try:
+            self._display_json_record(records if len(records)>1 else records[0])
+        except (ValueError,TypeError,RuntimeError,AttributeError,OSError) as exc:
+            self.error('Cannot visualize recorded JSON',exc)
+
+    def open_failure_json(self):
+        audit = self.worker.audit if self.worker and self.worker.isRunning() else self.last_audit
+        directory = str(getattr(audit,'directory',Path.cwd()))
+        path,_ = W.QFileDialog.getOpenFileName(self,'Open a recorded failure / event JSON',
+                                               directory,'JSON documents (*.json *.jsonl)')
+        if not path:return
+        try:
+            if Path(path).stat().st_size > 64*1024*1024:
+                raise ValueError('This JSON is larger than 64 MB. Open the matching .snlog instead.')
+            with open(path,encoding='utf-8') as handle:
+                record = json.loads(handle.readline()) if path.endswith('.jsonl') else json.load(handle)
+            if not isinstance(record,dict):raise ValueError('Expected a JSON object')
+            self._display_json_record(record)
+        except (OSError,ValueError,TypeError,RuntimeError) as exc:
+            self.error('Cannot open failure JSON',exc)
+
     def inspect_event(self, current, previous):
         if current.isValid():
             event = self.log_model.event(current.row())
@@ -1111,7 +1274,7 @@ class MainWindow(W.QMainWindow):
             self.timeline.setValue(max(0, self.replay_index-1))
             if (speed > 0 and self.replay_index >= len(self.replay_events)) or (speed < 0 and self.replay_time <= self.replay_events.times[0]):
                 self.playing = False; self.play_button.setText("Play replay")
-        if self.visual_toggle.isChecked() and time.monotonic()-self.viewport._last_redraw >= 1/15:
+        if self.visual_toggle.isChecked() and time.monotonic()-self.viewport._last_redraw >= 1/30:
             self.viewport.redraw()
         if self.events.cursor < len(self.events) and self.worker and not self.worker.isRunning():
             self.timeline.setRange(0, max(0, len(self.events)-1))
@@ -1161,12 +1324,14 @@ class MainWindow(W.QMainWindow):
         store, viewport = self.replay_events, self.viewport
         index = store.replay_view
         command_end, start, end = index.window(target, viewport.paths.limit)
+        self._selected_replay_instruction_count=command_end
         viewport.paths.seek(index, start, end)
         overlays = {}
         cutoff = index.latest("classify", target) if not viewport.keep_field_overlays else -1
         failure = index.latest("failure", target)
         for key in index.overlay_keys():
-            if key in ("machine", "collision", "failure"):
+            if key in ("machine", "collision", "failure") or (
+                    isinstance(key, tuple) and key[0] == 'worker_start'):
                 continue
             position = index.latest(key, target)
             if key in ("rotation_field", "deformation", "chunk", "attachment") and position < cutoff:
@@ -1195,19 +1360,22 @@ class MainWindow(W.QMainWindow):
                     actor = viewport.part_actors.pop(name, None)
                     if actor is not None:
                         viewport.plotter.remove_actor(actor, render=False)
-            for position in sorted(overlays[key] for key in changed if key in overlays):
-                event = store[position]
-                worker = event.get("visual", {}).get("parallel_nozzle")
-                if worker and worker["action"] == "done":
+            updates = []
+            for key in changed:
+                if key not in overlays:
                     continue
-                viewport.ingest(event, self.visual_toggle.isChecked(), preserve_overlays=True)
+                if isinstance(key, tuple) and key[0] == 'worker':
+                    updates.extend(index.worker_history(key[1], target))
+                else:
+                    updates.append(overlays[key])
+            for position in sorted(set(updates)):
+                viewport.ingest(store[position], self.visual_toggle.isChecked(),
+                                preserve_overlays=True)
             self._replay_overlays = overlays
         preview = viewport.parallel_preview
         if freeze or not self.playing:
             preview.frozen_at = time.monotonic()
-            for slot, track in preview.tracks.items():
-                position = overlays[("worker", slot)]
-                track["started"] = preview.frozen_at-max(0., store.times[target]-store.times[position])
+            # Preparation status has no elapsed spatial animation to freeze.
         command_position = index.positions[command_end-1] if command_end else -1
         pose_position = max(command_position, index.latest("machine", target), index.latest("collision", target))
         viewport.previous = np.asarray(index.points[3*(command_end-1):3*command_end]) if command_end else None
@@ -1230,6 +1398,8 @@ class MainWindow(W.QMainWindow):
         try:
             metadata, machine, settings, mesh, _ = load_replay(path, event_sink=store.put, include_program=True)
             self.machine, self.settings = machine, settings
+            self._loaded_replay_path=path
+            self._selected_replay_instruction_count=0
             self.set_document(Document(mesh, metadata["source"], metadata["source_sha256"], np.zeros(3)), metadata.get("component_meshes"))
             self.plan = metadata.get("program")
             self.reset_history(store); self.events.cursor = len(store)
@@ -1275,7 +1445,7 @@ class MainWindow(W.QMainWindow):
         try:
             import trimesh
             reader = StateReader(path)
-            source = reader.state("document"); machine = Machine.model_validate(reader.state("machine")); settings = Settings.model_validate(reader.state("settings"))
+            source = reader.state("document"); machine = Machine.model_validate(reader.state("machine")); settings = settings_from_saved(reader.state("settings"))
             mesh = trimesh.Trimesh(source["vertices"], source["faces"], process=False)
             self.machine, self.settings = machine, settings
             self.set_document(Document(mesh, source["source"], source["sha256"], np.asarray(source["translation"])), reader.state("component_meshes"))
@@ -1425,6 +1595,9 @@ def launch(model=None, machine_path=None, settings_path=None, scale=1, demo=None
     install_crash_handler()
     application = W.QApplication.instance() or W.QApplication(sys.argv[:1])
     application.setApplicationName("Sn Slicer")
+    # Use the normal Windows UI typeface throughout the application. Do not
+    # depend on platform/VTK fallback fonts that look like decorative faces.
+    application.setFont(QtGui.QFont('Segoe UI', 9))
     window = MainWindow()
     if not machine_path:
         try:

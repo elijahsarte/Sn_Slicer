@@ -219,6 +219,15 @@ def decompose(mesh, settings, audit):
             visit(oriented, to_part @ basis, name, depth+1, local_contact, part_branch,local_substrate)
 
     bodies = list(mesh.split())
+    # Preserve the source B-rep provenance only if this is the exact unchanged
+    # connected input, not an arbitrary Boolean child or transformed mesh.
+    # Without this, Trimesh.split() discards the exact section callback before
+    # a single native STEP section can be used by the slicer.
+    native = mesh.metadata.get('native_section')
+    if (native is not None and len(bodies) == 1
+            and len(bodies[0].faces) == len(mesh.faces)
+            and np.allclose(bodies[0].bounds, mesh.bounds, rtol=0, atol=1e-9)):
+        bodies[0].metadata['native_section'] = dict(native)
     for body in sorted(bodies, key=lambda m: float(m.bounds[0, 2])):
         if body.bounds[0, 2] > mesh.bounds[0, 2]+settings.layer_height:
             raise PlanningError("FLOATING_BODY", "A disconnected body floats above the bed; provide a connected support or reposition it")

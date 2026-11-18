@@ -6,7 +6,7 @@ import numpy as np
 import trimesh
 
 from .audit import PlanningError
-from .config import Machine, Settings
+from .config import Machine, Settings, settings_from_saved
 from .export import load_replay
 from .geometry import Document, allowed_path
 from .snapshot import StateReader
@@ -22,6 +22,8 @@ class ResumePoint:
     beads: dict = field(default_factory=dict)
     selected_chunks: list | None = None
     selection_history: list = field(default_factory=list)
+    verification_prefix: list | None = None
+    requested_instruction_count: int | None = None
 
 
 @dataclass
@@ -40,17 +42,32 @@ class SavedSlice:
         count = len(self.instructions) if instruction_count is None else instruction_count
         if not 0 <= count <= len(self.instructions):
             raise ValueError("The requested instruction is outside the saved job")
-        checkpoint = next((c for c in reversed(self.checkpoints) if 0 < c["instructions"] <= count), None)
-        # A saved path boundary avoids rerunning the machine planner. A legacy
-        # replay must regenerate and check its instruction prefix first.
-        beads = {index: (height, width) for c in self.checkpoints if checkpoint and c['instructions'] <= checkpoint['instructions']
-                 for index, height, width in c.get('beads', [])}
-        if checkpoint and any(i.kind == 'extrude' and index not in beads for index, i in enumerate(self.instructions[:checkpoint['instructions']])):
-            checkpoint = None
-        return ResumePoint(self.source, self.instructions[:checkpoint["instructions"] if checkpoint else count],
-                           checkpoint, self.component_meshes, beads, self.selected_chunks,
-                           self.selection_history[:checkpoint.get('schedule_count',0)] if checkpoint else
-                           [choice for choice in self.selection_history if choice.get('start_instruction',0)<count])
+        # Use the latest *complete* path checkpoint <= the selected command,
+        # restoring its actual deposited material directly. Verify only the
+        # remaining few commands inside the current path before proceeding.
+        # Never advance past a user-selected count or mistake an approximate
+        # boundary for the exact requested state.
+        checkpoint = None
+        beads = {}
+        for candidate in reversed(self.checkpoints):
+            boundary = candidate.get('instructions',-1)
+            if not (0 < boundary <= count):
+                continue
+            candidate_beads = {index:(height,width) for c in self.checkpoints
+                 if c.get('instructions',0)<=boundary
+                 for index,height,width in c.get('beads',[])}
+            if all(i.kind != 'extrude' or index in candidate_beads
+                   for index,i in enumerate(self.instructions[:boundary])):
+                checkpoint = candidate
+                beads = candidate_beads
+                break
+        boundary = checkpoint['instructions'] if checkpoint else 0
+        verify = self.instructions[:count] if boundary < count else None
+        return ResumePoint(self.source, self.instructions[:boundary],checkpoint,
+                           self.component_meshes,beads,self.selected_chunks,
+                           self.selection_history[:checkpoint.get('schedule_count',0)] if checkpoint else [],
+                           verification_prefix=verify,requested_instruction_count=count)
+
 
 
 def _schedule_positions(history,instructions):
@@ -152,7 +169,7 @@ def load_saved_slice(path, *, allow_preview=False):
     instructions = [record for _, record in records]
     checkpoints = [c for c in checkpoints if c.get("version") == 3 and 0 <= c.get("instructions", -1) <= len(instructions)]
     # Reproduce the path preparation used by older saved instruction prefixes.
-    settings = Settings.model_validate({
+    settings = settings_from_saved({
         "fill_layout_version": 1, "adaptive_gap_fill": False, "fast_slicing": False,
         "layer_section_version": 1, "instruction_shortcut_version": 1, **settings,
         **({} if 'schedule_version' in settings else {'schedule_version':1,'interleave_siblings':False}),

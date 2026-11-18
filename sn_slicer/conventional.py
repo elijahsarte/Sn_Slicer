@@ -86,8 +86,9 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
     previous = None
     # The same neighbouring planes are queried for every island's solid skin.
     # Cache exact plane values within this immutable chunk, with bounded memory.
-    section_at = lru_cache(maxsize=2*settings.solid_layers+8)(lambda z: section(mesh, z))
-    context_at = (lru_cache(maxsize=2*settings.solid_layers+8)(lambda z: section(skin_context,z))
+    cache_layers = 2*max(settings.solid_layers, 1)+8
+    section_at = lru_cache(maxsize=cache_layers)(lambda z: section(mesh, z))
+    context_at = (lru_cache(maxsize=cache_layers)(lambda z: section(skin_context,z))
                   if skin_context is not None else None)
     # Preserve midpoint sampling only for prefixes saved by the original shortcut.
     certificate = _section_levels(mesh) if settings.fast_slicing and settings.layer_section_version == 1 else None
@@ -115,6 +116,17 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
         sample_z=low+layer*h+thickness/2 if centered_sections else z
         representative_z = _section_height(float(sample_z), certificate)
         geometry = sample(sample_z)
+        source_section_area = float(geometry.area)
+        if settings.hollow and not geometry.is_empty:
+            from .hollow import hollow_section
+            geometry = hollow_section(
+                geometry, sample_z=sample_z, bounds=(low, high),
+                section_at=section_at,
+                wall_thickness=2*settings.walls*width,
+                cap_thickness=max(1, settings.solid_layers)*h,
+                internal_bottom=internal_bottom, internal_top=internal_top,
+                context_at=context_at,
+                context_bounds=(skin_context.bounds[:, 2] if skin_context is not None else None))
         if geometry.is_empty:
             continue
         if homogeneous and settings.instruction_shortcut_version >= 3:
@@ -123,11 +135,16 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
                 # A canonical per-layer anchor makes path order a function of
                 # this complete section and parity, independent of arrival.
                 previous = None
-        audit.emit("section", f"Layer {layer+1}/{count}: {len(polygons(geometry))} region(s)", data={"layer": layer, "height": z, "sample_height":sample_z,"centered_section":centered_sections,"representative_height":representative_z,"area": geometry.area}, math={"plane": [0, 0, 1, -representative_z], "operation": "triangle-plane intersection; nested rings use even-odd fill; command bead top at layer height"})
+        audit.emit("section", f"Layer {layer+1}/{count}: {len(polygons(geometry))} region(s)", data={"layer": layer, "height": z, "sample_height":sample_z,"centered_section":centered_sections,"representative_height":representative_z,"area": geometry.area,
+                  "hollow": settings.hollow, "removed_cavity_area":
+                  max(0.0, source_section_area-float(geometry.area))}, math={"plane": [0, 0, 1, -representative_z], "operation": "triangle-plane intersection; nested rings use even-odd fill; command bead top at layer height"})
         solid = ((not internal_bottom and layer < settings.solid_layers)
                  or (not internal_top and layer >= count-settings.solid_layers))
-        density = 1.0 if solid else settings.infill
-        check_skin = not solid and bool(settings.solid_layers) and not (homogeneous and settings.infill == 1)
+        # Hollow mode changes the mathematical cross-section, not merely the
+        # fill percentage. All remaining shell material is fully deposited.
+        density = 1.0 if settings.hollow or solid else settings.infill
+        check_skin = (not settings.hollow and not solid and bool(settings.solid_layers)
+                      and not (homogeneous and settings.infill == 1))
 
         def skin_neighbors():
             dz = settings.solid_layers*h
@@ -169,7 +186,9 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
                 modern_fill = settings.fill_layout_version >= 2
                 wall_offset = settings.walls-.05 if modern_fill else settings.walls+.2
                 interior = poly.buffer(-width*wall_offset, join_style="mitre")
-                if interior.is_empty:
+                # A narrow cavity wall is covered by its paired perimeters;
+                # do not generate sub-bead-width zigzags inside it.
+                if interior.is_empty or (settings.hollow and interior.buffer(-width*0.5).is_empty):
                     if settings.adaptive_gap_fill and fill_gaps:
                         from .gap_fill import gap_paths
                         for xy,widths in gap_paths(poly,paths[poly_start:],settings,audit):
@@ -219,7 +238,7 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
                 neighbor_wkb = tuple(neighbor.wkb for neighbor in neighbors or ())
                 if len(key[2])+sum(map(len, neighbor_wkb)) <= 1_000_000:
                     templates[parity] = (key, layer, z, neighbor_wkb, list(_layer_copy(paths, layer, z)))
-        audit.emit("layer_paths", "Layer boundaries and fill prepared", data={"layer": layer,
+        audit.emit("layer_paths", "Layer boundaries and fill prepared", data={"layer": layer, "hollow":settings.hollow,
                    "walls": sum(p.role == "wall" for p in paths), "solid_paths": sum(p.role == "solid" for p in paths),
                    "infill_paths": sum(p.role == "infill" for p in paths), "section_area": geometry.area})
         # Boundaries first, then nearest endpoints within each role. Previously

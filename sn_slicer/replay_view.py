@@ -70,8 +70,13 @@ class ReplayView:
         with self._lock:self._overlay(position,stage,visual)
 
     def _overlay(self, position, stage, visual):
-        if "parallel_nozzle" in visual:
-            key = ("worker", visual["parallel_nozzle"]["slot"])
+        if "parallel_preparation" in visual:
+            worker = visual["parallel_preparation"]
+            key = ("worker", worker["slot"])
+            if worker.get('action') == 'start':
+                # Replay seeks need the active chunk's actual source sample,
+                # not just its latest worker-progress label.
+                self.overlays[("worker_start", worker["slot"])].append(position)
         elif "substrate" in visual:
             key = ("substrate", visual["chunk"])
         else:
@@ -86,6 +91,23 @@ class ReplayView:
 
     def overlay_keys(self):
         with self._lock:return tuple(self.overlays)
+
+    def worker_history(self, slot, target, limit=64):
+        """Recover both a worker's true start geometry and recent paths.
+
+        A slot can be reassigned to later chunks.  Never merge geometry across
+        two distinct jobs, and never extrapolate a state not in the event log.
+        """
+        with self._lock:
+            starts = self.overlays.get(('worker_start', slot), ())
+            index = bisect_right(starts, target)
+            start = starts[index - 1] if index else 0
+            events = self.overlays.get(('worker', slot), ())
+            lo, hi = bisect_right(events, start - 1), bisect_right(events, target)
+            tail = list(events[max(lo, hi - limit):hi])
+            if index and (not tail or tail[0] != start):
+                return [start, *tail]
+            return tail
 
     def window(self, target, limit):
         with self._lock:

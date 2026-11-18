@@ -45,7 +45,7 @@ class ViewGuides:
                 lines.extend((endpoint-tick, endpoint+tick))
             label_points = pv.PolyData(np.array([(a+b)/2]))
             label = self.plotter.add_point_labels(label_points, [f'{name}  {high[axis]-low[axis]:.3f} mm'],
-                always_visible=True, show_points=False, font_size=14, text_color='#243447',
+                always_visible=True, show_points=False, font_family='arial', font_size=14, text_color='#243447',
                 shape_color='white', shape_opacity=.85, render=False, reset_camera=False)
             self.labels.append((label, label_points))
             self.positions.append((a+b)/2)
@@ -101,7 +101,7 @@ class ViewGuides:
         data.verts=np.empty(0,dtype=int)
         actor=self.plotter.add_mesh(data,color='#687c90',line_width=1,render=False,reset_camera=False,pickable=False); actor.SetUseBounds(False); actor.visibility=self.axes
         self.axes_actor=actor; self.axis_items.append(actor)
-        label=self.plotter.add_point_labels(transform_points(self.matrix,np.array(positions)),labels,show_points=False,always_visible=False,font_size=11,shape=None,text_color='#334455',render=False,reset_camera=False)
+        label=self.plotter.add_point_labels(transform_points(self.matrix,np.array(positions)),labels,show_points=False,always_visible=False,font_family='arial',font_size=11,shape=None,text_color='#334455',render=False,reset_camera=False)
         label.SetVisibility(self.axes); label.SetUseBounds(False); self.axis_items.append(label)
 
     def set_visible(self, name, visible):
