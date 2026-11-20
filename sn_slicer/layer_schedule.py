@@ -103,11 +103,17 @@ class SiblingScheduler:
     def __init__(self,planner,chunks,paths,history=()):
         self.p=planner;self.chunks=list(chunks);self.paths=paths
         self.streams={};self.done=set();self.history=[];self.replay=deque(history)
-        self.enabled=planner.settings.interleave_siblings and planner.settings.schedule_version>=2
+        # Fully-preplanned attached chunks are inserted atomically after ALL
+        # declared predecessor chunks. Interleaving incomplete layers would
+        # invalidate their independently checked machine programmes.
+        self.atomic_chunks = bool(getattr(planner, '_parallel_instruction_mode', False))
+        self.enabled=(not self.atomic_chunks and planner.settings.interleave_siblings
+                      and planner.settings.schedule_version>=2)
         self.candidates={};self.probe_coverage={}
         self._partial_attachment_ready=set()
         self._last_group=None
-        self._partial_parents=bool(self.enabled and planner.settings.parallel_slicing)
+        self._partial_parents=bool(self.enabled and planner.settings.parallel_slicing
+                                   and not self.atomic_chunks)
 
     def _attachment_ready(self, chunk):
         """Permit an early branch only after deposited material supports its interface.
@@ -296,37 +302,39 @@ class SiblingScheduler:
         while len(self.done)<len(self.chunks):
             # Actual parent/explicit support dependencies are never advisory.
             ids={c.id for c in self.chunks}
-            ready=[c for c in self.chunks if c.id not in self.done
-                   and (c.parent is None or c.parent in self.done or c.parent not in ids
-                        or (self._partial_parents and self._attachment_ready(c)))
-                   and all(name in self.done or name not in ids for name in c.after)]
-            if not ready:raise PlanningError('SCHEDULE_DEPENDENCY','No ready chunk; support dependency graph is cyclic')
-            # Different attachment frames have incomparable axial front distances.
-            # Round-robin their *groups*; compare clearance scores only among
-            # siblings sharing an attachment frame, never unrelated axes.
-            parents=list(dict.fromkeys(c.parent for c in ready))
-            if self._partial_parents and len(parents)>1 and self._last_group in parents:
-                group=parents[(parents.index(self._last_group)+1)%len(parents)]
-                first=next(c for c in ready if c.parent==group)
-            else:
-                first=ready[0]
-            siblings=[c for c in ready if c.parent==first.parent] if self.enabled else [first]
-            has_dependents=(self._partial_parents and any(c.id not in self.done and
-                            (c.parent==first.id or first.id in c.after) for c in self.chunks))
-            # A newly eligible branch must not claim the entire machine while
-            # another parent front is still printable. Otherwise the first
-            # child re-creates the original multi-hour whole-chunk starvation.
-            competing_group=self._partial_parents and len(parents)>1
-            whole=(len(siblings)==1 and not self.stream(first).buffered
-                   and not has_dependents and not competing_group)
             decision=None
             if self.replay:
                 decision=self.replay.popleft()
-                chosen=next((c for c in siblings if c.id==decision['chunk']),None)
-                if chosen is None:raise PlanningError('RESUME_SCHEDULE_MISMATCH','Saved layer choice is no longer ready',choice=decision)
+                chosen=next((c for c in self.chunks if c.id==decision['chunk'] and c.id not in self.done),None)
+                # Until the path digest matches, prefix playback only walks
+                # geometry. The recorded depositions are restored together
+                # at that boundary, so live contact probes have no material.
+                started = {entry['chunk'] for entry in self.history}
+                if (chosen is None or any(name in ids and name not in self.done for name in chosen.after)
+                        or (chosen.parent in ids and chosen.parent not in self.done
+                            and not (self._partial_parents and chosen.parent in started))):
+                    raise PlanningError('RESUME_SCHEDULE_MISMATCH','Saved layer choice is inconsistent with the dependency graph',choice=decision)
                 whole=decision['whole']
-            elif whole:chosen=first
             else:
+                ready=[c for c in self.chunks if c.id not in self.done
+                       and (c.parent is None or c.parent in self.done or c.parent not in ids
+                            or (self._partial_parents and self._attachment_ready(c)))
+                       and all(name in self.done or name not in ids for name in c.after)]
+                if not ready:raise PlanningError('SCHEDULE_DEPENDENCY','No ready chunk; support dependency graph is cyclic')
+                # Round-robin attachment groups with incomparable axial fronts.
+                parents=list(dict.fromkeys(c.parent for c in ready))
+                first=ready[0]
+                if self._partial_parents and len(parents)>1 and self._last_group in parents:
+                    group=parents[(parents.index(self._last_group)+1)%len(parents)]
+                    first=next(c for c in ready if c.parent==group)
+                siblings=[c for c in ready if c.parent==first.parent] if self.enabled else [first]
+                has_dependents=(self._partial_parents and any(c.id not in self.done and
+                                (c.parent==first.id or first.id in c.after) for c in self.chunks))
+                competing_group=self._partial_parents and len(parents)>1
+                whole=(len(siblings)==1 and not self.stream(first).buffered
+                       and not has_dependents and not competing_group)
+                chosen=first
+            if decision is None and not whole:
                 for c in siblings:self.stream(c).fill(self.p.settings.schedule_lookahead_layers+1)
                 # A tilted mathematical side section warns that a straight
                 # common-axis front is turning. Extend the advisory horizon;

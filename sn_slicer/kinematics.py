@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from functools import lru_cache
 import itertools
+from struct import pack, unpack
 import warnings
 from collections import OrderedDict
 
@@ -68,6 +70,7 @@ class Kinematics:
         for axis in machine.axes:
             operations = [(t, [expression(v) for v in t.vector], expression(t.amount)) for t in axis.transforms]
             self.compiled.append(operations)
+        self._cached_operations = lru_cache(maxsize=2048)(self._evaluate_operations)
         # Validate expression domains across limits, rather than just at q=0.
         for fraction in (0.0, 0.25, 0.5, 0.75, 1.0):
             self.forward(self.minimum+(self.maximum-self.minimum)*fraction)
@@ -228,16 +231,10 @@ class Kinematics:
             if len(self._forward_cache)>128:self._forward_cache.popitem(last=False)
             return pose
         local = {c.name: translation(c.origin) for c in self.machine.components}
-        for value, axis, operations in zip(q, self.machine.axes, self.compiled):
+        for index, (value, axis) in enumerate(zip(q, self.machine.axes)):
             matrix = local[axis.component]
-            for operation_index, (transform, vector_functions, amount_function) in enumerate(operations):
-                try:
-                    vector = [f(value) for f in vector_functions]
-                    if transform.kind == "rotate" and not any(vector):
-                        raise PlanningError("ROTATION_AXIS_ZERO", f"Axis {axis.name}, operation {operation_index+1}: rotation around nothing is not permitted. Set a nonzero rotation direction (X, Y or Z).", axis=axis.name, operation=operation_index+1, q=float(value))
-                    matrix = matrix @ (translation(vector) if transform.kind == "translate" else rotation(vector, amount_function(value), transform.origin))
-                except (ValueError, OverflowError, ZeroDivisionError) as exc:
-                    raise PlanningError("TRANSFORM_DOMAIN", f"Axis {axis.name}, operation {operation_index+1}, q={value:g}: {exc}", axis=axis.name, component=axis.component, operation=transform.model_dump(), q=value) from exc
+            for piece in self.operations_at(index, value):
+                matrix = matrix @ piece
             local[axis.component] = matrix
         frames = {"world": np.eye(4)}
         def resolve(name):
@@ -254,6 +251,29 @@ class Kinematics:
         self._forward_cache[key] = pose
         if len(self._forward_cache) > 128: self._forward_cache.popitem(last=False)
         return pose
+
+    def operations_at(self, index, value):
+        return self._cached_operations(index, pack('=d', value))
+
+    def _evaluate_operations(self, index, bits):
+        """Evaluate immutable primitive transforms at a bit-identical joint coordinate."""
+        axis = self.machine.axes[index]
+        value, = unpack('=d', bits)
+        pieces = []
+        for j, (transform, vectors, amount) in enumerate(self.compiled[index]):
+            try:
+                vector = [f(value) for f in vectors]
+                if transform.kind == 'rotate' and not any(vector):
+                    raise PlanningError('ROTATION_AXIS_ZERO',
+                        f'Axis {axis.name}, operation {j+1}: rotation around nothing is not permitted. Set a nonzero rotation direction (X, Y or Z).',
+                        axis=axis.name, operation=j+1, q=value)
+                piece = translation(vector) if transform.kind == 'translate' else rotation(vector, amount(value), transform.origin)
+            except (ValueError, OverflowError, ZeroDivisionError) as exc:
+                raise PlanningError('TRANSFORM_DOMAIN', f'Axis {axis.name}, operation {j+1}, q={value:g}: {exc}',
+                                    axis=axis.name, component=axis.component, operation=transform.model_dump(), q=value) from exc
+            piece.flags.writeable = False
+            pieces.append(piece)
+        return tuple(pieces)
 
     def joint_durations(self, before, after, fallback_speed=40):
         # Simultaneous joints finish when the slowest does; independent staged
@@ -351,13 +371,20 @@ class Kinematics:
                 point, normal, tangent, current, settings, rotary, world)
             if affine is not None:
                 return remember([affine])
-            if rotary:
-                # Continue the requested nozzle orientation using the actual
-                # arbitrary-axis Jacobian before exploring distant IK seeds.
-                aligned = self.generic_ik.rotary_orientation_continuation(
-                    point, normal, tangent, current, settings, world)
-                if aligned is not None:
-                    return remember([aligned])
+            # A bed-only continuation can follow a changing tangent without
+            # tilting a currently upright tool. Feasibility comes from the
+            # configured Jacobian and bounds, for every axis count and order.
+            if rotary and angle(self.forward(current).up, [0.,0.,1.]) <= 1e-5:
+                upright = self.generic_ik.rotary_orientation_continuation(
+                    point, normal, tangent, current, settings, world, rotary=True, upright=True)
+                if upright is not None:
+                    return remember([upright])
+            # Continue the requested normal, with heading constrained only
+            # when requested, on the configured component-chain Jacobian.
+            aligned = self.generic_ik.rotary_orientation_continuation(
+                point, normal, tangent, current, settings, world, rotary=rotary)
+            if aligned is not None:
+                return remember([aligned])
         candidates = []
         count = settings.ik_seeds if broad else 1
         # Derive variable influence from the actual tool/bed ancestry rather

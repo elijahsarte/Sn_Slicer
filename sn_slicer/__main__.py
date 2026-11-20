@@ -8,6 +8,19 @@ import time
 from pathlib import Path
 
 
+def _post_terminal_notification(title, message, failed):
+    # The native Qt DLLs belong in a fresh GUI process. Geometry workers can
+    # already have different versions of native libraries loaded here.
+    import subprocess
+    executable = Path(sys.executable).with_name("pythonw.exe")
+    process = subprocess.Popen([str(executable if executable.is_file() else sys.executable),
+                                "-m", "sn_slicer.notifications"], stdin=subprocess.PIPE,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               creationflags=subprocess.CREATE_NO_WINDOW)
+    with process.stdin:
+        process.stdin.write(json.dumps([title, message, failed]).encode("utf-8"))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Sn Slicer hybrid multi-axis slicer")
     parser.add_argument("model", nargs="?", help="STL/OBJ/3MF/STEP/other supported 3D file")
@@ -116,6 +129,7 @@ def main(argv=None):
     audit = Audit(settings, callback=progress,defer_visual_callbacks=False)
     document = plan = marker = None
     terminal_status='failed'
+    outcome_detail = ""
     try:
         if saved is not None:
             document = saved.document
@@ -157,6 +171,7 @@ def main(argv=None):
         print(f'Interrupted. Recovery log: {audit.state_path}',file=sys.stderr,flush=True)
         return 130
     except Exception as exc:
+        outcome_detail = str(exc)
         if not getattr(exc, "_sn_slicer_logged", False):
             audit.failure(exc)
         print(f"Error: {exc}\nDiagnostics: {audit.directory}", file=sys.stderr)
@@ -170,6 +185,16 @@ def main(argv=None):
                 save_replay(audit.directory/("session.snreplay" if plan else "partial.snreplay"), document, machine, settings, audit.events_path, plan, state_path=audit.state_path)
             except Exception as exc:
                 print(f"Could not save replay: {exc}", file=sys.stderr)
+        if sys.platform == "win32":
+            try:
+                operation = "Chunk analysis" if args.list_chunks else "Chunk test" if args.test_chunks or getattr(plan, "preview", False) else "Build"
+                outcome = {"complete": "succeeded" if operation == "Build" else "finished",
+                           "interrupted": "interrupted", "failed": "failed"}[terminal_status]
+                model = document.source if document is not None else args.model or args.demo or args.resume_from or ""
+                detail = outcome_detail or (f"{len(plan.instructions):,} instructions" if plan is not None else "")
+                _post_terminal_notification(f"{operation} {outcome}", f"{Path(model).name}\n{detail}".strip(), failed=terminal_status == "failed")
+            except Exception as exc:
+                print(f"Could not display the build notification: {exc}", file=sys.stderr)
 
 
 if __name__ == "__main__":

@@ -36,7 +36,7 @@ def process_stamp(pid):
 
 
 def job_key(document,machine,settings,selected_chunks=None):
-    config=settings.model_dump(exclude={'run_directory','output_directory'})
+    config=settings.model_dump(exclude={'run_directory','output_directory'},exclude_none=True)
     if not config.get('prefer_geodesic_fields'):config.pop('prefer_geodesic_fields',None)
     data=[document.digest,machine.model_dump(),config,selected_chunks]
     return hashlib.sha256(json.dumps(data,sort_keys=True,separators=(',',':')).encode()).hexdigest()

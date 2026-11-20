@@ -23,6 +23,7 @@ from . import __version__
 from .audit import Audit, Cancelled
 from .config import Machine, Settings, settings_from_saved, default_machine, load_machine
 from .machine_profile import active_machine_path, load_active_machine, save_machine_profile
+from .notifications import BuildNotifications
 from .dialogs import MachineDialog, SettingsDialog
 from .axes_dialog import AxesDialog
 from .export import export_program, load_program, load_replay, save_replay
@@ -60,6 +61,7 @@ def polydata(mesh):
 
 
 class SliceWorker(QtCore.QThread):
+    operation = "Build"
     success = QtCore.Signal(object)
     failure = QtCore.Signal(str, str)
 
@@ -69,6 +71,7 @@ class SliceWorker(QtCore.QThread):
         self.event_queue = event_queue
         self.audit = None
         self.cancel_requested = False
+        self.cancelled = False
         self.plan = None
         self.selected_chunks = None
         self.chunks = None
@@ -93,6 +96,7 @@ class SliceWorker(QtCore.QThread):
                     self.replay_warning = str(exc)
             self.success.emit(self.plan)
         except Exception as exc:
+            self.cancelled = isinstance(exc, Cancelled)
             if self.audit:
                 try:
                     if not getattr(exc, "_sn_slicer_logged", False):
@@ -109,6 +113,7 @@ class SliceWorker(QtCore.QThread):
 
 
 class SupportCheckWorker(SliceWorker):
+    operation = "Support verification"
     checked = QtCore.Signal(object)
 
     def run(self):
@@ -127,6 +132,7 @@ class SupportCheckWorker(SliceWorker):
             self.audit.close()
             self.checked.emit(report)
         except Exception as exc:
+            self.cancelled = isinstance(exc, Cancelled)
             if self.audit:
                 self.audit.failure(exc)
                 self.audit.close()
@@ -134,6 +140,7 @@ class SupportCheckWorker(SliceWorker):
 
 
 class ChunkAnalysisWorker(SliceWorker):
+    operation = "Chunk analysis"
     analyzed = QtCore.Signal(object, object)
     manual_plane = None
 
@@ -149,6 +156,7 @@ class ChunkAnalysisWorker(SliceWorker):
             self.audit.close()
             self.analyzed.emit(chunks, report)
         except Exception as exc:
+            self.cancelled = isinstance(exc, Cancelled)
             if self.audit:
                 if not getattr(exc, "_sn_slicer_logged", False): self.audit.failure(exc)
                 self.audit.close()
@@ -630,6 +638,9 @@ class MainWindow(W.QMainWindow):
         self.action(simulation, "Open printer program and simulate…", self.simulate_saved_program)
         self.verify_support_action = self.action(simulation, 'Verify saved program support…', self.verify_saved_support)
         self.view_menu = self.add_menu(self._menu_bar, "&View")
+        notices = QtGui.QAction("Build notifications…", self)
+        self.view_menu.addAction(notices)
+        self.notifications = BuildNotifications(self, notices)
         self.environment_toggle = self.action(self.view_menu, "Printer environment", lambda visible: self.viewport.set_environment(visible), checkable=True, checked=True)
         self.visual_toggle = self.action(self.view_menu, "Live slicing visualization", self.toggle_visual, checkable=True, checked=True)
         self.action(self.view_menu, 'Object dimensions', lambda checked: self.viewport.guides.set_visible('dimensions', checked), checkable=True, checked=True)
@@ -673,6 +684,8 @@ class MainWindow(W.QMainWindow):
         if hasattr(self, "sidebar_controls"): self.sidebar_controls.sync()
         self.machine_label.setText(f"{self.machine.name}\n{len(self.machine.axes)} axes · {len(self.machine.components)} components")
         fill = "Hollow shell" if self.settings.hollow else f"{self.settings.infill:.0%} infill"
+        if self.settings.hollow and self.settings.hollow_thickness is not None:
+            fill = f"{self.settings.hollow_thickness:g} mm hollow shell"
         self.settings_label.setText(f"{self.settings.layer_height:g} mm layers · {self.settings.walls} walls\n{fill} · {self.settings.backend}\nIntent: {self.settings.intent} · Rotary preferred")
         self.refresh_visibility_tree()
 
@@ -1024,11 +1037,12 @@ class MainWindow(W.QMainWindow):
         self.drain_events()
         self.plan = self.worker.plan
         self.export_button.setEnabled(report['checked'])
-        self.finish_session()
         if report['checked']:
             self.stage_label.setText('Support verification passed')
         else:
             self.show_stop_reason(report.get('message', f"Verification stopped at instruction {report.get('instruction', '?')}"))
+        self.finish_session("Support verification passed" if report["checked"] else "Support verification failed",
+                            report.get("message", ""), failed=not report["checked"])
 
     def custom_region_test(self):
         if self.document is None or (self.worker and self.worker.isRunning()): return
@@ -1036,7 +1050,7 @@ class MainWindow(W.QMainWindow):
         if dialog.exec(): self.analyze_chunks(plane=dialog.plane)
 
     def chunks_ready(self, chunks, report):
-        self.drain_events(); self.finish_session()
+        self.drain_events(); self.finish_session("Chunk analysis finished")
         self.stage_label.setText("Chunk analysis complete · select an eligible chunk to test")
         # Nonmodal: camera navigation remains available while choosing chunks.
         dialog = ChunkTestDialog(chunks, report, self)
@@ -1082,7 +1096,8 @@ class MainWindow(W.QMainWindow):
         self.plan = plan; self.export_button.setEnabled(not plan.preview)
         self.stage_label.setText("Chunk test complete · replay/log only" if plan.preview else "Complete · sliced program saved")
         self.stats_label.setText(f"{plan.stats['instructions']:,} instructions · {plan.stats['chunks']} chunks\n{plan.stats['rotary_segments']:,} rotary segments\n{plan.stats['seconds']/60:.1f} min estimated motion")
-        self.finish_session()
+        self.finish_session("Chunk test finished" if plan.preview else "Build succeeded",
+                            f"{plan.stats['instructions']:,} instructions")
         if plan.stats.get("output_path"):
             saved = f"Saved {plan.stats['output_path']}"
             if self.worker.replay_warning:
@@ -1093,7 +1108,10 @@ class MainWindow(W.QMainWindow):
     def slice_failure(self, message, directory):
         self.drain_events()
         self.show_stop_reason(message)
-        self.finish_session()
+        operation = self.worker.operation
+        cancelled = self.worker.cancelled
+        self.finish_session(f"{operation} cancelled" if cancelled else f"{operation} failed",
+                            message, failed=not cancelled)
         if self.last_audit and self.last_audit.state_path.is_file():
             self.statusBar().showMessage(f"Resume from {self.last_audit.state_path}")
         else:
@@ -1104,8 +1122,10 @@ class MainWindow(W.QMainWindow):
         self.stage_label.setText("Stopped · "+message.split(". ", 1)[0])
         self.details.setPlainText(message)
 
-    def finish_session(self):
+    def finish_session(self, title, detail="", *, failed=False):
         self._session_finished = True
+        model = Path(self.worker.document.source).name
+        self.notifications.post(title, display_text(f"{model}\n{detail}".rstrip()), failed=failed)
         self.last_audit = self.worker.audit
         self.last_session = (self.worker.document, self.worker.machine, self.worker.settings, self.worker.plan)
         if self.last_audit:
@@ -1116,6 +1136,11 @@ class MainWindow(W.QMainWindow):
         self.viewport.redraw()
 
     def worker_finished(self):
+        finished = self.sender()
+        if finished is not None and finished is not self.worker:
+            return
+        if not self._session_finished:
+            self.finish_session(f"{self.worker.operation} finished", "The worker ended without reporting a result.")
         self.set_busy(False); self.pause_button.setText("Pause")
         if self._closing:
             self.close()
@@ -1593,6 +1618,9 @@ class MainWindow(W.QMainWindow):
 def launch(model=None, machine_path=None, settings_path=None, scale=1, demo=None, slice_on_open=False):
     from .crash import install_crash_handler
     install_crash_handler()
+    if W.QApplication.instance() is None:
+        from .notifications import set_windows_identity
+        set_windows_identity()
     application = W.QApplication.instance() or W.QApplication(sys.argv[:1])
     application.setApplicationName("Sn Slicer")
     # Use the normal Windows UI typeface throughout the application. Do not

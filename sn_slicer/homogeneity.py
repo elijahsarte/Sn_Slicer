@@ -118,7 +118,15 @@ def homogeneous_regions(mesh, settings, audit):
         # remain ordinary planning boundaries.
         region.first_layer = int(np.ceil((region.bottom-base+tolerance)/h))
         region.last_layer = int(np.floor((region.top-base-tolerance)/h))-1
-        if settings.infill != 1:
+        if settings.hollow:
+            # A constant outline only implies a constant hollow shell when
+            # both cap-depth neighbors also stay inside the certified slab.
+            cap_layers = settings.hollow_cap_thickness/h
+            region.first_layer = max(region.first_layer, int(np.ceil(
+                (region.bottom+tolerance-base)/h + cap_layers-.5)))
+            region.last_layer = min(region.last_layer, int(np.floor(
+                (region.top-tolerance-base)/h - cap_layers-.5)))
+        elif settings.infill != 1:
             region.first_layer += settings.solid_layers
             region.last_layer -= settings.solid_layers
         if region.last_layer-region.first_layer >= 3:

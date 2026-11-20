@@ -80,6 +80,18 @@ def test_complex_2d_holes_remain_unfilled_and_cut_seams_have_no_caps():
     assert not cut.covers(Point(5,0))
 
 
+def test_terrace_keeps_the_full_footprint_of_the_wall_above_it():
+    from shapely.geometry import box
+    base, stem = box(-13,-13,13,13), box(-6,-6,6,6)
+    def at(z):
+        return base if z < 4. else stem
+    def shell(z):
+        return hollow_section(at(z), sample_z=z, bounds=(0.,12.), section_at=at,
+                              wall_thickness=1.8, cap_thickness=1.2)
+    assert shell(3.8).covers(shell(4.2))
+    assert shell(3.8).covers(Point(4.6,0.)) and not shell(3.8).covers(Point(0.,0.))
+
+
 def test_hollow_disabled_keeps_original_fill_behaviour():
     mesh=trimesh.creation.cylinder(radius=8,height=4,sections=48)
     mesh.apply_translation((0,0,2))
@@ -110,3 +122,39 @@ def test_hollow_shell_is_independent_of_infill_setting():
     assert len(first)==len(last)
     assert [x.role for x in first] == [x.role for x in last]
     assert all(np.array_equal(a.points,b.points) for a,b in zip(first,last))
+
+
+def test_explicit_thickness_changes_wall_depth_and_number_of_cap_layers():
+    mesh = trimesh.creation.box([12., 12., 8.])
+    mesh.apply_translation([0.,0.,4.])
+    paths, settings = _paths(mesh, hollow_thickness=2.4)
+    assert settings.hollow_wall_thickness == settings.hollow_cap_thickness == 2.4
+    assert settings_from_saved(settings.model_dump()).hollow_thickness == 2.4
+    centre = Point(0.,0.)
+    from shapely.geometry import LineString
+    covered = set()
+    for path in paths:
+        if LineString(path.points[:, :2]).distance(centre) <= settings.line_width/2:
+            covered.add(path.layer)
+    assert covered == set(range(6)) | set(range(14,20))
+    for path in paths:
+        if path.layer == 9:
+            assert LineString(path.points[:, :2]).distance(centre) >= 3.6-1e-8
+
+
+def test_thicker_line_width_can_limit_the_configured_hollow_thickness():
+    import pytest
+    from pydantic import ValidationError
+    assert Settings(hollow_thickness=.9).perimeter_count == 1
+    with pytest.raises(ValidationError, match="at least 1.2 mm"):
+        Settings(hollow_thickness=.9, line_width=.6)
+
+
+def test_fractional_shell_width_is_divided_into_full_beads():
+    mesh = trimesh.creation.box([12.,12.,8.])
+    mesh.apply_translation([0.,0.,4.])
+    paths, settings = _paths(mesh, hollow_thickness=1.)
+    assert settings.deposition_line_width == 1/3
+    middle = [path for path in paths if path.layer == 9]
+    assert any(path.role == "solid" for path in middle)
+    assert all(np.all(path.widths == 1/3) for path in middle)

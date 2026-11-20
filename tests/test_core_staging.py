@@ -41,7 +41,7 @@ def test_supported_core_releases_branches_before_continuing(tmp_path):
 
 
 def test_internal_core_cut_preserves_skin_and_global_infill_parity(tmp_path):
-    settings=Settings(layer_height=.5,line_width=.4,walls=1,infill=.2,solid_layers=2,fast_slicing=False,record_state=False)
+    settings=Settings(layer_height=.5,line_width=.4,walls=1,hollow=False,infill=.2,solid_layers=2,fast_slicing=False,record_state=False)
     full=trimesh.creation.box([6,6,10]);full.apply_translation([0,0,1.5])
     stage=trimesh.creation.box([6,6,2]);stage.apply_translation([0,0,1])
     audit=Audit(settings,tmp_path)

@@ -5,6 +5,7 @@ ordinary kinematics, support and collision validation still apply downstream.
 """
 import numpy as np
 from shapely import contains_xy
+from shapely.errors import GEOSException
 from shapely.geometry import LineString
 from shapely.ops import unary_union
 
@@ -41,9 +42,31 @@ def gap_paths(target,existing,settings,audit):
     """Return XY chains and constant-per-segment widths inside intended solid."""
     from skimage.morphology import medial_axis
     width=settings.line_width;minimum=width*settings.gap_min_width_ratio
-    footprints=[LineString(p.points[:,:2]).buffer(width/2,quad_segs=16) for p in existing if len(p.points)>1]
-    covered=unary_union(footprints) if footprints else target.difference(target)
-    residual=target.difference(covered)
+    lines=[LineString(p.points[:,:2]) for p in existing if len(p.points)>1]
+    repaired=False
+    try:
+        footprints=[line.buffer(width/2,quad_segs=16) for line in lines]
+        residual=target.difference(unary_union(footprints)) if footprints else target
+    except GEOSException as original:
+        # Buffering a nearly self-touching polyline can return an invalid
+        # polygon. The swept disk along it is the union of the disks swept
+        # along each straight edge. Subtract these convex capsules in turn.
+        residual=target
+        try:
+            for line in lines:
+                coords=np.asarray(line.coords)
+                for start,end in zip(coords[:-1],coords[1:]):
+                    audit.checkpoint()
+                    if np.array_equal(start,end):
+                        continue
+                    capsule=LineString([start,end]).buffer(width/2,quad_segs=16)
+                    residual=residual.difference(capsule)
+        except GEOSException as exc:
+            raise PlanningError('GAP_FOOTPRINT_TOPOLOGY','Could not resolve the deposited path footprints in this section.',
+                                initial_error=str(original), capsule_error=str(exc)) from exc
+        repaired=True
+        audit.emit('gap_footprint_recovery','Rebuilt gap clearance from individual deposition segments',
+                   data={'paths':len(lines),'original_error':str(original)})
     pitch=min(width/16,settings.chord_tolerance*.5)
     output=[];pixel_count=0;output_points=0
     for patch in polygons(residual):
@@ -80,6 +103,11 @@ def gap_paths(target,existing,settings,audit):
             points=[];widths=[]
             for a,b in zip(simplified[:-1],simplified[1:]):
                 line=LineString([a,b]);clearance=float(line.distance(patch.boundary))
+                if repaired:
+                    # Bound the finished bead against the original continuous
+                    # toolpath radii as well as the polygonal proposal.
+                    clearance=min(clearance, line.distance(target.boundary),
+                                  min(previous.distance(line) for previous in lines)-width/2)
                 value=min(width,2*clearance*(1-1e-10))
                 if not patch.covers(line) or value<minimum*(1-1e-8) or line.length<PATH_POSITION_EPSILON:
                     if widths:output.append((np.asarray(points),np.asarray(widths)))
@@ -87,7 +115,7 @@ def gap_paths(target,existing,settings,audit):
                 if not points:points=[a]
                 before=points[-1]-points[-2] if widths else np.zeros(2)
                 after=b-points[-1]
-                if (widths and abs(widths[-1]-value)<1e-10 and np.dot(before,after)>0
+                if (not repaired and widths and abs(widths[-1]-value)<1e-10 and np.dot(before,after)>0
                         and abs(before[0]*after[1]-before[1]*after[0])<1e-12*min(np.linalg.norm(before),np.linalg.norm(after))
                         and patch.covers(LineString([points[-2],b]))
                         and 2*LineString([points[-2],b]).distance(patch.boundary)>=min(value,widths[-1])):

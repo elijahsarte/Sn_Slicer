@@ -20,7 +20,9 @@ class GeometryAudit:
 
 
 def settings(**values):
-    return Settings(layer_height=.4, walls=1, solid_layers=0, infill=1.,
+    # These fixtures put obstacles in the filled centre and measure a repeated
+    # solid raster. A hollow cube has different geometry and legal clearances.
+    return Settings(layer_height=.4, walls=1, solid_layers=0, infill=1., hollow=False,
                     record_replay=False, visual_enabled=False, **values)
 
 
@@ -107,6 +109,10 @@ def test_instruction_shortcut_never_admits_a_future_joint_limit_violation(tmp_pa
     machine = default_machine()
     machine.axes[2].home = 3
     machine.axes[2].maximum = 3.5
+    # Keep the top physically out of reach even after the general pose search
+    # tilts the bed. The nominal carriage limit alone does not establish this.
+    for axis in machine.axes[3:]:
+        axis.minimum, axis.maximum = -0.1, 0.1
     config = settings(record_state=False, output_directory=str(tmp_path/"outputs"))
     events = []
     audit = Audit(config, tmp_path, callback=events.append)

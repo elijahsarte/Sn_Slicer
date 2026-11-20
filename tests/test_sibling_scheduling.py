@@ -155,7 +155,7 @@ def test_balanced_sibling_fronts_and_support_dependencies_replay(tmp_path,monkey
 def test_changed_saved_schedule_is_not_silently_reordered(tmp_path):
     p,chunks,paths,audit=setup(tmp_path)
     try:
-        with pytest.raises(PlanningError,match='no longer ready'):
+        with pytest.raises(PlanningError,match='dependency graph'):
             list(SiblingScheduler(p,chunks,paths,[{'chunk':'cap','whole':True,'layer':None}]))
     finally:audit.close()
 
@@ -316,6 +316,32 @@ def test_real_interleaved_native_job_resumes_same_material_and_commands(tmp_path
         restored=p.run(chunks=chunks,resume=resume)
         assert restored.instructions==original.instructions
     finally:second.close()
+
+
+def test_saved_partial_parent_schedule_walks_geometry_before_material_is_restored(tmp_path, monkeypatch):
+    settings = Settings(parallel_slicing=True, record_state=False)
+    audit = Audit(settings, tmp_path)
+    planner = SimpleNamespace(settings=settings, audit=audit)
+    chunks = [Chunk('base', trimesh.creation.box(), np.eye(4)),
+              Chunk('branch', trimesh.creation.box(), np.eye(4), parent='base')]
+    def paths(chunk):
+        layers = (0,1) if chunk.id == 'base' else (0,)
+        for layer in layers:
+            points = np.array([[0.,0.,float(layer)],[1.,0.,float(layer)]])
+            yield SimpleNamespace(layer=layer, height=float(layer)), SimpleNamespace(points=points)
+    def too_early(*_):
+        raise AssertionError("Saved material should be restored before probing live contact")
+    monkeypatch.setattr(SiblingScheduler, '_attachment_ready', too_early)
+    schedule = [{'chunk': 'base', 'whole': False, 'layer': 0},
+                {'chunk': 'branch', 'whole': False, 'layer': 0},
+                {'chunk': 'base', 'whole': False, 'layer': 1}]
+    try:
+        tasks = list(SiblingScheduler(planner, chunks, paths, schedule))
+        assert [task.chunk.id for task in tasks] == ['base','branch','base']
+        with pytest.raises(PlanningError, match="dependency graph"):
+            next(iter(SiblingScheduler(planner, chunks, paths, schedule[1:])))
+    finally:
+        audit.close()
 
 
 def test_subdivision_cannot_redefine_a_degraded_pose_as_the_intended_source(tmp_path,monkeypatch):

@@ -15,7 +15,20 @@ the slider. Choose a negative speed for reverse playback. Use **Resume slicing f
 a verified checkpoint.
 
 ## Sidebar and slicing
+
+Windows shows a desktop notification when a build succeeds, fails, or is
+cancelled. Terminal slices also post their outcomes to this inbox, including
+interrupted runs. The taskbar icon counts unread outcomes. Click a notification or
+open **View → Build notifications** to read the queued outcomes and clear
+their badge. Unread outcomes survive a restart.
+
 The left sidebar edits layer height, line width, wall count, infill fraction (0 to 1), solid layers, printing and travel speeds, conventional backend, design intent, smoothing and independent chunk preparation. Changes apply to the next slice. The Axes button opens machine geometry and control definitions. Settings contains all other process and diagnostic controls. Parameters are locked while slicing.
+
+Set **Hollow thickness** under **Settings → Deposition** to use the same
+millimetre target for the side walls and caps. **Automatic** uses twice the
+wall count times line width for the sides and the solid-layer count for the
+caps, with a minimum of one cap layer. An explicit thickness must fit two
+line widths and one layer height. Caps are sampled at layer resolution.
 
 Smoothing consolidates small strategy fragments without moving the mesh. Curved/faceted intent overrides automatic detection. Independent preparation computes eligible chunk geometry concurrently; actual machine routing and material checks remain in deposition order. External engines need their executable and explicit profile; supports, arcs and coordinate-changing start scripts must be disabled.
 

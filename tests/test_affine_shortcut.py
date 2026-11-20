@@ -31,7 +31,7 @@ def box():
 
 
 def test_whole_block_skips_template_instruction_planning_and_recovers(tmp_path,monkeypatch):
-    config=Settings(layer_height=.4,walls=1,solid_layers=0,infill=1.,record_state=True,record_replay=False,
+    config=Settings(layer_height=.4,walls=1,solid_layers=0,infill=1.,hollow=False,record_state=True,record_replay=False,
                     visual_enabled=False,output_directory=str(tmp_path/'out'))
     audit=Audit(config,tmp_path/'first');p=Planner(Document(box(),'cube','cube',np.zeros(3)),machine(),config,audit)
     layers=[];ordinary=p._plan_path
@@ -54,7 +54,7 @@ def test_future_fixture_cannot_be_hidden_by_the_affine_certificate(tmp_path):
     rig=machine()
     rig.components.append(Component(name='future_fixture',origin=(0.,0.,3.),geometry=Geometry(size=(.4,.4,.4)),
                                     ignore_collisions_with=[c.name for c in rig.components]))
-    config=Settings(layer_height=.4,walls=1,solid_layers=0,infill=1.,record_state=False,record_replay=False,
+    config=Settings(layer_height=.4,walls=1,solid_layers=0,infill=1.,hollow=False,record_state=False,record_replay=False,
                     visual_enabled=False,output_directory=str(tmp_path/'out'))
     audit=Audit(config,tmp_path);p=Planner(Document(box(),'fixture','fixture',np.zeros(3)),rig,config,audit)
     try:

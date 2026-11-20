@@ -4,6 +4,7 @@ import hashlib
 import json
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
+from itertools import chain
 import re
 import time
 
@@ -60,6 +61,8 @@ def hash_prepared_path(digest, chunk, path, mapped):
         hash_array(digest, [] if value is None else value, "<f8")
     if path.widths is not None:
         digest.update(b'variable-widths');hash_array(digest,path.widths,'<f8')
+    if path.front is not None:
+        digest.update(b'lateral-deposition-front');hash_array(digest,path.front,'<f8')
     if mapped.thickness_scales is not None:
         digest.update(b'physical-layer-spacing');hash_array(digest,mapped.thickness_scales,'<f8')
 
@@ -109,6 +112,9 @@ class Planner:
         self._path_support=None
         self._schedule_interleaved=False
         self._quality_reported=set()
+        self._parallel_instruction_mode = False
+        self._prepared_override = {}
+        self._virtual_substrate = None
         audit.set_state("component_meshes", {name: {"vertices": mesh.vertices, "faces": mesh.faces} for name, mesh in self.world.meshes.items()})
 
     def _append(self, q, point, normal, kind, mode, extrusion=0, seconds=None, decision=None, bead_height=None):
@@ -159,6 +165,8 @@ class Planner:
             if kind == "extrude" and self._source_calculation is not None:
                 math["instruction_calculations"]["source_extrusion"] = self._source_calculation
         self.plan.instructions.append(instruction)
+        if hasattr(self, '_parallel_contours'):
+            self._parallel_contours.append(int(self._path_index))
         self.q = np.array(q, copy=True)
         self.current_point = np.array(point, copy=True)
         self.audit.set_state("planner", {"joints": self.q, "point": self.current_point, "context": self._context, "retracted": self._retracted, "field_active": self._field_active, "contour_fallback": self._contour_fallback, "instruction_count": len(self.plan.instructions)})
@@ -443,6 +451,27 @@ class Planner:
                 return route
         return None
 
+    def _held_lift(self, destination, sweep):
+        """Retract along the actual tool up-vector, translate, then approach."""
+        kin = self.kinematics
+        if self.settings.travel_lift <= 0 or not kin.generic_ik.affine_translation_axes:
+            return None
+        waypoints = []
+        for q in (self.q, destination):
+            pose = kin.forward(q)
+            bed = pose.frames[self.machine.bed]
+            tip = transform_points(np.linalg.inv(bed), pose.tip)
+            up = bed[:3,:3].T@pose.up
+            tangent = bed[:3,:3].T@pose.frames[self.machine.tool][:3,:3]@kin.tool_tangent
+            lifted = kin.generic_ik.affine_continuation(tip+self.settings.travel_lift*up, up, tangent, q, self.settings)
+            if lifted is None:
+                return None
+            waypoints.append(lifted.pose.q)
+        route = [*waypoints, destination]
+        if all(sweep(a, b).clear for a, b in zip([self.q, *waypoints], route)):
+            return route
+        return None
+
     def _travel_routes(self, destination, point, normal):
         start = self.q.copy()
         contact = np.array([self.current_point, point])
@@ -483,6 +512,9 @@ class Planner:
                     rotation=self._fixed_tcp_rotary_route(a,b,point_at_stage,sweep)
                     if rotation is not None:
                         return [*rotation,destination] if rotate_first else [stage,*rotation]
+        lifted = self._held_lift(destination, sweep)
+        if lifted is not None:
+            return lifted
         if self.settings.instruction_shortcut_version>=5 and self.kinematics.wrist_sequence:
             # Reorienting beside a tall printed core can require lateral
             # withdrawal; lifting along either up direction can move INTO it.
@@ -619,6 +651,45 @@ class Planner:
         # before choosing its pose. Continuation within a contour warm-starts
         # locally and broadens on failure to preserve joint continuity.
         from .quality import ideal_geometry
+        def follows_contour(candidate):
+            if not lookahead:
+                return True
+            future_q = candidate.pose.q
+            for p, n, t in lookahead:
+                futures = self.kinematics.solve(p, n, t, future_q, self.settings, self.audit, rotary=True)
+                if not futures:
+                    self.audit.emit("lookahead", "Arrival winding rejected: upcoming contour would exceed joint limits",
+                                    level="DEBUG", data={"q": candidate.pose.q})
+                    return False
+                future_q = futures[0].pose.q
+            return True
+
+        generic = not (self.kinematics.wrist_sequence or self.kinematics.analytic_cartesian)
+        if generic and not rotary and not lookahead:
+            # All orientations are held under this topology-derived affine
+            # translation. Try a direct arrival at the geometric lower bound
+            # before paying for distant numerical seeds on every raster row.
+            held = self.kinematics.generic_ik.affine_continuation(point, normal, tangent, self.q, self.settings)
+            if held is not None and ideal_geometry(held) and held.orientation_error <= 1e-5:
+                contact = np.array([self.current_point, point])
+                def sweep(a, b):
+                    return self.world.sweep(a, b, contact, travel=True)
+                route = ([held.pose.q] if sweep(self.q, held.pose.q).clear
+                         else self._held_lift(held.pose.q, sweep))
+                if route is not None:
+                    self._commit_arrival(held, route, normal)
+                    self._target_start_normal = np.asarray(normal).copy()
+                    return "conventional"
+        if generic:
+            upright = self.kinematics.generic_ik.rotary_orientation_continuation(
+                point, normal, tangent, self.q, self.settings, rotary=rotary, upright=True)
+            if (upright is not None and ideal_geometry(upright) and self.world.check_pose(upright.pose, point).clear
+                    and (not rotary or follows_contour(upright))):
+                route = self._travel_routes(upright.pose.q, point, normal)
+                if route is not None:
+                    self._commit_arrival(upright, route, normal)
+                    self._target_start_normal = np.asarray(normal).copy()
+                    return "rotary" if rotary else "conventional"
         from .normal_clearance import bed_arm_normal_obstruction
         blocked=bed_arm_normal_obstruction(self.kinematics,self.world,point,normal,self.settings.orientation_tolerance)
         candidates = [] if blocked else self._candidates(point, normal, tangent, rotary, broad=True)
@@ -658,6 +729,13 @@ class Planner:
                 constrained=rotary and not self.settings.allow_planar_fallback
                 yield from self._normal_clearance_groups(point,normal,tangent,constrained,'quality_fallback',
                                                          limit=limit,minimum=self.settings.orientation_tolerance)
+            elif self._path_support is not None:
+                # A stand-alone request for a particular approach orientation
+                # must still report unreachable IK. Only a deposition path
+                # owns the subsequent material and motion validation.
+                from .deposition_routes import target_candidates
+                yield from target_candidates(self, point, normal, tangent, rotary and not self.settings.allow_planar_fallback,
+                                             deposition=False)
         any_pose = bool(candidates) or blocked is not None
         def fair_arrivals():
             seen=set();deferred=[]
@@ -682,30 +760,12 @@ class Planner:
         for options, selected_mode in fair_arrivals():
             any_pose |= bool(options)
             for candidate in options:
-                if selected_mode == "rotary" and lookahead:
-                    future_q = candidate.pose.q
-                    reachable = True
-                    for p, n, t in lookahead:
-                        futures = self.kinematics.solve(p, n, t, future_q, self.settings, self.audit, rotary=True)
-                        if not futures:
-                            reachable = False; break
-                        future_q = futures[0].pose.q
-                    if not reachable:
-                        self.audit.emit("lookahead", "Arrival winding rejected: upcoming contour would exceed joint limits", level="DEBUG", data={"q": candidate.pose.q})
-                        continue
+                if selected_mode == "rotary" and not follows_contour(candidate):
+                    continue
                 route = self._travel_routes(candidate.pose.q, point, normal)
                 if route is None:
                     continue
-                self.audit.checkpoint()
-                self._retract()
-                for q in route:
-                    pose = self.kinematics.forward(q)
-                    part = transform_points(np.linalg.inv(pose.frames[self.machine.bed]), pose.tip)
-                    moving_rotation = np.any(np.abs(q-self.q)[self.kinematics.rotary] > 1e-3)
-                    length = np.linalg.norm(part-self.current_point)
-                    decision = self._selection_math(candidate) if self.settings.instruction_math else None
-                    self._append(q, part, normal, "transform" if moving_rotation else "travel", "transition", seconds=length/self.settings.travel_speed, decision=decision)
-                self._retract(undo=True)
+                self._commit_arrival(candidate, route, normal)
                 if selected_mode == "planar_fallback":
                     # A non-extruding arrival cannot prove that *subsequent*
                     # deposition must abandon tangent-constrained rotary
@@ -727,6 +787,19 @@ class Planner:
                                 point=point, normal=normal, axes=[a.model_dump() for a in self.machine.axes])
         raise PlanningError("NO_ARRIVAL_ROUTE", "No reachable, collision-free arrival route found within configured search limits", point=point, normal=normal, candidates=len(candidates), chunk=self._context["chunk"])
 
+    def _commit_arrival(self, candidate, route, normal):
+        self.audit.checkpoint()
+        self._retract()
+        for q in route:
+            pose = self.kinematics.forward(q)
+            part = transform_points(np.linalg.inv(pose.frames[self.machine.bed]), pose.tip)
+            moving_rotation = np.any(np.abs(q-self.q)[self.kinematics.rotary] > 1e-3)
+            length = np.linalg.norm(part-self.current_point)
+            decision = self._selection_math(candidate) if self.settings.instruction_math else None
+            self._append(q, part, normal, "transform" if moving_rotation else "travel", "transition",
+                         seconds=length/self.settings.travel_speed, decision=decision)
+        self._retract(undo=True)
+
     def _fallback(self, reason):
         # Fallback is not an irrecoverable judgment about an entire contour.
         # Preserve this local decision, then permit a bounded retry when the
@@ -743,7 +816,7 @@ class Planner:
             self._fallback_reported.add(key)
             self.audit.emit("fallback", reason, level="WARNING", data={"bounded_search": True, "seeds": self.settings.ik_seeds, "intent": "rotary preferred; conventional selected after tested rotary routes failed"})
 
-    def print_segment(self, point, normal, tangent, rotary, extrusion, depth=0):
+    def print_segment(self, point, normal, tangent, rotary, extrusion, depth=0, *, checked_endpoint=None):
         self.audit.set_state("pending_segment", {"point": point, "normal": normal, "tangent": tangent, "rotary": rotary, "extrusion": extrusion, "joints": self.q, "from": self.current_point, "context": self._context, "instruction_count": len(self.plan.instructions),
             "search_state": {"field_active":self._field_active,"contour_fallback":self._contour_fallback,
                              "retracted":self._retracted,"layer_thickness":self._layer_thickness,
@@ -757,13 +830,17 @@ class Planner:
         self.audit.emit("segment_begin", "Planning source segment", level="DEBUG", data={"point": point, "normal": normal, "tangent": tangent, "rotary_requested": rotary, "work_limit": self.settings.segment_work_limit, "time_limit": self.settings.segment_time_limit})
         self._last_source_tangent = np.asarray(tangent, dtype=float).copy()
         budget = {"remaining": self.settings.segment_work_limit}
+        if checked_endpoint is not None:
+            budget['preferred_endpoint'] = checked_endpoint
         with self.audit.deadline(self.settings.segment_time_limit, point=point, normal=normal, chunk=self._context["chunk"], layer=self._context["layer"], work_limit=self.settings.segment_work_limit):
             return self._print_segment(point, normal, tangent, rotary, extrusion, depth, budget)
 
-    def _motion_trace(self, q, point):
-        delta = np.abs(q-self.q)
+    def _motion_trace(self, q, point, start_q=None, start_point=None):
+        start_q = self.q if start_q is None else start_q
+        start_point = self.current_point if start_point is None else start_point
+        delta = np.abs(q-start_q)
         resolution = np.where(self.kinematics.rotary, min(2., self.settings.collision_step_deg), self.support.spacing)
-        length = np.linalg.norm(np.asarray(point)-self.current_point)
+        length = np.linalg.norm(np.asarray(point)-start_point)
         count = max(5, int(np.ceil(np.max(delta/resolution)))+1, int(np.ceil(length/self.support.spacing))+1)
         if count > 4096:
             raise PlanningError('MOTION_SAMPLE_LIMIT', 'A deposition move exceeds the motion-sampling budget.', samples=count)
@@ -771,12 +848,13 @@ class Planner:
         fractions = np.linspace(0, 1, count)
         for i in range(0, count, 64):
             self.audit.checkpoint()
-            p, n = self.kinematics.part_poses(self.q+(q-self.q)*fractions[i:i+64, None])
+            p, n = self.kinematics.part_poses(start_q+(q-start_q)*fractions[i:i+64, None])
             points.extend(p); normals.extend(n)
         return np.asarray(points), np.asarray(normals)
 
     def _affine_deposition(self,q):
-        return bool(self.kinematics.analytic_cartesian or self.kinematics.wrist_sequence) and np.array_equal(self.q[3:],q[3:])
+        changed = np.flatnonzero(self.q != q)
+        return all(i in self.kinematics.generic_ik.affine_translation_axes for i in changed)
 
     def _deposit_trace(self, points, normals, thickness, width, affine=False):
         geometry_complete=(self.world.material_geometry is self.support and self.world.has_material_geometry())
@@ -803,7 +881,15 @@ class Planner:
         bed=candidate.pose.frames[self.machine.bed]
         head=candidate.pose.frames[self.machine.tool]
         physical=self._actual_point()
-        q[:3]=transform_points(bed,physical)-head[:3,:3]@np.asarray(self.machine.tcp)
+        if self.kinematics.wrist_sequence:
+            q[:3]=transform_points(bed,physical)-head[:3,:3]@np.asarray(self.machine.tcp)
+        else:
+            normal = bed[:3,:3].T@candidate.pose.up
+            tangent = bed[:3,:3].T@head[:3,:3]@self.kinematics.tool_tangent
+            aligned = self.kinematics.generic_ik.affine_continuation(physical, normal, tangent, q, self.settings)
+            if aligned is None or aligned.position_error > 1e-7:
+                return False
+            q = aligned.pose.q
         if np.any(q<self.kinematics.minimum) or np.any(q>self.kinematics.maximum):return False
         if np.allclose(q,self.q,atol=1e-10,rtol=0):return False
         pose=self.kinematics.forward(q)
@@ -981,6 +1067,34 @@ class Planner:
     def _deposition_candidate_groups(self, point, normal, tangent, rotary, search=None):
         from .quality import held_translation_is_local_optimum, ideal_geometry, pose_quality, candidate_quality
         mode = "planar_fallback" if self._contour_fallback else "rotary" if rotary or self._field_active else "conventional"
+        general_field = (self._field_active and self._curve is None
+                         and not (self.kinematics.wrist_sequence or self.kinematics.analytic_cartesian))
+        if (general_field and self._target_start_normal is not None
+                and (not rotary or self.settings.allow_planar_fallback)):
+            # A short field span must not magnify a prior bounded TCP offset by
+            # steering back to the nominal endpoint mid-extrusion. Translate
+            # by the original part-space edge with the accepted axes held.
+            kin = self.kinematics
+            start_pose = kin.forward(self.q)
+            bed_rotation = start_pose.frames[self.machine.bed][:3, :3]
+            held_normal = bed_rotation.T@start_pose.up
+            offset = self._actual_point()-self.current_point
+            offset_length = float(np.linalg.norm(offset))
+            adjusted = angle(held_normal, self._target_start_normal) > self.settings.orientation_tolerance+1e-6
+            if adjusted or 1e-9 < offset_length <= self.settings.position_tolerance:
+                targets = [point] if offset_length <= 1e-9 else [point+offset, point]
+                for target in targets:
+                    candidate = kin.generic_ik.affine_continuation(target, held_normal, tangent, self.q, self.settings)
+                    if candidate is None or candidate.position_error > 1e-7:
+                        continue
+                    error = angle(held_normal, normal)
+                    degraded = error > self.settings.orientation_tolerance
+                    shift = float(np.linalg.norm(target-point))
+                    if shift > self.settings.position_tolerance:
+                        continue
+                    selected = 'quality_fallback' if degraded else 'planar_fallback' if rotary else mode
+                    yield [replace(candidate, position_error=shift, orientation_error=error,
+                                   degraded=degraded)], selected
         if (self.kinematics.wrist_sequence and self._field_active and self._curve is None
                 and self._target_start_normal is not None
                 and (not rotary or self.settings.allow_planar_fallback)):
@@ -1093,12 +1207,11 @@ class Planner:
                                  candidate.score[1] <= previous_quality[1] + 1e-10 and
                                  candidate.position_error <= 1e-7 and
                                  candidate.orientation_error <= self.settings.orientation_tolerance)
-            if (not candidate.degraded and (ideal_geometry(candidate) or preserves_quality)
+            if (not candidate.degraded and (general_field or ideal_geometry(candidate) or preserves_quality)
                     and self._candidate_direct_interpolation_ok(candidate, point)):
                 yield [candidate],mode
-        # Motion labels cannot outrank the user's geometric/time objectives.
-        # Only use expanded search if the locally optimal motion was rejected
-        # by collision, support or swept-interpolation validation.
+        # The expanded families are still needed when checked interpolation,
+        # collision, or support rejects a local continuation.
         pooled=[(c,mode) for c in narrow]
         pooled.extend((c,mode) for c in self._candidates(point,normal,tangent,rotary,broad=True))
         if rotary and self.settings.allow_planar_fallback:
@@ -1147,7 +1260,11 @@ class Planner:
             constrained=rotary and not self.settings.allow_planar_fallback
             yield from self._normal_clearance_groups(point,normal,tangent,constrained,'quality_fallback',
                       limit=normal_quality_limit(self.settings),minimum=self.settings.orientation_tolerance)
-        else:yield self._optional_numerical_candidates(point,normal,tangent,rotary),mode
+        else:
+            from .deposition_routes import target_candidates
+            yield from target_candidates(self, point, normal, tangent, rotary and not self.settings.allow_planar_fallback,
+                                         deposition=True)
+            yield self._optional_numerical_candidates(point,normal,tangent,rotary),mode
 
     def _print_segment(self, point, normal, tangent, rotary, extrusion, depth, budget):
         if hasattr(self.audit,'record_segment_geometry'):
@@ -1186,8 +1303,14 @@ class Planner:
         forced=budget.pop('forced_options',None)
         groups=([(forced,budget.pop('forced_mode','quality_fallback'))] if forced is not None else
                 self._deposition_candidate_groups(point, normal, tangent, rotary, budget))
+        preferred = budget.pop('preferred_endpoint', None)
+        if preferred is not None:
+            groups = chain([([preferred], 'rotary')], groups)
         for options, selected_mode in groups:
-            for candidate in options:
+            deferred_alignment = []
+            attempts = chain(((candidate, True) for candidate in options),
+                             ((candidate, False) for candidate in deferred_alignment))
+            for candidate, first_attempt in attempts:
                 if deferred_split is not None:
                     if deferred_split_started is None:
                         deferred_split_started=time.monotonic()
@@ -1240,9 +1363,14 @@ class Planner:
                 coarse_length = float(np.linalg.norm(np.diff(trace, axis=0), axis=1).sum())
                 length_ratio = coarse_length/max(expected_length, PATH_POSITION_EPSILON)
                 self.audit.emit("interpolation", "Checked joint interpolation against part-space segment", level="DEBUG", data={"error": error, "length_ratio": length_ratio, "depth": depth, "remaining_work": budget["remaining"]}, math={"q_start": self.q, "q_end": q, "point_start": start_point, "point_end": point, "tolerance": self.settings.chord_tolerance+self.settings.position_tolerance})
-                alignment_key=tuple(np.round(np.r_[start_point,q[3:]],8))
-                if (self.settings.instruction_shortcut_version>=5 and self.kinematics.wrist_sequence
-                        and (length_ratio>1.05 or error>self.settings.chord_tolerance+self.settings.position_tolerance)
+                needs_alignment = length_ratio > 1.05 or error > self.settings.chord_tolerance+self.settings.position_tolerance
+                if first_attempt and len(options) > 1 and needs_alignment:
+                    deferred_alignment.append(candidate)
+                    continue
+                affine_axes = self.kinematics.generic_ik.affine_translation_axes
+                alignment_key = (start_point.tobytes(), tuple(q[j] for j in range(len(q)) if j not in affine_axes))
+                if (self.settings.instruction_shortcut_version>=5 and affine_axes
+                        and needs_alignment
                         and alignment_key not in budget.setdefault('alignment_trials',set())):
                     if self._curve is None:
                         try:self._aligned_support(candidate,start_point,actual_end,source_start_normal,np.asarray(normal))
@@ -1460,10 +1588,17 @@ class Planner:
     def _plan_path(self, chunk, path, mapped, material_area, path_index):
         previous=self._path_support
         if previous is None:self._path_support=self.support.frozen()
-        try:return self._plan_path_impl(chunk,path,mapped,material_area,path_index)
+        try:
+            if path.front is not None:
+                from .deposition_routes import find_raster_route
+                route = find_raster_route(self, chunk, path, mapped)
+                if route is not None:
+                    return self._plan_path_impl(chunk, route.path, route.mapped, material_area, path_index, route)
+                path = replace(path, front=None)
+            return self._plan_path_impl(chunk,path,mapped,material_area,path_index)
         finally:self._path_support=previous
 
-    def _plan_path_impl(self, chunk, path, mapped, material_area, path_index):
+    def _plan_path_impl(self, chunk, path, mapped, material_area, path_index, raster_route=None, orbit=None):
         self._active_chunk=chunk
         self._fallback_anchor = None
         self._fallback_tangent = None
@@ -1569,7 +1704,8 @@ class Planner:
         if (rotary and path.arc is None and self.settings.smoothing and self.settings.intent!='faceted'
                 and mapped.thickness_scales is None
                 and not self.settings.intent_regions and path.extrusion is None and path.widths is None
-                and (self.kinematics.analytic_cartesian or self.kinematics.wrist_sequence)
+                and (self.kinematics.analytic_cartesian or self.kinematics.wrist_sequence
+                     or self.kinematics.generic_ik.single_turn_periods)
                 and np.array_equal(path.points,mapped.points) and np.array_equal(mapped.source_points,path.points)
                 and np.array_equal(scales,np.ones(len(scales)))
                 and np.array_equal(mapped.normals,np.tile([0.,0.,1.],(len(scales),1)))
@@ -1578,13 +1714,28 @@ class Planner:
                               max_chord_error=self.settings.chord_tolerance*.2)
             if fitted is not None:
                 anchors,arc=fitted
+                if not (self.kinematics.analytic_cartesian or self.kinematics.wrist_sequence):
+                    from .circle_path import joint_circle
+                    try:
+                        with self.audit.deadline(self.settings.arrival_time_limit, operation='circle_winding'):
+                            orbit = joint_circle(self, transform_points(chunk.to_part, arc['center']),
+                                                 chunk.to_part[:3, 2], transform_points(chunk.to_part, anchors[0]),
+                                                 arc['direction'], arc['fit_error_mm'])
+                    except PlanningError as exc:
+                        if exc.code != 'SEGMENT_TIME_LIMIT':
+                            raise
+                        self.audit.checkpoint()
+                if orbit is None and not (self.kinematics.analytic_cartesian or self.kinematics.wrist_sequence):
+                    fitted = None
+            if fitted is not None:
                 self.audit.emit('circle_path','Fitted a smooth circular contour within the geometry tolerance',
-                                data=arc,math={'command_fidelity':'fit error + executed arc error <= chord tolerance',
+                                data={**arc, 'orbit_axis':self.machine.axes[orbit.axis].name if orbit else None},
+                                math={'command_fidelity':'fit error + executed arc error <= chord tolerance',
                                 'normal':'constant local Z; identity inverse map and unit volume scale'})
                 compact_path=replace(path,points=anchors,arc=arc)
                 compact_map=replace(mapped,points=anchors,normals=np.tile([0.,0.,1.],(len(anchors),1)),
                                     source_points=anchors,volume_scales=np.ones(len(anchors)))
-                return self._plan_path(chunk,compact_path,compact_map,material_area,path_index)
+                return self._plan_path_impl(chunk,compact_path,compact_map,material_area,path_index,orbit=orbit)
         # Resampling a straight affine path does not add fidelity. Retain every
         # actual corner and limit this proof to stock rigid kinematics, identity
         # geometry/volume, constant local normals and conventional strategy.
@@ -1684,7 +1835,13 @@ class Planner:
 
         self._last_source_tangent = np.asarray(tangent, dtype=float).copy()
         with self.audit.deadline(self.settings.arrival_time_limit, chunk=chunk.id, layer=path.layer, contour=path_index, operation="arrival"):
-            self.travel_to(points[start], normals[start], tangent, bool(strategies[0]), run_lookahead(0))
+            if orbit is not None:
+                first = orbit.candidate(self.kinematics, 0., points[start], normals[start], tangent, self.q)
+                self._commit_arrival(first, orbit.arrival, normals[start])
+            elif raster_route is not None:
+                self._commit_arrival(raster_route.start, raster_route.arrival, normals[start])
+            else:
+                self.travel_to(points[start], normals[start], tangent, bool(strategies[0]), run_lookahead(0))
         for position, index in enumerate(ends):
             i = int(index)
             # This source edge belongs to this prepared contour. A previous
@@ -1748,6 +1905,14 @@ class Planner:
                         from .height_profile import print_height_profile
                         print_height_profile(self,points[i-1],points[i],normals[i-1],normals[i],tangent,
                                              point_rotary,float(amounts[i-1]),physical_heights[i-1:i+1],scales[i-1:i+1],thickness)
+                    elif orbit is not None:
+                        endpoint = orbit.candidate(self.kinematics, i/(len(points)-1), points[i],
+                                                   normals[i], tangent, self.q)
+                        self.print_segment(points[i], normals[i], tangent, point_rotary, float(amounts[i-1]),
+                                           checked_endpoint=endpoint)
+                    elif raster_route is not None:
+                        self.print_segment(points[i], normals[i], tangent, False, float(amounts[i-1]),
+                                           checked_endpoint=raster_route.end)
                     else:
                         self.print_segment(points[i], normals[i], tangent, point_rotary, float(amounts[i-1]))
                 finally:
@@ -1897,6 +2062,20 @@ class Planner:
                 support = section(bed_mesh, -epsilon)
                 if base.is_empty or support.is_empty or not support.buffer(epsilon).covers(base):
                     raise PlanningError("OUTSIDE_BED", "The initial footprint is not supported by the bed geometry at its z=0 build plane", footprint_area=base.area, supported_area=support.area)
+            if self._virtual_substrate is not None:
+                # A worker's virtual bed is the REAL curved parent surface,
+                # transformed from child attachment coordinates into the
+                # original part frame. The physical printer bed and machine
+                # kinematic chain are unchanged. This assumption is allowed
+                # only in an isolated candidate plan, never production output.
+                if not self.plan.preview or chunks is None or len(chunks) != 1 or chunks[0].parent is None:
+                    raise PlanningError('ISOLATION_SCOPE', 'Virtual substrates are limited to one attached preview chunk')
+                self.support.substrates.append(self._virtual_substrate)
+                self.world.assume_solid(self._virtual_substrate, 'virtual-parent-'+chunks[0].id)
+                self.audit.emit('virtual_attachment', 'Isolated machine planner sees the curved parent surface as its substrate',
+                                data={'chunk':chunks[0].id,'parent':chunks[0].parent,
+                                      'attachment_frame':chunks[0].to_part.tolist(),
+                                      'substrate':'actual parent solid; no flattening'})
             if chunks is None:
                 with self.audit.scope(evaluation="decomposition"):
                     chunks = decompose(self.document.mesh, self.settings, self.audit)
@@ -1908,7 +2087,7 @@ class Planner:
             certificate = certify_chunks(chunks, self.document.mesh, self.settings, self.audit)
             from .preparation import classify_chunk
             for chunk in chunks:chunk.classification=classify_chunk(chunk,self.settings)
-            if self.settings.fast_slicing and self.settings.instruction_shortcut_version >= 2 and self.settings.backend == "builtin":
+            if self.settings.instruction_shortcut_version >= 2 and self.settings.backend == "builtin":
                 from .homogeneity import homogeneous_regions
                 from .preparation import classify_chunk
                 for chunk in chunks:
@@ -1936,21 +2115,48 @@ class Planner:
                 self.audit.set_state("chunk_test", {"testing_only": True, "selected": sorted(selected), "assumed_supports": sorted(prerequisites)})
                 self.audit.emit("chunk_test", "Isolated chunk test: prerequisite solids assumed complete; printer export disabled", data={"selected": sorted(selected), "supports": sorted(prerequisites)})
                 chunks = [c for c in chunks if c.id in selected]
-            # Geometry preparation can run concurrently with ordered machine
-            # planning.  Shared material, IK, support, and collision state are
-            # NEVER forked into independent printing workers.  An explicit
-            # geometry preflight still blocks before deposition as requested.
-            streaming = bool(self.settings.parallel_slicing and not self.settings.geometry_preflight)
+            # Independent children can now run the *entire* machine planner
+            # against the exact curved parent substrate in separate workers.
+            # The result is a fixed joint-program candidate; the owner alone
+            # validates actual previously-deposited material and commits it.
+            # A resume keeps its recorded scheduling and geometry hash order.
+            instruction_preplan = bool(self.settings.parallel_slicing
+                                       and self.settings.backend == 'builtin'
+                                       and resume is None and selected_chunks is None
+                                       and any(c.parent and c.substrate is not None for c in chunks))
+            streaming = bool(instruction_preplan or
+                             (self.settings.parallel_slicing and not self.settings.geometry_preflight))
+            physical_meshes = ({name: {'vertices': mesh.vertices, 'faces': mesh.faces}
+                                for name, mesh in self.world.meshes.items()}
+                               if instruction_preplan else None)
             self._parallel_preparer = prepare_parallel(
-                chunks, self.settings, self.audit, certificate, stream=streaming)
+                chunks, self.settings, self.audit, certificate, stream=streaming,
+                machine=self.machine if instruction_preplan else None,
+                document=self.document if instruction_preplan else None,
+                component_meshes=physical_meshes)
+            self._parallel_instruction_mode = bool(
+                self._parallel_preparer is not None and
+                getattr(self._parallel_preparer, 'machine_preplanning', False))
             if streaming:
                 prepared = {}
             else:
                 prepared = self._parallel_preparer
                 self._parallel_preparer = None
             defer_fields=self.settings.instruction_shortcut_version>=5 and not self.settings.geometry_preflight
-            prepared = prepare_remaining([] if defer_fields or self._parallel_preparer else chunks,
-                                         self.settings,self.audit,prepared,resume.source if resume else None)
+            if self.settings.geometry_preflight and self._parallel_instruction_mode:
+                # Respect explicit preflight: root and unassigned chunk paths
+                # are fully prepared before the first real deposition; all
+                # attached worker plans must also finish before any commit.
+                pending_preflight = [c for c in chunks
+                                     if c.id not in self._parallel_preparer.selected]
+                prepared = prepare_remaining(pending_preflight,self.settings,self.audit,
+                                             prepared,resume.source if resume else None)
+                for attached in chunks:
+                    if attached.id in self._parallel_preparer.selected:
+                        self._parallel_preparer.wait_for(attached.id)
+            else:
+                prepared = prepare_remaining([] if defer_fields or self._parallel_preparer else chunks,
+                                             self.settings,self.audit,prepared,resume.source if resume else None)
             material_area = np.pi*(self.machine.filament_diameter/2)**2
             waiting = resume.checkpoint if resume is not None else None
             checkpoints = self.settings.record_state or self.settings.record_replay or waiting is not None
@@ -1973,6 +2179,8 @@ class Planner:
             from .layer_schedule import SiblingScheduler
             def get_paths(chunk):
                 nonlocal prepared
+                if chunk.id in self._prepared_override:
+                    return read_paths(self._prepared_override[chunk.id])
                 if self._parallel_preparer is not None:
                     self._parallel_preparer.drain()
                     if chunk.id in self._parallel_preparer.selected:
@@ -1987,10 +2195,14 @@ class Planner:
                 if self._parallel_preparer is not None:
                     self._parallel_preparer.drain()
                 chunk=task.chunk
-                compact_chunk = bool(self.settings.fast_slicing and self.settings.instruction_shortcut_version >= 3
+                compact_chunk = bool(self.settings.instruction_shortcut_version >= 3
                                      and chunk.homogeneity and not self.plan.preview and task.whole)
+                # Ordinary validated instructions are visible immediately. Only
+                # a *certified and already-written* repeated instruction block
+                # jumps the viewport in one atomic event. Never conceal a
+                # chunk's early layers just because it may later use copying.
                 with self.audit.scope(chunk=chunk.id, chunk_frame=chunk.to_part.tolist(), evaluation="chunk",
-                                      shortcut_chunk=compact_chunk):
+                                      shortcut_chunk=False, certified_shortcut_available=compact_chunk):
                     chunk_start = len(self.plan.instructions)
                     self._bulk_cycles = []
                     if compact_chunk:
@@ -2001,6 +2213,71 @@ class Planner:
                     from .instruction_shortcuts import InstructionShortcuts, PathCursor
                     shortcuts = InstructionShortcuts(self, chunk)
                     cursor = task.cursor
+                    # The worker has already calculated the actual joint
+                    # program against the child's own curved parent surface.
+                    # Read prepared geometry only for the authoritative
+                    # resume hash, then atomically paste if *real* material
+                    # and the new machine transition both pass verification.
+                    if (self._parallel_instruction_mode and task.whole
+                            and waiting is None and self._parallel_preparer is not None
+                            and chunk.id in self._parallel_preparer.selected):
+                        from .isolated_motion import incorporate, MotionReuseDeclined
+                        self._parallel_preparer.wait_for(chunk.id)
+                        prepared_geometry = self._parallel_preparer.results[chunk.id]
+                        archive = self._parallel_preparer.motion_results.get(chunk.id)
+                        if archive is not None:
+                            try:
+                                # A declined speculative candidate is an
+                                # expected conservative fallback, NOT a job
+                                # failure. Keep it outside Audit.scope, whose
+                                # exception handler persists a fatal failure.
+                                self.audit.emit('parallel_motion_check',
+                                    'Checking isolated machine programme against the actual printed support',
+                                    data={'chunk':chunk.id}, level='DEBUG')
+                                command_count, _, last, copied_beads, printed_sources = incorporate(
+                                    self, chunk, archive, prepared_geometry)
+                            except MotionReuseDeclined as exc:
+                                self.audit.emit('parallel_motion_declined',
+                                    'Reusing prepared geometry; isolated motion needs ordered replanning',
+                                    level='WARNING', data={'chunk':chunk.id,
+                                                           'reason':str(exc)})
+                            else:
+                                final_contour = -1
+                                for path_index, (path, mapped) in cursor:
+                                    if checkpoints:
+                                        hash_prepared_path(digest, chunk, path, mapped)
+                                    if (path.layer, path_index) in printed_sources:
+                                        path_count += 1
+                                    final_contour = path_index
+                                path_counts[chunk.id] = path_count
+                                if checkpoints:
+                                    self.audit.emit('resume_checkpoint',
+                                        'Completed committed independent instruction block',
+                                        level='DEBUG', data={
+                                            'version':3,'chunk':chunk.id,
+                                            'contour':final_contour,
+                                            'instructions':len(self.plan.instructions),
+                                            'path_hash':digest.hexdigest(),
+                                            'beads':copied_beads, 'printable_paths':path_count,
+                                            'fallbacks':self.fallback_count,
+                                            'path_blocks':path_blocks,
+                                            'schedule_count':len(scheduler.history),
+                                            'chunk_counts':dict(path_counts),
+                                            'quality_degradation':self.plan.stats.get('quality_degradation')})
+                                self.audit.emit('parallel_machine_applied',
+                                    f'Finished instructions for {chunk.id} replace worker geometry indicators',
+                                    data={'chunk':chunk.id,'instructions':command_count},
+                                    visual={'parallel_preparation':{
+                                        'slot':self._parallel_preparer.chunk_slots[chunk.id],
+                                        'chunk':chunk.id, 'action':'committed'}})
+                                self.audit.emit('chunk_complete',
+                                    f'Committed {chunk.id} from isolated machine instructions',
+                                    data={'chunk':chunk.id,
+                                          'instructions':len(self.plan.instructions),
+                                          'first_instruction':chunk_start,
+                                          'already_indexed':True},
+                                    visual={'instruction':asdict(last)})
+                                continue
                     for path_index, (path, mapped) in cursor:
                         if self._parallel_preparer is not None:
                             self._parallel_preparer.drain(48)
@@ -2083,12 +2360,10 @@ class Planner:
                     if task.final and waiting is None and path_count == 0:
                         raise PlanningError("UNPRINTABLE_THIN_CHUNK", "No deposition paths fit inside a chunk at the selected line width", chunk=chunk.id, bounds=chunk.mesh.bounds)
                     if compact_chunk and waiting is None and len(self.plan.instructions)>chunk_start:
-                        from .instruction_blocks import chunk_blocks
                         self.audit.emit('chunk_complete', f'Completed {chunk.id}; advancing to the next chunk',
                                         data={'chunk': chunk.id, 'instructions': len(self.plan.instructions),
-                                              'first_instruction': chunk_start},
-                                        visual={'instruction_blocks': chunk_blocks(self.plan.instructions, chunk_start, self._bulk_cycles),
-                                                'instruction': asdict(self.plan.instructions[-1])})
+                                              'first_instruction': chunk_start, 'already_indexed': True},
+                                        visual={'instruction': asdict(self.plan.instructions[-1])})
             if waiting is not None:
                 raise PlanningError("RESUME_BOUNDARY_MISSING", "The saved path boundary no longer exists in the regenerated geometry")
             if not any(i.kind == "extrude" for i in self.plan.instructions):

@@ -90,6 +90,21 @@ class ParallelPreview:
         slot, chunk, action = update.get('slot'), update.get('chunk'), update.get('action')
         if not isinstance(slot, int) or slot < 0 or slot >= 128 or not isinstance(chunk, str):
             return
+        if action == 'committed':
+            # The ordinary accepted-orange toolpath now exists in the replay.
+            # Do not leave the old blue/purple geometry-only workers drawn on
+            # top of a fully committed deposition chunk.
+            self.completed.pop(chunk, None)
+            for actor in self.completed_actors.pop(chunk, ()):
+                try:
+                    self.plotter.remove_actor(actor, render=False)
+                except (AttributeError, RuntimeError, ValueError):
+                    pass
+            if slot in self.tracks and self.tracks[slot]['chunk'] == chunk:
+                self._remove_actors(slot)
+                self.tracks.pop(slot, None)
+            self._last_text = None
+            return
         if action == 'start':
             self._remove_actors(slot)
             self.tracks[slot] = self._new_track(chunk)

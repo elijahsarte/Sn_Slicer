@@ -3,8 +3,12 @@
 New code using SciPy circle fitting. This is geometry planning, not a comparison
 metric; the independent simulator still executes only actual joints and E.
 """
+from dataclasses import dataclass
+
 import numpy as np
 from scipy.optimize import least_squares
+
+from .math3d import angle, transform_points, unit
 
 
 def fit_circle(points,tolerance,max_chord_error=None):
@@ -59,3 +63,89 @@ def circle_length(start,end,curve):
     a=np.asarray(start)-curve['center'];b=np.asarray(end)-curve['center']
     angle=np.arctan2(abs(np.dot(curve['normal'],np.cross(a,b))),np.dot(a,b))
     return float(curve['radius']*angle)
+
+
+def _harmonic_bound(errors):
+    """Uniform error bound for a + b*cos(t) + c*sin(t) from four quadrants."""
+    offset = (errors[0]+errors[2])/2
+    cosine = (errors[0]-errors[2])/2
+    sine = (errors[1]-errors[3])/2
+    return np.linalg.norm(offset) + np.linalg.norm(np.column_stack((cosine, sine)), ord=2)
+
+
+@dataclass
+class JointCircle:
+    start: np.ndarray
+    axis: int
+    turn: float
+    arrival: list
+
+    def candidate(self, kin, fraction, point, normal, tangent, current):
+        from .kinematics import Candidate
+        from .quality import pose_quality
+        q = self.start.copy()
+        q[self.axis] += fraction*self.turn
+        pose = kin.forward(q)
+        bed = pose.frames[kin.machine.bed]
+        target = transform_points(bed, point)
+        heading = pose.frames[kin.machine.tool][:3, :3] @ kin.tool_tangent
+        return Candidate(pose, pose_quality(kin, pose, target, current),
+                         float(np.linalg.norm(pose.tip-target)), angle(pose.up, bed[:3, :3]@normal),
+                         angle(heading, bed[:3, :3]@tangent), True)
+
+
+def joint_circle(planner, center, normal, start, direction, fit_error):
+    """Find a full, in-bounds winding of one configured joint about this contour.
+
+    With one affine rotation between rigid constant frames, each Cartesian
+    coordinate, normal and heading is a first harmonic of the joint angle.
+    This bound only proposes the winding. Every actual move still goes through
+    ordinary collision, support, FK interpolation and flow validation.
+    """
+    kin, settings = planner.kinematics, planner.settings
+    if not kin.generic_ik.single_turn_periods:
+        return None
+    radial = start-center
+    side = direction*np.cross(normal, radial)
+    points = center + np.array([radial, side, -radial, -side])
+    tangents = unit([side, -radial, -side, radial])
+    angular_tolerance = 2*np.sin(np.deg2rad(settings.orientation_tolerance)/2)
+    positional_tolerance = min(settings.position_tolerance, settings.chord_tolerance-fit_error)
+    for upright in (True, False):
+        seed = kin.generic_ik.rotary_orientation_continuation(
+            start, normal, tangents[0], planner.q, settings, rotary=True, upright=upright)
+        if seed is None:
+            continue
+        for axis, period in kin.generic_ik.single_turn_periods.items():
+            for turn in (period, -period):
+                planner.audit.checkpoint()
+                initial = seed.pose.q[axis]
+                lower = int(np.ceil((kin.minimum[axis]-min(turn, 0.)-initial)/period))
+                upper = int(np.floor((kin.maximum[axis]-max(turn, 0.)-initial)/period))
+                if lower > upper:
+                    continue
+                nearest = int(np.clip(np.rint((planner.q[axis]-initial)/period), lower, upper))
+                # Equivalent starts can require different ingress motion near a joint limit.
+                for winding in dict.fromkeys((nearest, lower, upper)):
+                    first = seed.pose.q.copy()
+                    first[axis] += winding*period
+                    if min(first[axis],first[axis]+turn) < kin.minimum[axis] or max(first[axis],first[axis]+turn) > kin.maximum[axis]:
+                        continue
+                    q = np.tile(first, (4, 1))
+                    q[:, axis] += turn*np.arange(4)/4
+                    actual, normals = kin.part_poses(q)
+                    if (_harmonic_bound(actual-points) > positional_tolerance
+                            or _harmonic_bound(normals-normal) > angular_tolerance):
+                        break
+                    headings = []
+                    for joints in q:
+                        frames = kin.forward(joints).frames
+                        headings.append(frames[kin.machine.bed][:3,:3].T @ frames[kin.machine.tool][:3,:3] @ kin.tool_tangent)
+                    if _harmonic_bound(np.asarray(headings)-tangents) > angular_tolerance:
+                        break
+                    pose = kin.forward(first)
+                    if planner.world.check_pose(pose, start).clear:
+                        arrival = planner._travel_routes(first, start, normal)
+                        if arrival is not None:
+                            return JointCircle(first, axis, turn, arrival)
+    return None

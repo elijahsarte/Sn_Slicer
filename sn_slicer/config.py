@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from math import ceil
 from pathlib import Path
 from typing import Literal
 
@@ -147,6 +148,7 @@ class Settings(Model):
     line_width: float = Field(default=0.45, gt=0, le=5)
     walls: int = Field(default=2, ge=1, le=20)
     hollow: bool = True
+    hollow_thickness: float | None = Field(default=None, gt=0)
     infill: float = Field(default=0.2, ge=0, le=1)
     solid_layers: int = Field(default=3, ge=0, le=30)
     print_speed: float = Field(default=30, gt=0)
@@ -220,6 +222,42 @@ class Settings(Model):
     instruction_math: bool = False
     log_solver_iterations: bool = False
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+
+    @model_validator(mode="after")
+    def check_hollow_thickness(self):
+        if self.hollow and self.hollow_thickness is not None:
+            minimum = max(2*self.line_width, self.layer_height)
+            if self.hollow_thickness < minimum:
+                raise ValueError(f"Hollow thickness must be at least {minimum:g} mm for these line and layer dimensions")
+        return self
+
+    @property
+    def hollow_wall_thickness(self):
+        return self.hollow_thickness if self.hollow_thickness is not None else 2*self.walls*self.line_width
+
+    @property
+    def hollow_cap_thickness(self):
+        return self.hollow_thickness if self.hollow_thickness is not None else max(1, self.solid_layers)*self.layer_height
+
+    @property
+    def deposition_line_width(self):
+        if not self.hollow or self.hollow_thickness is None:
+            return self.line_width
+        count = self.hollow_thickness/self.line_width
+        if not np.isfinite(count):
+            return self.line_width
+        # Space a whole number of beads across the wall, without exceeding
+        # the profile width or leaving a remainder thinner than one bead.
+        return min(self.line_width, self.hollow_thickness/ceil(count-1e-12))
+
+    @property
+    def perimeter_count(self):
+        if not self.hollow or self.hollow_thickness is None:
+            return self.walls
+        width = self.deposition_line_width
+        if self.hollow_thickness >= 2*self.walls*width:
+            return self.walls
+        return max(1, min(self.walls, int(self.hollow_thickness/(2*width)+1e-12)))
 
 
 def default_machine() -> Machine:

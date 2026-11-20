@@ -4,12 +4,15 @@ import re
 import subprocess
 import tempfile
 import time
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, replace
 from pathlib import Path
 from functools import lru_cache
+from heapq import heappop, heappush
 
 import numpy as np
 from shapely.geometry import LineString
+from shapely.geometry import GeometryCollection
 
 from .audit import PlanningError
 from .geometry import allowed_path, polygons, section
@@ -26,6 +29,9 @@ class PathSegment:
     thickness: float | None = None
     arc: dict | None = None
     widths: np.ndarray | None = None
+    # Signed in-plane direction in which preceding raster rows were deposited.
+    # Only set where this solid row crosses a cavity in the previous section.
+    front: tuple[float, float] | None = None
 
 
 def _lines(g):
@@ -72,11 +78,68 @@ def _layer_copy(paths, layer, z):
                       widths=None if path.widths is None else path.widths.copy())
 
 
+def _closing_row_order(paths, axis, substrate, width, audit):
+    """Advance rows from either rim according to their available contact intervals."""
+    rows = sorted((p for p in paths if p.role == 'solid'),
+                  key=lambda p: p.points[0, axis])
+    stations = [p.points[0, axis] for p in rows]
+    along = 1-axis
+    extents = [tuple(sorted(p.points[[0,-1], along])) for p in rows]
+    contacts = []
+    sides = [[[], []] for _ in rows]
+    for path in rows:
+        line = LineString(path.points[[0,-1], :2])
+        contacts.append([tuple(sorted(np.asarray(piece.coords)[[0,-1], along]))
+                         for piece in _lines(substrate.intersection(line))])
+
+    def gaps(index, side):
+        low, high = extents[index]
+        cursor = low
+        uncovered = []
+        for a, b in sorted(contacts[index]+sides[index][side]):
+            if b < cursor or a > high:
+                continue
+            uncovered.append(max(0., a-cursor))
+            cursor = max(cursor, b)
+        uncovered.append(max(0., high-cursor))
+        return round(max(uncovered), 9), round(sum(uncovered), 9)
+
+    queue, order = [], {}
+    generation = [0]*len(rows)
+    def update(i):
+        score, side = min((gaps(i, s), s) for s in (0, 1))
+        generation[i] += 1
+        heappush(queue, (*score, i, generation[i], side))
+    for i in range(len(rows)):
+        update(i)
+    while queue:
+        audit.checkpoint()
+        _, _, i, version, side = heappop(queue)
+        if generation[i] != version or id(rows[i]) in order:
+            continue
+        path = rows[i]
+        order[id(path)] = len(order)
+        if path.front is not None:
+            sign = 1. if side == 0 else -1.
+            path.front = (sign, 0.) if axis == 0 else (0., sign)
+        left = bisect_left(stations, stations[i]-width-1e-9)
+        right = bisect_right(stations, stations[i]+width+1e-9)
+        lo, hi = extents[i]
+        for j in range(left, right):
+            if (id(rows[j]) in order or abs(stations[i]-stations[j]) < 1e-9
+                    or hi < extents[j][0] or lo > extents[j][1]):
+                continue
+            sides[j][int(stations[i]>stations[j])].append((lo, hi))
+            update(j)
+    return order
+
+
 def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneous=(), control=None,
                        internal_bottom=False, internal_top=False, layer_offset=0, skin_context=None,
                        adaptive_gaps=None):
     """Planar perimeters and clipped alternating infill, in a chunk's local frame."""
-    h, width = settings.layer_height, settings.line_width
+    h, width, walls = settings.layer_height, settings.deposition_line_width, settings.perimeter_count
+    gap_settings = settings if width == settings.line_width else settings.model_copy(update={'line_width': width})
     # Gap coverage is independent of where a section is sampled. Rotation-field
     # domains use top sections but still need narrow attachment ribs deposited
     # before a later full-width perimeter can have actual material underneath.
@@ -102,6 +165,17 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
                 return region.section
         return section_at(_section_height(float(height), certificate))
 
+    @lru_cache(maxsize=3)
+    def shell_at(height):
+        from .hollow import hollow_section
+        outer = sample(height)
+        shell = hollow_section(
+            outer, sample_z=height, bounds=(low, high), section_at=section_at,
+            wall_thickness=settings.hollow_wall_thickness, cap_thickness=settings.hollow_cap_thickness,
+            internal_bottom=internal_bottom, internal_top=internal_top, context_at=context_at,
+            context_bounds=(skin_context.bounds[:, 2] if skin_context is not None else None))
+        return shell, outer.difference(shell)
+
     layer = -1
     while layer+1 < count:
         layer = max(layer+1, control.next_layer if control is not None else 0)
@@ -117,16 +191,15 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
         representative_z = _section_height(float(sample_z), certificate)
         geometry = sample(sample_z)
         source_section_area = float(geometry.area)
+        roof = GeometryCollection()
+        cavity = GeometryCollection()
         if settings.hollow and not geometry.is_empty:
-            from .hollow import hollow_section
-            geometry = hollow_section(
-                geometry, sample_z=sample_z, bounds=(low, high),
-                section_at=section_at,
-                wall_thickness=2*settings.walls*width,
-                cap_thickness=max(1, settings.solid_layers)*h,
-                internal_bottom=internal_bottom, internal_top=internal_top,
-                context_at=context_at,
-                context_bounds=(skin_context.bounds[:, 2] if skin_context is not None else None))
+            geometry, _ = shell_at(float(sample_z))
+            if layer:
+                prior_z = low+(layer-.5)*h if centered_sections else low+layer*h
+                prior_shell, cavity = shell_at(float(prior_z))
+                if not cavity.is_empty:
+                    roof = geometry.intersection(cavity)
         if geometry.is_empty:
             continue
         if homogeneous and settings.instruction_shortcut_version >= 3:
@@ -174,8 +247,8 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
             paths = []
             for poly in polygons(geometry):
                 poly_start=len(paths)
-                intended_solid=poly.difference(poly.buffer(-width*settings.walls,join_style='mitre'))
-                for wall in range(settings.walls):
+                intended_solid=poly.difference(poly.buffer(-width*walls,join_style='mitre'))
+                for wall in range(walls):
                     inset = poly.buffer(-width*(wall+0.5), join_style="mitre")
                     for p in polygons(inset):
                         for ring in [p.exterior, *p.interiors]:
@@ -184,14 +257,14 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
                 # Let infill bond to the inner perimeter. The old positive inset
                 # deliberately left an air seam even for a fully dense layer.
                 modern_fill = settings.fill_layout_version >= 2
-                wall_offset = settings.walls-.05 if modern_fill else settings.walls+.2
+                wall_offset = walls-.05 if modern_fill else walls+.2
                 interior = poly.buffer(-width*wall_offset, join_style="mitre")
                 # A narrow cavity wall is covered by its paired perimeters;
                 # do not generate sub-bead-width zigzags inside it.
                 if interior.is_empty or (settings.hollow and interior.buffer(-width*0.5).is_empty):
                     if settings.adaptive_gap_fill and fill_gaps:
                         from .gap_fill import gap_paths
-                        for xy,widths in gap_paths(poly,paths[poly_start:],settings,audit):
+                        for xy,widths in gap_paths(poly,paths[poly_start:],gap_settings,audit):
                             paths.append(PathSegment(np.c_[xy,np.full(len(xy),z)],layer,'wall',z,widths=widths))
                     continue
                 # Local upper/lower surfaces also receive solid skin on terraces.
@@ -232,7 +305,7 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
                             paths.append(PathSegment(resample(points, settings.segment_length), layer, "solid" if fill == 1 else "infill", z))
                 if settings.adaptive_gap_fill and fill_gaps:
                     from .gap_fill import gap_paths
-                    for xy,widths in gap_paths(intended_solid,paths[poly_start:],settings,audit):
+                    for xy,widths in gap_paths(intended_solid,paths[poly_start:],gap_settings,audit):
                         paths.append(PathSegment(np.c_[xy,np.full(len(xy),z)],layer,'wall',z,widths=widths))
             if key is not None and sum(len(path.points) for path in paths) <= 100_000:
                 neighbor_wkb = tuple(neighbor.wkb for neighbor in neighbors or ())
@@ -243,12 +316,40 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
                    "infill_paths": sum(p.role == "infill" for p in paths), "section_area": geometry.area})
         # Boundaries first, then nearest endpoints within each role. Previously
         # nearby fill interrupted walls, making partial layers look shell-less.
+        # Advance from the rim across a newly closing opening. A nearest-end
+        # choice can jump over intervening rows, removing their side support.
+        front_axis = 1 if parity == 0 else 0
+        advancing = roof.area > PATH_POSITION_EPSILON**2
+        deferred_walls = {}
+        closing_order = {}
+        if advancing:
+            front = (0., 1.) if front_axis == 1 else (1., 0.)
+            reach = thickness*np.tan(np.deg2rad(settings.max_overhang))
+            beyond_rim = cavity.buffer(-reach)
+            for path in paths:
+                line = LineString(path.points[:, :2])
+                if path.role == 'solid' and roof.intersection(line).length > PATH_POSITION_EPSILON:
+                    path.front = front
+                elif path.role == 'wall' and beyond_rim.intersection(line).length > PATH_POSITION_EPSILON:
+                    # A terrace can introduce an interior rim entirely over
+                    # air. Let the filling front reach it before closing it.
+                    # Solid fill ends at the deepest perimeter. Deposit that
+                    # perimeter first, then the shallower exposed boundaries.
+                    deferred_walls[id(path)] = line.distance(geometry.boundary)
+            if deferred_walls:
+                closing_order = _closing_row_order(paths, front_axis, prior_shell.buffer(reach), width, audit)
         while paths:
             if control is not None and control.next_layer > layer:
                 break
-            index = min(range(len(paths)), key=lambda i: (paths[i].role != "wall", 0 if previous is None else np.linalg.norm(paths[i].points[0]-previous), i))
+            index = min(range(len(paths)), key=lambda i: (
+                2 if id(paths[i]) in deferred_walls else int(paths[i].role != "wall"),
+                closing_order.get(id(paths[i]), paths[i].points[0, front_axis])
+                    if advancing and paths[i].role == "solid" else -deferred_walls.get(id(paths[i]), 0.),
+                0 if previous is None else np.linalg.norm(paths[i].points[0]-previous), i))
             path = paths.pop(index)
             path.thickness = min(h, high-(low+layer*h))
+            if path.widths is None and width != settings.line_width:
+                path.widths = np.full(len(path.points)-1, width)
             previous = path.points[-1]
             yield path
 

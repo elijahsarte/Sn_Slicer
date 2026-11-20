@@ -1,8 +1,10 @@
 import json
 
+from pydantic import ValidationError
 from PySide6 import QtCore, QtWidgets as W
 from .config import Settings
 from .machine_profile import active_machine_path
+from .windowing import show_error
 
 
 SLICING_FIELDS = (
@@ -10,6 +12,7 @@ SLICING_FIELDS = (
     "print_speed", "travel_speed", "backend", "intent", "smoothing",
     "parallel_slicing", "fast_slicing",
 )
+PERSISTED_SLICING_FIELDS = (*SLICING_FIELDS, "hollow_thickness")
 
 
 def sidebar_preferences():
@@ -21,7 +24,7 @@ def load_sidebar_settings(preferences):
     saved = json.loads(preferences.value("slicing", "{}", type=str))
     if not isinstance(saved, dict):
         raise ValueError("Expected saved slicing settings")
-    return Settings.model_validate({key: saved[key] for key in SLICING_FIELDS if key in saved})
+    return Settings.model_validate({key: saved[key] for key in PERSISTED_SLICING_FIELDS if key in saved})
 
 
 class SidebarControls(W.QWidget):
@@ -43,8 +46,8 @@ class SidebarControls(W.QWidget):
             label = "Shortcut slicing" if key == "fast_slicing" else key.replace("_", " ").capitalize()
             if key == "hollow":
                 label = "Hollow"
-                w.setToolTip("Build an outer shell and closed top/bottom surfaces with an empty interior. "
-                             "Shell thickness follows the number of walls and line width; infill is ignored while checked.")
+                w.setToolTip("Build a shell around an empty interior. Set a thickness in Settings → Deposition. "
+                             "Automatic thickness uses the walls, line width and solid layers here.")
             self.widgets[key]=w; form.addRow(label,w); signal.connect(lambda *_,k=key:self.changed(k))
         self.sync()
     def rename_machine(self):
@@ -65,11 +68,20 @@ class SidebarControls(W.QWidget):
             w.blockSignals(False)
     def changed(self,key):
         w=self.widgets[key]; value=w.isChecked() if isinstance(w,W.QCheckBox) else w.currentText() if isinstance(w,W.QComboBox) else w.value()
-        data=self.window.settings.model_dump(); data[key]=value; self.window.settings=Settings.model_validate(data); self.window.update_labels()
+        data = self.window.settings.model_dump()
+        data[key] = value
+        try:
+            settings = Settings.model_validate(data)
+        except ValidationError as exc:
+            self.sync()
+            show_error(self, "Invalid slicing setting", exc.errors()[0]["msg"])
+            return
+        self.window.settings = settings
+        self.window.update_labels()
         self.window.plan = None
         self.window.export_button.setEnabled(False)
         self.save()
 
     def save(self):
-        values = self.window.settings.model_dump(include=set(SLICING_FIELDS))
+        values = self.window.settings.model_dump(include=set(PERSISTED_SLICING_FIELDS))
         self.window.save_sidebar_preference("slicing", values)

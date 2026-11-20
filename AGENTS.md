@@ -13,6 +13,10 @@
   cannot print a model. Distinguish geometry, IK, collision, material support and
   bounded-search failures; never bypass those checks to obtain a complete job.
 - Preserve original runs. Put investigations and reproduced runs in `artifacts`.
+- When resuming slicing work, check `runs` and the investigation directories
+  under `artifacts` for the latest run status, exported jobs and validation
+  reports. A run may have finished between chats. Continue from its verified
+  outcome or recoverable checkpoint before launching a duplicate.
 
 - Core algorithms, speedups, caches and mathematical shortcuts must support arbitrary
   machine topologies: any axis count/order, user-defined translation/rotation

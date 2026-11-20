@@ -17,9 +17,9 @@ def test_single_file_contains_model_material_all_evaluations_and_pending_failure
     audit.set_state("large_array", large)
     audit.set_state("same_array_again", large)
     machine = default_machine()
-    # Exercise the general iterative solver here; the exact stock-chain solver
-    # correctly has no iterations to record.
-    machine.axes[0].transforms[0].vector = ("q+0", "0", "0")
+    # A genuinely nonlinear displacement requires numerical solver evaluations.
+    # An affine expression such as q+0 can be solved exactly with no iterations.
+    machine.axes[0].transforms[0].vector = ("q+0.00001*q*q", "0", "0")
     planner = Planner(Document(mesh, "self-contained", "test", np.zeros(3)), machine, settings, audit)
     plan = planner.run()
     with pytest.raises(PlanningError):

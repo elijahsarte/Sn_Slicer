@@ -34,7 +34,7 @@ class SettingsDialog(ResponsiveDialog):
         tabs.setMinimumSize(0, 0); tabs.setUsesScrollButtons(True)
         layout.addWidget(tabs, 1)
         groups = {
-            "Deposition": ["layer_height", "line_width", "walls", "hollow", "infill", "solid_layers", "print_speed", "travel_speed", "segment_length", "chord_tolerance", "retraction", "travel_lift", "intent", "smoothing", "smoothing_length", "adaptive_gap_fill", "gap_min_width_ratio"],
+            "Deposition": ["layer_height", "line_width", "walls", "hollow", "hollow_thickness", "infill", "solid_layers", "print_speed", "travel_speed", "segment_length", "chord_tolerance", "retraction", "travel_lift", "intent", "smoothing", "smoothing_length", "adaptive_gap_fill", "gap_min_width_ratio"],
             "Geometry and routing": ["field_enabled", "field_smoothing", "field_multiplier", "field_initial_smoothing", "field_angle", "field_max_cells", "field_meshing_time_limit", "field_max_steiner_points", "max_overhang", "max_bridge_span", "support_spacing", "chunking", "max_chunk_depth", "minimum_chunk_volume", "fast_slicing", "parallel_slicing", "parallel_workers", "geometry_preflight", "position_tolerance", "orientation_tolerance", "ik_evaluations", "ik_seeds", "route_samples", "segment_work_limit", "segment_time_limit", "arrival_time_limit", "allow_planar_fallback", "collision_step_mm", "collision_step_deg"],
             "Conventional engine": ["backend", "slicer_executable", "slicer_profile", "external_timeout"],
             "Access and posture": ['interleave_siblings','schedule_lookahead_layers','schedule_pose_samples',
@@ -49,7 +49,15 @@ class SettingsDialog(ResponsiveDialog):
             form.setRowWrapPolicy(W.QFormLayout.RowWrapPolicy.WrapLongRows)
             for name in names:
                 value = getattr(settings, name)
-                if name in enums:
+                if name == "hollow_thickness":
+                    widget = W.QDoubleSpinBox()
+                    widget.setRange(0., 1_000_000.)
+                    widget.setDecimals(4)
+                    widget.setSingleStep(.1)
+                    widget.setSuffix(" mm")
+                    widget.setSpecialValueText("Automatic")
+                    widget.setValue(value or 0.)
+                elif name in enums:
                     widget = W.QComboBox(); widget.addItems(enums[name]); widget.setCurrentText(value)
                 elif isinstance(value, bool):
                     widget = W.QCheckBox(); widget.setChecked(value)
@@ -72,6 +80,8 @@ class SettingsDialog(ResponsiveDialog):
                     label = "Hollow"
                     widget.setToolTip("Carve out the inner volume in the generated geometry. "
                                       "Keep exterior walls and closed surface skins; infill is ignored.")
+                if name == "hollow_thickness":
+                    widget.setToolTip("Set the wall and cap thickness in millimetres. Automatic uses Walls and Line width for the sides and Solid layers for the caps. The minimum is two line widths or one layer height, whichever is larger.")
                 if name == "instruction_math":
                     widget.setToolTip("Record equations, inputs and evaluated results for every emitted instruction. Select an instruction in the log to read them.")
                 if name == 'orientation_tolerance':
@@ -127,6 +137,7 @@ class SettingsDialog(ResponsiveDialog):
             data = dict(self.original_settings)
             for name, w in self.widgets.items():
                 data[name] = w.isChecked() if isinstance(w, W.QCheckBox) else w.currentText() if isinstance(w, W.QComboBox) else w.value() if isinstance(w, (W.QSpinBox, W.QDoubleSpinBox)) else w.text()
+            data["hollow_thickness"] = data["hollow_thickness"] or None
             data["intent_regions"] = json.loads(self.regions.toPlainText())
             self.result_settings = Settings.model_validate(data)
             self.accept()

@@ -397,6 +397,9 @@ def try_block(shortcuts,current,cursor):
         # Retain the final epsilon-offset/partial layer exactly as ordinary
         # slicing commands it. All other included slabs lie within the proof.
         last=min(last,int(np.ceil((high-low)/h))-2)
+        if p.settings.hollow:
+            first=max(first,original.first_layer)
+            last=min(last,original.last_layer)
         if first==current[1][0].layer and original.first_layer not in shortcuts.affine_attempted:
             region=copy.copy(original);region.first_layer=first;region.last_layer=last
             region.source_record=original.record();shortcuts.affine_attempted.add(original.first_layer)

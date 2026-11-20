@@ -60,9 +60,9 @@ def test_gap_fill_improves_real_saved_instruction_reconstruction(tmp_path):
     assert metrics[1]>=.98
 
 
-def test_gap_fill_does_not_fill_an_intentionally_hollow_interior(tmp_path):
+def test_gap_fill_respects_zero_infill_and_zero_skins(tmp_path):
     mesh=trimesh.creation.box([8.,8.,.4]);mesh.apply_translation([0,0,.2])
-    settings=options(adaptive_gap_fill=True);settings.infill=0
+    settings=options(adaptive_gap_fill=True,hollow=False);settings.infill=0
     audit=Audit(settings,tmp_path)
     try:paths=list(conventional_paths(mesh,settings,audit,centered_sections=True))
     finally:audit.close()
@@ -110,6 +110,29 @@ def test_invalid_variable_width_is_rejected_before_motion(tmp_path):
         assert failure.value.code=='INVALID_PATH_WIDTHS'
         assert not planner.plan.instructions
     finally:audit.close()
+
+
+def test_failed_buffer_union_recovers_with_continuous_clearance(tmp_path, monkeypatch):
+    from shapely.errors import GEOSException
+    settings = options(adaptive_gap_fill=True)
+    target = box(-3., -.4, 3., .4)
+    previous = PathSegment(np.array([[-2.9,-.26,.4],[0.,-.26,.4],[2.9,-.26,.4]]), 0, 'wall', .4)
+    line = LineString(previous.points[:, :2])
+    def failed_overlay(_):
+        raise GEOSException('test overlay failure')
+    monkeypatch.setattr('sn_slicer.gap_fill.unary_union', failed_overlay)
+    audit = Audit(settings, tmp_path)
+    try:
+        paths = gap_paths(target, [previous], settings, audit)
+    finally:
+        audit.close()
+    assert paths
+    for points, widths in paths:
+        for a, b, width in zip(points, points[1:], widths):
+            edge = LineString([a,b])
+            assert target.covers(edge)
+            assert edge.distance(target.boundary) >= width/2-1e-9
+            assert edge.distance(line) >= (width+settings.line_width)/2-1e-9
 
 
 def test_tiny_tolerance_is_rejected_before_raster_integer_overflow(tmp_path):

@@ -1,8 +1,35 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2026-11-17.78"
+ALGORITHM_REVISION = "2026-11-20.93"
 ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES.md"
 ALGORITHM_CHANGES = (
+    "preplan-complete-child-joint-program-in-isolated-worker-against-original-curved-parent-surface",
+    "reconnect-actual-bed-and-nozzle-pose-with-checked-route-before-pasting-saved-instructions",
+    "transactionally-verify-full-isolated-motion-against-real-deposited-material-without-re-solving-ik",
+    "atomically-commit-parallel-instruction-and-material-batches-before-replay-progress-jump",
+    "conserve-tested-20261119-branch-fragment-with-micrometre-roundoff-bound",
+    "decouple-certified-homogeneous-instruction-reuse-from-preview-fast-switch",
+    "render-homogeneous-instruction-block-only-after-physical-material-and-program-commit",
+    "defer-only-reorientation-without-skipping-endpoint-diagnostics-in-the-direct-pass",
+    "try-physically-checked-general-field-continuation-before-remote-pose-ranking",
+    "prefer-checked-fixed-tcp-and-direct-deposition-before-using-proposed-reorientation-routes",
+    "distribute-explicit-shell-thickness-over-whole-bead-widths-and-preserve-lateral-flow",
+    "restore-the-recorded-partial-parent-layer-order-before-rebuilding-its-journaled-material",
+    "configurable-millimetre-hollow-wall-and-cap-thickness-with-automatic-defaults",
+    "retain-bounded-executed-tcp-offsets-on-short-field-spans-using-certified-affine-translation",
+    "reuse-immutable-exact-joint-transforms-in-full-forward-kinematics-and-the-jacobian",
+    "preserve-wall-bearing-footprints-in-both-cap-depth-neighbor-sections",
+    "build-floating-perimeters-from-the-fill-facing-ring-toward-the-void",
+    "grow-split-terrace-closures-from-either-rim-using-projected-contact-intervals",
+    "derive-continuous-full-circle-joint-windings-from-the-configured-transform-graph",
+    "bound-transverse-section-rotation-about-the-executed-tcp",
+    "recover-buffer-overlay-failures-with-elementary-capsules-and-source-clearance-verification",
+    "defer-floating-inner-rims-until-the-neighboring-closure-front-has-advanced",
+    "try-upright-bed-only-tangent-continuation-using-configured-axis-dependencies",
+    "continuous-transverse-deposition-routes-and-ordered-rim-advance-for-hollow-closures",
+    "sample-part-space-normal-and-heading-families-with-generic-component-chain-inverse-kinematics",
+    "restrict-hollow-instruction-reuse-to-cap-neighbors-inside-certified-slab",
+    "validated-affine-arrivals-and-material-registration-from-configured-axis-expressions",
     "hollow-as-explicit-section-cavity-preserving-closed-top-bottom-and-original-outline",
     "lossless-single-block-compression-of-independent-messagepack-events-without-per-event-deflate-overhead",
     "restore-from-nearest-exact-instruction-checkpoint-and-verify-only-unmatched-path-suffix",

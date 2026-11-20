@@ -39,7 +39,7 @@ def test_circle_fits_bound_polygon_edges_not_just_vertices():
 def test_actual_rotary_motion_keeps_circle_and_extrusion_on_subdivision(tmp_path,offset):
     mesh=trimesh.creation.cylinder(radius=3,height=.4,sections=128)
     mesh.apply_translation([*offset,.2])
-    settings=Settings(layer_height=.4,line_width=.5,walls=1,infill=0,solid_layers=0,
+    settings=Settings(layer_height=.4,line_width=.5,walls=1,hollow=False,infill=0,solid_layers=0,
                       segment_length=.8,record_state=False,visual_enabled=False,record_replay=False,
                       chord_tolerance=.04,allow_planar_fallback=False,instruction_math=True)
     events=[];audit=Audit(settings,tmp_path,events.append)

@@ -49,7 +49,7 @@ def test_independent_simulation_executes_bed_rotation_and_filament_debt(tmp_path
 
 
 def test_solid_cube_fills_wall_seams_and_layer_interiors(tmp_path):
-    settings = Settings(layer_height=.4, walls=2, solid_layers=0, infill=1, record_state=False,
+    settings = Settings(layer_height=.4, walls=2, hollow=False, solid_layers=0, infill=1, record_state=False,
                         visual_enabled=False, record_replay=False)
     mesh = trimesh.creation.box([4,4,1.6]); mesh.apply_translation([0,0,.8])
     audit = Audit(settings,tmp_path)

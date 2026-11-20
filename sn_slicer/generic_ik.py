@@ -31,7 +31,6 @@ class GenericIK:
         self.kin = kin
         self.machine = kin.machine
         self.count = len(self.machine.axes)
-        self.operations = kin.compiled
         self._components = kin.components
         self._axis_by_component = {name: [] for name in self._components}
         for i, axis in enumerate(self.machine.axes):
@@ -53,6 +52,7 @@ class GenericIK:
                 self._constant_axis[i] = self._axis_matrix(i, axis.home)
         self._plans = {False: self._make_plan(False), True: self._make_plan(True)}
         self.affine_translation_axes = self._translation_axes()
+        self.single_turn_periods = self._single_turn_periods()
 
     @staticmethod
     def _affine_expression(source):
@@ -122,6 +122,38 @@ class GenericIK:
                 proven.append(i)
         return frozenset(proven)
 
+    def _single_turn_periods(self):
+        """Joint periods whose relative motion is exactly one rigid rotation."""
+        def ancestors(endpoint):
+            names = set()
+            while endpoint != 'world':
+                names.add(endpoint)
+                endpoint = self._components[endpoint].parent
+            return names
+
+        exclusive = ancestors(self.machine.bed) ^ ancestors(self.machine.tool)
+        periods = {}
+        for i, axis in enumerate(self.machine.axes):
+            if axis.component not in exclusive:
+                continue
+            slopes = []
+            for operation in axis.transforms:
+                vector = [self._affine_expression(expr) for expr in operation.vector]
+                if any(v is None or v[0] != 0. for v in vector):
+                    break
+                if operation.kind == 'rotate':
+                    angle = self._affine_expression(operation.amount)
+                    if angle is None:
+                        break
+                    if angle[0]:
+                        slopes.append(angle[0])
+            else:
+                if len(slopes) == 1:
+                    period = 360./abs(slopes[0])
+                    if period <= self.kin.maximum[i] - self.kin.minimum[i]:
+                        periods[i] = period
+        return periods
+
     def affine_continuation(self, point, normal, tangent, current, settings,
                             rotary=False, world=False):
         """Solve *only* certified linear translations with all rotations held.
@@ -190,7 +222,7 @@ class GenericIK:
                          position_error, orientation_error, tangent_error, bool(rotary))
 
     def rotary_orientation_continuation(self, point, normal, tangent, current,
-                                        settings, world=False):
+                                        settings, world=False, rotary=True, upright=False):
         """Locally align rotary orientation on *any* declared moving chains.
 
         The derivative comes from the configured transform graph, never from
@@ -204,25 +236,37 @@ class GenericIK:
         from .math3d import angle
         active = self._plans[bool(world)][1]
         rotations = [int(i) for i in active if i not in self.affine_translation_axes]
+        q = np.asarray(current, dtype=float).copy()
+        if upright:
+            # Hold the actual tool ancestry fixed while aligning the bed. The
+            # configured home tool orientation is another seed if it is upright.
+            # Shared ancestors may not move in this particular family.
+            tool_axes = set(self._plans[True][1])
+            if angle(self.kin.forward(q).up, [0., 0., 1.]) > 1e-5:
+                tool_rotations = [i for i in rotations if i in tool_axes]
+                q[tool_rotations] = self.kin.home[tool_rotations]
+            if angle(self.kin.forward(q).up, [0., 0., 1.]) > 1e-5:
+                return None
+            rotations = [i for i in rotations if i not in tool_axes]
         if not rotations or not any(i in self.affine_translation_axes for i in active):
             return None
-        q = np.asarray(current, dtype=float).copy()
         point = np.asarray(point, dtype=float)
         normal = np.asarray(normal, dtype=float)
         tangent = np.asarray(tangent, dtype=float)
         # Small angular target for contour fidelity, but never relax the
         # user-requested orientation tolerance to get a 'fast' result.
-        target_angle = min(float(settings.orientation_tolerance), .1)
+        target_angle = min(float(settings.orientation_tolerance), 1e-5 if upright else .1)
+        components = slice(3, 9 if rotary else 6)
         for step in range(16):
             residual, jacobian, geometry = self.calculate(
-                q, point, normal, tangent, current, rotary=True,
+                q, point, normal, tangent, current, rotary=rotary,
                 world=world, derivatives=True)
             normal_error = angle(geometry['tool_up_world'], geometry['normal_world'])
-            tangent_error = angle(geometry['tool_tangent_world'], geometry['tangent_world'])
+            tangent_error = angle(geometry['tool_tangent_world'], geometry['tangent_world']) if rotary else 0.
             if max(normal_error, tangent_error) <= target_angle:
                 break
-            orientation = residual[3:9]
-            linear = jacobian[3:9, rotations]
+            orientation = residual[components]
+            linear = jacobian[components, rotations]
             if not (np.isfinite(orientation).all() and np.isfinite(linear).all()):
                 return None
             correction = np.linalg.lstsq(linear, -orientation, rcond=1e-10)[0]
@@ -238,9 +282,9 @@ class GenericIK:
                 if np.array_equal(trial, q):
                     continue
                 trial_residual, _, _ = self.calculate(
-                    trial, point, normal, tangent, current, rotary=True,
+                    trial, point, normal, tangent, current, rotary=rotary,
                     world=world, derivatives=False)
-                trial_orientation = trial_residual[3:9]
+                trial_orientation = trial_residual[components]
                 if (np.isfinite(trial_orientation).all() and
                         float(trial_orientation @ trial_orientation) < old_cost-1e-12):
                     q = trial
@@ -248,8 +292,13 @@ class GenericIK:
                     break
             if not progressed:
                 break
-        return self.affine_continuation(point, normal, tangent, q, settings,
-                                         rotary=True, world=world)
+        result = self.affine_continuation(point, normal, tangent, q, settings, rotary=rotary, world=world)
+        if result is not None:
+            from .math3d import transform_points
+            from .quality import pose_quality
+            target = point if world else transform_points(result.pose.frames[self.machine.bed], point)
+            result.score = pose_quality(self.kin, result.pose, target, current)
+        return result
 
     def _make_plan(self, world):
         names = set()
@@ -278,24 +327,12 @@ class GenericIK:
     def _axis_matrix(self, i, value):
         if i in self._constant_axis:
             return self._constant_axis[i]
-        axis = self.machine.axes[i]
+        pieces = self.kin.operations_at(i, value)
+        if len(pieces) == 1:
+            return pieces[0]
         matrix = np.eye(4)
-        for operation_index, (transform, vectors, amount) in enumerate(self.operations[i]):
-            try:
-                vector = [func(value) for func in vectors]
-                if transform.kind == 'rotate' and not any(vector):
-                    from .audit import PlanningError
-                    raise PlanningError('ROTATION_AXIS_ZERO',
-                        f'Axis {axis.name}, operation {operation_index+1}: rotation around nothing is not permitted.',
-                        axis=axis.name, operation=operation_index+1, q=float(value))
-                piece = translation(vector) if transform.kind == 'translate' else rotation(vector, amount(value), transform.origin)
-                matrix = matrix @ piece
-            except (ValueError, OverflowError, ZeroDivisionError) as exc:
-                from .audit import PlanningError
-                raise PlanningError('TRANSFORM_DOMAIN',
-                    f'Axis {axis.name}, operation {operation_index+1}, q={value:g}: {exc}',
-                    axis=axis.name, component=axis.component,
-                    operation=transform.model_dump(), q=float(value)) from exc
+        for piece in pieces:
+            matrix = matrix @ piece
         return matrix
 
     def _axis_with_derivative(self, i, value, minimum, maximum):

@@ -1,8 +1,8 @@
 """Cross-sectional construction of an enclosed hollow shell.
 
-For a solid S with planar section A(z), the removed core is the XY inset of
-A(z) intersected with the material present above and below the cap depth:
-C(z) = erode_xy(A(z), t_wall) ∩ A(z-t_cap) ∩ A(z+t_cap).
+For a solid S with planar section A(z), each of the three cap samples must
+contain the entire wall clearance around a removed point:
+C(z) = intersection(erode_xy(A(u), t_wall) for u in [z-t_cap, z, z+t_cap]).
 The printed section is H(z) = A(z) minus C(z).  We use set operations rather than
 turning off infill, so the void is an actual hole in the generated path domain;
 existing internal holes and nonconvex contours are preserved.  This is an
@@ -45,7 +45,17 @@ def hollow_section(outer, *, sample_z, bounds, section_at, wall_thickness,
             return GeometryCollection()
         return section_at(max(low+1e-7, min(high-1e-7, height)))
 
-    cavity = inset.intersection(neighbor(-1)).intersection(neighbor(+1))
+    others = [neighbor(-1), neighbor(+1)]
+    cavity = inset.intersection(others[0]).intersection(others[1])
+    for adjacent in others:
+        if cavity.is_empty:
+            return outer
+        # Preserve the footprint of a narrowing or widening wall through its
+        # junction. An un-eroded cap sample can leave a wall sitting on air.
+        if not adjacent.equals(outer):
+            clearance = adjacent.buffer(-wall_thickness, join_style='mitre')
+            if not clearance.covers(cavity):
+                cavity = cavity.intersection(clearance)
     if cavity.is_empty:
         return outer
     return outer.difference(cavity)
