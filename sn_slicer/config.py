@@ -141,7 +141,7 @@ class IntentRegion(Model):
 
 class Settings(Model):
     fast_slicing: bool = True
-    layer_section_version: Literal[1, 2] = 2
+    layer_section_version: Literal[1, 2, 3] = 3
     instruction_shortcut_version: Literal[1, 2, 3, 4, 5, 6] = 6
     allow_fatal_configurations: bool = False
     layer_height: float = Field(default=0.4, gt=0, le=5)

@@ -9,6 +9,7 @@ would produce the same job. Only built-in geometry preparation is admitted.
 from __future__ import annotations
 
 import contextlib
+import copy
 import io
 import json
 import multiprocessing as mp
@@ -418,8 +419,18 @@ class _WorkerAudit:
             self.context = old
 
 
+def _worker_geometry(payload, mesh_fields):
+    """Preserve the mesh data and metadata without serializing native caches."""
+    result = copy.copy(payload)
+    for name in mesh_fields:
+        mesh = getattr(payload, name, None)
+        if isinstance(mesh, trimesh.Trimesh):
+            setattr(result, name, mesh.copy(include_cache=False, include_visual=False))
+    return result
+
+
 def _pooled_worker(jobs, connection, settings, stop, resume, directory,
-                   document=None, machine=None, component_meshes=None):
+                   document=None, machine=None, component_meshes=None, ordered_motion=None):
     """Persistent geometry worker; one assigned chunk at a time.
 
     No solver, machine or global occupancy objects enter this process. A
@@ -446,14 +457,25 @@ def _pooled_worker(jobs, connection, settings, stop, resume, directory,
                                      str(exc), traceback.format_exc(),
                                      getattr(exc, "details", {})))
                 return
+            # A completed .snpaths is executable input for the ordered
+            # planner EVEN IF this worker has not yet finished speculative
+            # isolated machine planning. Do not hold the parent-dependent
+            # slicing thread hostage to a long branch IK search.
+            connection.send(('geometry_done', chunk.id))
             if machine is not None and document is not None and chunk.parent is not None:
                 # Geometry has finished. The same independent worker now
                 # calculates a full valid joint programme against the child's
                 # real curved attachment substrate, not merely path samples.
                 try:
                     from .isolated_motion import preplan_chunk, MotionReuseDeclined
+                    def motion_checkpoint():
+                        audit.checkpoint()
+                        if ordered_motion is not None and ordered_motion[chunk.id].is_set():
+                            raise MotionReuseDeclined('The ordered planner already took this chunk')
+
+                    motion_checkpoint()
                     motion = preplan_chunk(chunk, target, document, machine, settings,
-                                           component_meshes, directory, audit.checkpoint)
+                                           component_meshes, directory, motion_checkpoint)
                     connection.send(('motion_done', chunk.id, str(motion)))
                 except (Cancelled, KeyboardInterrupt, SystemExit):
                     raise
@@ -482,17 +504,23 @@ class ParallelPreparation:
     remain exclusively on the sequential planner thread.
     """
 
-    def __init__(self, chunks, settings, audit, *, document=None, machine=None, component_meshes=None):
+    def __init__(self, chunks, settings, audit, *, document=None, machine=None,
+                 component_meshes=None, cache=None, recovered=None):
         self.chunks = list(chunks)
         self.settings, self.audit = settings, audit
         self.machine_preplanning = document is not None and machine is not None
+        self._spawn = mp.get_context('spawn')
+        self._ordered_motion = ({c.id: self._spawn.Event() for c in self.chunks}
+                                if self.machine_preplanning else None)
         self.document, self.machine, self.component_meshes = document, machine, component_meshes
         self.motion_results = {}
         self.motion_unavailable = {}
         self.chunk_slots = {}
         self.selected = frozenset(c.id for c in chunks)
-        self.results = {}
-        self._published = set()
+        self._cache = cache
+        self._recovered = dict(recovered or {})
+        self.results = dict(self._recovered)
+        self._published = set(self._recovered)
         self._layers = {c.id: [] for c in chunks}
         # Diagnostic output is best-effort. Completion and layer publication
         # must never block behind a GUI/SQLite consumer busy routing a contour.
@@ -527,19 +555,22 @@ class ParallelPreparation:
         return cloud.tolist()
 
     def _produce(self):
-        ctx = mp.get_context("spawn")
+        ctx = self._spawn
         stop, resume = ctx.Event(), ctx.Event()
         resume.set()
-        pending = iter(self.chunks)
+        pending_chunks = [c for c in self.chunks if c.id not in self._recovered]
+        pending = iter(pending_chunks)
         workers = {}
         try:
-            for slot in range(min(int(self.settings.parallel_workers), len(self.chunks))):
+            document = _worker_geometry(self.document, ('mesh',)) if self.document is not None else None
+            for slot in range(min(int(self.settings.parallel_workers), len(pending_chunks))):
                 parent_events, child_events = ctx.Pipe(duplex=False)
                 jobs = ctx.Queue(maxsize=1)
                 process = ctx.Process(target=_pooled_worker,
                                       args=(jobs, child_events, self.settings, stop, resume,
-                                            str(self.audit.directory), self.document,
-                                            self.machine, self.component_meshes), daemon=True)
+                                            str(self.audit.directory), document,
+                                            self.machine, self.component_meshes,
+                                            self._ordered_motion), daemon=True)
                 try:
                     process.start()
                 except BaseException:
@@ -557,12 +588,19 @@ class ParallelPreparation:
                 if chunk is None:
                     worker["active"] = None
                     return False
-                target = self.audit.directory / (chunk.id + ".snpaths")
-                worker["active"] = (chunk, target)
+                directory = (self.audit.directory / 'prepared'
+                             if self._cache is not None else self.audit.directory)
+                target = directory / (chunk.id + ".snpaths")
                 self.chunk_slots[chunk.id] = worker['slot']
                 # A per-worker single-job queue keeps the IPC feeder from
                 # blocking the coordinator while serializing a large mesh.
-                worker["jobs"].put_nowait((chunk, str(target)))
+                task = _worker_geometry(chunk, ('mesh', 'part_mesh', 'substrate', 'skin_context'))
+                key = None
+                if self._cache is not None:
+                    task.homogeneity = tuple(copy.copy(region) for region in chunk.homogeneity)
+                    key = self._cache.key(task)
+                worker["active"] = (chunk, target, key)
+                worker["jobs"].put_nowait((task, str(target)))
                 self._enqueue(("start", chunk.id, worker["slot"],
                                self._source_preview(chunk)))
                 return True
@@ -585,7 +623,7 @@ class ParallelPreparation:
                     if worker["active"] is None:
                         continue
                     process = worker["process"]
-                    chunk, target = worker["active"]
+                    chunk, target, key = worker["active"]
                     for _ in range(32):
                         if not pipe.poll():
                             break
@@ -604,6 +642,14 @@ class ParallelPreparation:
                         elif message[0] == "layer":
                             self._enqueue(("layer", chunk.id, worker["slot"],
                                            message[1], Path(message[2])))
+                        elif message[0] == 'geometry_done':
+                            if message[1] != chunk.id or not target.is_file():
+                                raise PlanningError('CHUNK_WORKER_OUTPUT',
+                                    'Worker announced missing prepared geometry', chunk=chunk.id)
+                            if self._cache is not None:
+                                self._cache.record(chunk, target, key=key)
+                            self.results[chunk.id] = target
+                            self._enqueue(('geometry_done', chunk.id, worker['slot'], target))
                         elif message[0] == 'motion_done':
                             if message[1] != chunk.id or not Path(message[2]).is_file():
                                 raise PlanningError('CHUNK_WORKER_OUTPUT',
@@ -708,12 +754,19 @@ class ParallelPreparation:
                                                                  'action': 'progress',
                                                                  'layer': layer,
                                                                  'layers': len(self._layers[chunk])}})
+            elif kind == 'geometry_done':
+                _, chunk, slot, path = message
+                self._published.add(chunk)
+                self.audit.set_state('prepared_chunks', {k: str(v) for k,v in self.results.items()})
+                self.audit.emit('parallel_geometry_ready',
+                                'Complete mapped geometry is ready independently of unfinished IK work',
+                                data={'chunk': chunk, 'slot': slot, 'path': str(path)})
             elif kind == 'motion_done':
                 _, chunk, slot, _ = message
                 self.audit.emit('parallel_machine_ready',
                     'Complete isolated printer instructions calculated against the real curved parent substrate',
                     data={'chunk':chunk,'slot':slot,'phase':'isolated_machine_prevalidated',
-                          'final_actual_material_check_pending':True},
+                          'printed_parent_attachment_match_pending':True,'per_instruction_insertion_revalidation':False},
                     visual={'parallel_preparation':{'slot':slot,'chunk':chunk,'action':'stage',
                                                     'stage':'machine instructions ready'}})
             elif kind == 'motion_unavailable':
@@ -751,6 +804,9 @@ class ParallelPreparation:
         """
         if chunk_id not in self.selected:
             raise KeyError(chunk_id)
+        if chunk_id in self._recovered:
+            yield from read_paths(self._recovered[chunk_id])
+            return
         index = 0
         while True:
             self.drain(256)
@@ -769,6 +825,11 @@ class ParallelPreparation:
                                     chunk=chunk_id)
             self._finished.wait(.03)
 
+    def use_ordered_motion(self, chunk_id):
+        """Release a worker from redundant motion calculations for this chunk."""
+        if self._ordered_motion is not None:
+            self._ordered_motion[chunk_id].set()
+
     def wait_for(self, chunk_id):
         if chunk_id not in self.selected:
             raise KeyError(chunk_id)
@@ -784,6 +845,10 @@ class ParallelPreparation:
         self.drain()
         return self.results[chunk_id]
 
+    @property
+    def running(self):
+        return not self._finished.is_set()
+
     def close(self):
         self._stopping.set()
         self._thread.join(timeout=5)
@@ -794,7 +859,8 @@ class ParallelPreparation:
 
 
 def prepare_parallel(chunks, settings, audit, report, *, stream=False,
-                     document=None, machine=None, component_meshes=None):
+                     document=None, machine=None, component_meshes=None,
+                     resume_source=None):
     """Prepare independent paths concurrently, or stream them to the planner.
 
     stream=False retains the old all-prepared return contract for callers that
@@ -808,7 +874,9 @@ def prepare_parallel(chunks, settings, audit, report, *, stream=False,
     full_machine = machine is not None and document is not None
     selected = [c for c in chunks if c.id in eligible
                 and ((c.parent is not None and c.substrate is not None)
-                     if full_machine else not (settings.instruction_shortcut_version >= 3 and c.homogeneity))]
+                     if full_machine else not (settings.fast_slicing
+                                               and settings.instruction_shortcut_version >= 3
+                                               and c.homogeneity))]
     # One worker can run concurrently with the main planner on the root.
     minimum = 1 if full_machine else 2
     if not settings.parallel_slicing or len(selected) < minimum or settings.parallel_workers < (1 if full_machine else 2):
@@ -821,10 +889,24 @@ def prepare_parallel(chunks, settings, audit, report, *, stream=False,
                data={'workers':settings.parallel_workers, 'chunks':[c.id for c in selected],
                      'pipelined':bool(stream), 'machine_routes_parallel':full_machine,
                      'virtual_parent_surface':full_machine,
-                     'real_deposited_material_rechecked_at_insertion':full_machine})
+                     'printed_parent_anchors_checked_at_insertion':full_machine, 'per_instruction_reverification_at_insertion':False})
+    from .prepared_cache import PreparedCache
+    directory = audit.directory / 'prepared'
+    directory.mkdir(exist_ok=True)
+    cache = PreparedCache(settings, audit.directory, resume_source,
+                          index_name='prepared-parallel-cache.json')
+    recovered = {}
+    if resume_source is not None and not full_machine:
+        for chunk in selected:
+            path = directory / (chunk.id + '.snpaths')
+            if cache.reuse(chunk, path):
+                recovered[chunk.id] = path
+                audit.emit('prepared_recovery', 'Recovered verified worker-prepared geometry',
+                           data={'chunk': chunk.id})
     producer = ParallelPreparation(selected, settings, audit,
                                    document=document, machine=machine,
-                                   component_meshes=component_meshes)
+                                   component_meshes=component_meshes,
+                                   cache=cache, recovered=recovered)
     if stream:
         return producer
     try:

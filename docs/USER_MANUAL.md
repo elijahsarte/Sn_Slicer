@@ -30,7 +30,7 @@ wall count times line width for the sides and the solid-layer count for the
 caps, with a minimum of one cap layer. An explicit thickness must fit two
 line widths and one layer height. Caps are sampled at layer resolution.
 
-Smoothing consolidates small strategy fragments without moving the mesh. Curved/faceted intent overrides automatic detection. Independent preparation computes eligible chunk geometry concurrently; actual machine routing and material checks remain in deposition order. External engines need their executable and explicit profile; supports, arcs and coordinate-changing start scripts must be disabled.
+Smoothing consolidates small strategy fragments without moving the mesh. Curved/faceted intent overrides automatic detection. Parallel slicing can prepare eligible chunk geometry and candidate machine instructions concurrently. The main planner checks each candidate's arrival, collision clearance and support against material already deposited before accepting it. External engines need their executable and explicit profile. Disable supports, arcs and coordinate-changing start scripts when using them.
 
 **Shortcut slicing** in the left Build summary is enabled by default.
 After chunk classification, a homogeneity check locates constant-section
@@ -46,11 +46,11 @@ commands, extrusion and timing, stored as a compact repetition record.
 Accepted material occupancy is also translated in bulk. If a region or
 machine fails the certificate, ordinary planning continues and records why.
 
-While a chunk containing repeating sections is prepared, the viewport holds
-its previous state. At completion it installs the whole chunk's toolpaths
-in one update and advances to the next chunk. It does not animate template
-or copied instructions one at a time. Replay uses the same chunk boundaries.
-Full template diagnostics remain available in the saved state log.
+The viewport draws ordinary deposition as it is planned. When a repeated
+instruction block is committed, its deposition appears in blue under
+**Interpolated**. Replay shows the same block at its commit time. Clear
+**Shortcut slicing** before starting a new slice to generate and plan every
+layer individually. Full template diagnostics remain in the saved state log.
 
 Boundary layers, transitions, bed tilt and custom kinematics can limit
 reuse. A homogeneous shape alone does not establish repeatable machine

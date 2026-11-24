@@ -10,6 +10,7 @@ def find_route(kinematics, world, start, goal, contact, budget, audit):
     """
     if budget <= 0:
         return None
+    start, goal = np.asarray(start,dtype=float), np.asarray(goal,dtype=float)
     rng = np.random.default_rng(713)
     scale = np.where(kinematics.rotary, 18., 20.)
     trees = [([np.array(start, copy=True)], [-1]), ([np.array(goal, copy=True)], [-1])]
@@ -36,7 +37,19 @@ def find_route(kinematics, world, start, goal, contact, budget, audit):
     for iteration in range(budget):
         audit.checkpoint()
         a, b = iteration % 2, 1-iteration % 2
-        target = trees[b][0][0] if rng.random() < .25 else rng.uniform(kinematics.minimum, kinematics.maximum)
+        selector = rng.random()
+        if selector < .25:
+            target = trees[b][0][0]
+        elif selector < .75:
+            # Local corridor around the actual joint endpoints, with increasing
+            # spread as search progresses. Global samples still explore every
+            # allowed axis range, including alternate windings.
+            fraction = rng.random()
+            spread = scale*(.5 + 2.*iteration/max(1,budget-1))
+            target = np.clip((1-fraction)*start+fraction*goal + rng.normal(size=len(scale))*spread,
+                             kinematics.minimum,kinematics.maximum)
+        else:
+            target = rng.uniform(kinematics.minimum, kinematics.maximum)
         index_a, _ = extend(trees[a], target)
         if index_a is None:
             continue
@@ -63,4 +76,140 @@ def find_route(kinematics, world, start, goal, contact, budget, audit):
         if sum(len(t[0]) for t in trees) >= budget*2:
             break
     audit.emit("route_search", "Alternate travel search exhausted its sample budget", level="WARNING", data={"samples": budget, "nodes": sum(len(t[0]) for t in trees)})
+    return None
+
+
+class ArrivalSearch:
+    """Fair, exact-endpoint arrival search. No motion is committed here.
+
+    A timed-out route is not proof that its endpoint is impossible. Preserve
+    alternative endpoints and spend only part of the parent deadline on each
+    speculative detour. Every accepted path still uses the original sweeps.
+    """
+    def __init__(self, planner, point, normal):
+        from collections import deque
+        self.planner = planner
+        self.point, self.normal = point, normal
+        self.pending = deque()
+        self.seen = set()
+        self.timed_out = []
+        self._retrying = False
+        self._last_timeout = False
+
+    def _try(self, candidate, quick, seconds=None):
+        from .audit import PlanningError
+        p = self.planner
+        self._last_timeout = False
+        previous = getattr(p, '_arrival_quick_route', False)
+        p._arrival_quick_route = quick
+        try:
+            if seconds is None:
+                return p._travel_routes(candidate.pose.q, self.point, self.normal)
+            with p.audit.optional_search_deadline(seconds):
+                return p._travel_routes(candidate.pose.q, self.point, self.normal)
+        except PlanningError as exc:
+            if exc.code != 'SEGMENT_TIME_LIMIT':
+                raise
+            p.audit.checkpoint()  # propagate real cancellation/parent timeout
+            self._last_timeout = True
+            return None
+        finally:
+            p._arrival_quick_route = previous
+
+    def quick(self, candidate, mode):
+        key = np.asarray(candidate.pose.q, dtype=np.float64).tobytes()
+        if key in self.seen:
+            return None
+        self.seen.add(key)
+        route = self._try(candidate, True, 2.)
+        if route is None:
+            self.pending.append((candidate, mode))
+        return route
+
+    def deep_next(self, final=False):
+        if not self.pending:
+            return None
+        candidate, mode = self.pending.popleft()
+        # When other candidates remain, never let one stochastic detour
+        # exhaust the segment. The last candidate gets the ordinary search.
+        seconds = (None if final and not self.pending else
+                   max(2., float(self.planner.settings.arrival_time_limit) /
+                       max(8., 2.*(len(self.pending)+1))))
+        route = self._try(candidate, False, seconds)
+        if self._last_timeout and not self._retrying:
+            self.timed_out.append((candidate, mode))
+        return None if route is None else (candidate, route, mode)
+
+    def retry_timed_out(self):
+        # Only one final round, not an unbounded retry loop. A timeout in a
+        # speculative child budget must not permanently exclude an endpoint.
+        if self.timed_out and not self._retrying:
+            self.pending.extend(self.timed_out)
+            self.timed_out.clear()
+            self._retrying = True
+            return True
+        return False
+
+
+def affine_transit(planner, start, goal, sweep):
+    """Topology-certified withdrawal/approach with independently chosen sides.
+
+    The position solve holds all non-affine joints; arbitrary declared linear
+    chains are supported. A remote bridge can then change orientation safely.
+    Candidate endpoints, transitions and contact exceptions are all tested by
+    the caller's ordinary sweep. No guessed free space or collision exemption.
+    """
+    from .math3d import transform_points, unit
+    p = planner
+    kin = p.kinematics
+    ik = kin.generic_ik
+    lift = float(p.settings.travel_lift)
+    if lift <= 0 or not ik.affine_translation_axes:
+        return None
+    poses = [kin.forward(q) for q in (start, goal)]
+    bed = [pose.frames[p.machine.bed] for pose in poses]
+    tips = [transform_points(np.linalg.inv(b), pose.tip) for b,pose in zip(bed,poses)]
+    ups = [b[:3,:3].T @ pose.up for b,pose in zip(bed,poses)]
+    headings = [b[:3,:3].T @ pose.frames[p.machine.tool][:3,:3] @ kin.tool_tangent
+                for b,pose in zip(bed,poses)]
+    directions = [*np.eye(3), *-np.eye(3)]
+    center = np.asarray(p.document.mesh.bounds).mean(axis=0)
+    outward = [tip-center for tip in tips]
+    def state(i, target, world=False):
+        q = (start, goal)[i]
+        up = poses[i].up if world else ups[i]
+        heading = bed[i][:3,:3] @ headings[i] if world else headings[i]
+        c = ik.affine_continuation(target, up, heading, q, p.settings, world=world)
+        return None if c is None else c.pose.q
+    def clear(a,b):
+        p.audit.checkpoint()
+        return sweep(a,b).clear
+    # First prefer short, local retreats. Test the two endpoint sides
+    # independently, so asymmetric branch/fixture clearance is not lost.
+    departures, arrivals = [], []
+    seen = [set(),set()]
+    for distance in (lift, 2*lift, 4*lift):
+        added = [[],[]]
+        for i in (0,1):
+            choices = [ups[i]]
+            if np.linalg.norm(outward[i]) > 1e-9:
+                choices.append(unit(outward[i]))
+            choices.extend(directions)
+            for direction in choices:
+                p.audit.checkpoint()
+                q = state(i, tips[i]+direction*distance)
+                if q is None or q.tobytes() in seen[i]:
+                    continue
+                seen[i].add(q.tobytes())
+                if (clear(start,q) if i == 0 else clear(q,goal)):
+                    added[i].append(q)
+        # New pairs only; exact repeated edge checks also share caller cache.
+        pairs = [(a,b) for a in added[0] for b in [*arrivals,*added[1]]]
+        pairs += [(a,b) for a in departures for b in added[1]]
+        pairs.sort(key=lambda pair: kin.time_score(start,pair[0]) +
+                   kin.time_score(*pair) + kin.time_score(pair[1],goal))
+        for a,b in pairs:
+            if clear(a,b):
+                return [a,b,goal]
+        departures.extend(added[0]); arrivals.extend(added[1])
     return None

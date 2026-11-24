@@ -4,6 +4,7 @@ import ast
 import functools
 import math
 import operator
+from struct import pack, unpack
 
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -90,12 +91,20 @@ def translation(v):
     return matrix
 
 
+@functools.lru_cache(maxsize=256)
+def _rotation_direction(bits):
+    direction = unit(unpack("=3d", bits))
+    direction.flags.writeable = False
+    nonzero = np.flatnonzero(direction)
+    return direction, (int(nonzero[0]) if len(nonzero) == 1 else None)
+
+
 def rotation(axis, degrees, origin=(0, 0, 0)):
     matrix = np.eye(4)
-    direction = unit(axis)
-    nonzero = np.flatnonzero(direction)
-    if len(nonzero) == 1:
-        fixed = int(nonzero[0])
+    # Reuse normalization only for exactly the same evaluated direction.
+    # User expressions can still change the direction at every joint value.
+    direction, fixed = _rotation_direction(pack("=3d", *axis))
+    if fixed is not None:
         j, k = (fixed+1)%3, (fixed+2)%3
         angle = np.deg2rad(degrees)*direction[fixed]
         cosine, sine = np.cos(angle), np.sin(angle)
@@ -103,7 +112,8 @@ def rotation(axis, degrees, origin=(0, 0, 0)):
         matrix[j, k], matrix[k, j] = -sine, sine
     else:
         matrix[:3, :3] = Rotation.from_rotvec(direction * np.deg2rad(degrees)).as_matrix()
-    matrix[:3, 3] = np.asarray(origin) - matrix[:3, :3] @ np.asarray(origin)
+    origin = np.asarray(origin)
+    matrix[:3, 3] = origin - matrix[:3, :3] @ origin
     return matrix
 
 

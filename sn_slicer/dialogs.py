@@ -76,6 +76,7 @@ class SettingsDialog(ResponsiveDialog):
                     widget.setToolTip("auto: try CuPy/CUDA when the operation is large and VRAM suffices; fall back to CPU safely. off: do not use CUDA. Both 3D viewports use VTK/OpenGL whenever your GPU driver supports it.")
                 if name == "fast_slicing":
                     label = "Shortcut slicing"
+                    widget.setToolTip("Reuse certified sections and printer instructions for repeating layers.")
                 if name == "hollow":
                     label = "Hollow"
                     widget.setToolTip("Carve out the inner volume in the generated geometry. "

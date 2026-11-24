@@ -52,8 +52,9 @@ def _slab_lateral_distances(centers,axes,halves,point,normal,tolerance,capsule=F
 
 def bead_extent(axes,half):
     """Exact AABB of a flat extrusion with circular end joins."""
-    return (half[0]*np.abs(axes[:,0])+half[1]*np.sqrt(axes[:,0]**2+axes[:,1]**2)
-            +half[2]*np.abs(axes[:,2]))
+    return (half[..., 0, None]*np.abs(axes[..., :, 0])
+            + half[..., 1, None]*np.sqrt(axes[..., :, 0]**2+axes[..., :, 1]**2)
+            + half[..., 2, None]*np.abs(axes[..., :, 2]))
 
 
 def _capsule_slab_lateral_distance(center,axes,half,point,normal,tolerance):
@@ -216,8 +217,9 @@ class MaterialSupport:
         axes = np.column_stack((tangent, np.cross(up, tangent), up))
         half = np.array([length/2, (self.settings.line_width if width is None else width)/2, thickness/2])
         center = (np.asarray(start)+end)/2-up*thickness/2
-        extent = bead_extent(axes,half)
-        if not self.bulk_loading:self.index.insert(len(self.beads), tuple(center-extent)+tuple(center+extent))
+        if not self.bulk_loading:
+            extent = bead_extent(axes, half)
+            self.index.insert(len(self.beads), tuple(center-extent)+tuple(center+extent))
         self.beads.append((center, axes, half))
         if self.bulk_loading:return
         if np.array_equal(up, [0., 0., 1.]) and start[2] == end[2]:
@@ -236,13 +238,35 @@ class MaterialSupport:
         if self._bead_limit is not None:raise ValueError('Cannot rebuild a frozen support reference')
         if self.beads:
             def entries():
-                for i,(center,axes,half) in enumerate(self.beads):
-                    extent=bead_extent(axes,half)
-                    yield i,tuple(center-extent)+tuple(center+extent),None
+                for first in range(0, len(self.beads), 4096):
+                    centers, axes, halves = map(np.asarray, zip(*self.beads[first:first+4096]))
+                    extents = bead_extent(axes, halves)
+                    boxes = np.concatenate((centers-extents, centers+extents), axis=1)
+                    for index, box in enumerate(boxes, first):
+                        yield index, box, None
             replacement=spatial_index.Index(entries(),properties=spatial_index.Property(dimension=3))
             self.index.close();self.index=replacement
         self.planar_layers.clear()
         self.bulk_loading=False
+
+    def _contact_neighbourhoods(self, probes, normals, radii):
+        """Yield exact R-tree AABB hits in bounded batches."""
+        extent = (radii[:, None]*np.sqrt(np.maximum(0., 1-normals*normals))
+                  + self.tolerance*np.abs(normals) + 1e-12)
+        low, high = probes-extent, probes+extent
+        bulk = getattr(self.index, 'intersection_v', None)
+        for start in range(0, len(low), 64):
+            lows, highs = low[start:start+64], high[start:start+64]
+            if bulk is None or len(lows) < 16:
+                for a, b in zip(lows, highs):
+                    yield list(self.index.intersection(tuple(a)+tuple(b)))
+            else:
+                ids, counts = bulk(lows, highs)
+                offset = 0
+                for count in counts:
+                    end = offset+int(count)
+                    yield ids[offset:end]
+                    offset = end
 
     def contacts(self, points, normals, thickness, anchors=False):
         points, normals = np.asarray(points), unit(np.asarray(normals))
@@ -277,13 +301,23 @@ class MaterialSupport:
                         distances=geometry_distance(queries[matches[0]],layer['array'][matches[1]])
                         valid=distances<=radii[matches[0]]+half_width[matches[1]]
                         supported[batch[matches[0,valid]]]=True
-        for i in np.flatnonzero(~supported):
-            p, n, h = probes[i], normals[i], heights[i]
-            radius = (self.settings.line_width/2 if anchors else allowance[i])+self.tolerance
-            extent=radius*np.sqrt(np.maximum(0.,1-n*n))+self.tolerance*np.abs(n)+1e-12
-            ids = list(self.index.intersection(tuple(p-extent)+tuple(p+extent)))
+        pending = np.flatnonzero(~supported)
+        radii = np.full(len(pending), self.settings.line_width/2) if anchors else allowance[pending]
+        radii += self.tolerance
+        neighborhoods = self._contact_neighbourhoods(probes[pending], normals[pending], radii)
+        bead_range = getattr(self, '_bead_range', None)
+        bead_ranges = getattr(self, '_bead_ranges', None)
+        for i, radius, ids in zip(pending, radii, neighborhoods):
+            p, n = probes[i], normals[i]
             if self._bead_limit is not None:ids=[j for j in ids if j<self._bead_limit]
-            if ids:
+            # Fast pseudo-bed matching must consult exactly the parent's
+            # deposited interval, not material from any other chunk.
+            if bead_range is not None:
+                ids = [j for j in ids if bead_range[0] <= j < bead_range[1]]
+            if bead_ranges is not None:
+                ids = [j for j in ids if any(start <= j < end
+                       for start, end in bead_ranges)]
+            if len(ids):
                 centers,axes,halves = self.geometry_arrays(ids)
                 local = np.einsum('nji,nj->ni', axes, p-centers)
                 # Exact Euclidean closest points on capsule x height-interval.

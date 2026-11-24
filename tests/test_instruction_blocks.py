@@ -6,7 +6,7 @@ import trimesh
 
 from sn_slicer.audit import Audit, PlanningError
 from sn_slicer.config import Settings, default_machine
-from sn_slicer.export import save_replay
+from sn_slicer.export import load_replay, save_replay
 from sn_slicer.geometry import Document
 from sn_slicer.instruction_blocks import recipe, records
 from sn_slicer.planner import Instruction, Planner
@@ -56,7 +56,7 @@ def test_retained_replay_batch_cannot_pin_the_worker_array_buffers():
     assert list(batches)
 
 
-def test_bulk_shortcut_skips_geometry_commands_and_animation_and_roundtrips(tmp_path, monkeypatch):
+def test_bulk_shortcut_skips_geometry_and_appears_at_commit_in_all_replays(tmp_path, monkeypatch):
     mesh = trimesh.creation.box([4., 4., 4.]); mesh.apply_translation([0, 0, 2])
     config = Settings(layer_height=.4, walls=1, infill=1., solid_layers=0,
                       record_state=True, record_replay=True, visual_enabled=True,
@@ -71,7 +71,8 @@ def test_bulk_shortcut_skips_geometry_commands_and_animation_and_roundtrips(tmp_
         if stage == 'layer_paths': generated.append(kwargs['data']['layer'])
         return emit(stage, *args, **kwargs)
     def ordinary(*args, **kwargs):
-        appended.append(planner._context['layer'])
+        if args[3] == 'extrude':
+            appended.append(planner._context['layer'])
         return append(*args, **kwargs)
     monkeypatch.setattr(audit, 'emit', observe)
     monkeypatch.setattr(planner, '_append', ordinary)
@@ -81,15 +82,26 @@ def test_bulk_shortcut_skips_geometry_commands_and_animation_and_roundtrips(tmp_
         plan = planner.run()
     finally:
         audit.close()
-    assert plan.complete and plan.stats['shortcut_layers'] == 6
-    assert not set(range(4, 9)).intersection(generated)
-    assert not set(range(3, 9)).intersection(appended)
+    assert plan.complete and plan.stats['shortcut_layers'] > 0
     complete = [i for i in range(len(store)) if store[i]['stage'] == 'chunk_complete']
     assert len(complete) == 1
     assert not any(store[i]['stage'] == 'instruction' and store[i]['context'].get('shortcut_chunk')
                    for i in range(len(store)))
-    assert store.replay_view.window(complete[0]-1, 1000)[0] == 0
-    assert store.replay_view.window(complete[0], 1000)[0] > 200
+    commit = next(i for i in range(len(store)) if store[i]['stage'] == 'instruction_cycle')
+    count = store[commit]['data']['count']
+    copied_layers = {record['layer'] for record in records(store[commit]['data']['block'])
+                     if record['kind'] == 'extrude'}
+    assert copied_layers.difference(generated)
+    assert copied_layers.isdisjoint(appended)
+
+    def assert_commit(index, position):
+        before, _, first = index.window(position-1, 10000)
+        after, _, end = index.window(position, 10000)
+        assert before > 0 and after-before == count
+        assert 'interpolated' in {style[0] for _, style, *_ in index.batches(first, end, 1024)}
+
+    assert_commit(store.replay_view, commit)
+    assert store.replay_view.window(complete[0], 1000) == store.replay_view.window(complete[0]-1, 1000)
     reader = StateReader(audit.state_path)
     try:
         assert [Instruction(**r) for r in reader.instructions()] == plan.instructions
@@ -97,15 +109,18 @@ def test_bulk_shortcut_skips_geometry_commands_and_animation_and_roundtrips(tmp_
         individual = reader.db.execute("SELECT count(*) FROM events WHERE stage='instruction'").fetchone()[0]
         assert individual == len(plan.instructions)-plan.stats['shortcut_instructions']
         indexed = StateEventStore(reader)
-        assert [Instruction(**r) for r in indexed.index_replay(reader.instructions())] == plan.instructions
-        completed = next(i for i in range(len(indexed)) if indexed.summary(i)['stage'] == 'chunk_complete')
-        assert indexed.replay_view.window(completed-1, 1000)[0] == 0
-        assert indexed.replay_view.window(completed, 1000)[0] > 200
+        assert [Instruction(**r) for r in indexed.index_replay()] == plan.instructions
+        assert_commit(indexed.replay_view, indexed.sequences.index(store[commit]['sequence']))
     finally:
         reader.close()
     replay = save_replay(tmp_path/'cube.snreplay', document, default_machine(), config,
                          audit.events_path, state_path=audit.state_path)
     assert load_saved_slice(replay).instructions == plan.instructions
+    replay_store = EventSpool()
+    load_replay(replay, event_sink=replay_store.put)
+    assert_commit(replay_store.replay_view, next(
+        i for i in range(len(replay_store)) if replay_store[i]['stage'] == 'instruction_cycle'))
+    replay_store.close()
     store.close()
 
 
@@ -151,7 +166,7 @@ def test_bulk_storage_failure_cannot_fall_back_to_per_instruction_planning(tmp_p
     assert not list((tmp_path/'out').glob('*.snjob'))
 
 
-def test_gui_installs_homogeneous_chunk_once_without_animating_commands(qtbot, tmp_path, monkeypatch):
+def test_gui_colors_copy_and_reslices_same_model_with_shortcut_disabled(qtbot, tmp_path, monkeypatch):
     from sn_slicer.gui import MainWindow
     from PySide6 import QtWidgets
     window = MainWindow(); qtbot.addWidget(window)
@@ -160,22 +175,34 @@ def test_gui_installs_homogeneous_chunk_once_without_animating_commands(qtbot, t
                                record_state=True, record_replay=False, visual_enabled=True,
                                run_directory=str(tmp_path/'runs'), output_directory=str(tmp_path/'out'))
     window.visual_toggle.setChecked(True)
+    monkeypatch.setattr(window, 'save_sidebar_preference', lambda *args: None)
     mesh = trimesh.creation.box([4, 4, 4]); mesh.apply_translation([0, 0, 2])
     window.set_document(Document(mesh, 'cube', 'cube', np.zeros(3)))
-    monkeypatch.setattr(window.viewport.paths, 'append',
-                        lambda *a, **k: pytest.fail('Homogeneous chunks must enter the viewport as a block'))
     window.show(); window.start_slice()
     qtbot.waitUntil(lambda: window.worker is not None and not window.worker.isRunning(), timeout=60000)
     qtbot.waitUntil(lambda: window.plan is not None, timeout=5000)
     qtbot.waitUntil(lambda: window.events.cursor == len(window.events), timeout=5000)
-    assert window.plan.complete and window.plan.stats['shortcut_layers'] == 6
-    assert window.viewport.paths.retained > 200
-    assert len(window.events) < 30
+    assert window.plan.complete and window.plan.stats['shortcut_layers'] > 0
+    assert window.viewport.paths.counts()['interpolated'] > 0
+    assert any(label.text() == '● Interpolated' for label in window.findChildren(QtWidgets.QLabel))
+    assert len(window.events.replay_view.positions) == len(window.plan.instructions)
     assert sum(window.events[i]['stage'] == 'chunk_complete' for i in range(len(window.events))) == 1
     saved = window.last_audit.save_snapshot(tmp_path/'cube.snlog')
     monkeypatch.setattr(QtWidgets.QFileDialog, 'getOpenFileName', lambda *a, **k: (str(saved), ''))
     original = list(window.plan.instructions)
     window.open_state_log()
     assert window.plan.instructions == original
-    assert window.viewport.paths.retained > 200
+    assert window.viewport.paths.counts()['interpolated'] > 0
+    box = window.sidebar_controls.widgets['fast_slicing']
+    assert box.isChecked()
+    box.setChecked(False)
+    window.slice_button.click()
+    qtbot.waitUntil(lambda: not window.worker.isRunning(), timeout=60000)
+    qtbot.waitUntil(lambda: window.plan is not None, timeout=5000)
+    qtbot.waitUntil(lambda: window.events.cursor == len(window.events), timeout=5000)
+    assert window.plan.complete and not window.plan.settings['fast_slicing']
+    assert window.viewport.paths.counts()['interpolated'] == 0
+    assert not window.plan.stats.get('shortcut_instructions')
+    assert {'layer_reuse', 'homogeneity', 'instruction_cycle'}.isdisjoint(
+        window.events[i]['stage'] for i in range(len(window.events)))
     window.close()

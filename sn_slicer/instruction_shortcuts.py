@@ -5,7 +5,9 @@ deposition history. Older cycles and the fixed prefix are excluded by a
 plane normal to the chunk's build axis. Output copies reuse that certificate.
 """
 from collections import deque
-from dataclasses import dataclass, replace
+from contextlib import contextmanager
+from copy import copy
+from dataclasses import asdict, dataclass, replace
 
 import numpy as np
 
@@ -51,6 +53,14 @@ class ProofAudit:
     def checkpoint(self):
         self.audit.checkpoint()
 
+    @contextmanager
+    def scope(self, *args, **kwargs):
+        yield
+
+    @contextmanager
+    def transaction(self):
+        yield
+
     def emit(self, *args, **kwargs):
         pass
 
@@ -75,6 +85,22 @@ class CopyResult:
     paths: list
     beads: list
     path_block: dict | None = None
+
+
+@dataclass
+class CycleCertificate:
+    """A physically certified repeating cycle, including its source closure.
+
+    The first two layers have already been printed, whereas later copies may
+    need different *non-extruding* routes after previous material exists.  In
+    particular, never infer the first-cycle closure offset from the number of
+    instructions in a repaired copy: inserted travel legs change that offset.
+    """
+    commands: list
+    traces: dict
+    shapes: dict
+    closure: list
+    repaired_transitions: int = 0
 
 
 def _path_equal(source, target, dz, tolerance):
@@ -108,12 +134,23 @@ def _trace(planner, q0, q1, start_point, end_point):
     return np.asarray(points), np.asarray(normals)
 
 
+from .translation_symmetry import certified_xyz_carriage_equivariance
+
+
 class InstructionShortcuts:
     def __init__(self, planner, chunk):
         self.planner, self.chunk = planner, chunk
         self.region = None
         self.attempted = set()
         self.affine_attempted = set()
+        self.speculative_attempted = set()
+        # When a reusable template cannot pass the material certificate,
+        # continue printing the excluded prefix normally and retry a fresh
+        # two-layer template at a later, still-uncommitted layer boundary.
+        # This is PRIVATE to the current instruction planner; modifying the
+        # chunk's reference regions would invalidate replay/resume hashes.
+        self.retry_regions = {}
+        self._material_retry_counts = {}
         self.sources = []
         self.shapes = {}
         self.axis = unit(chunk.to_part[:3,2])
@@ -125,18 +162,64 @@ class InstructionShortcuts:
                 and not getattr(p,'_schedule_interleaved',False)
                 and p.settings.backend == "builtin" and not p.plan.preview
                 and p._verify_prefix is None
-                and (p.kinematics.analytic_cartesian or p.kinematics.wrist_sequence)
+                and (p.kinematics.analytic_cartesian or p.kinematics.wrist_sequence
+                     or certified_xyz_carriage_equivariance(p.kinematics))
                 and self.chunk.classification is not None and not self.chunk.classification["field"]
                 and np.allclose(self.chunk.to_part[:3,:3].T@self.chunk.to_part[:3,:3],np.eye(3),atol=1e-10,rtol=0)
                 and not p.world.assumed_solids and not p.support.substrates
                 and not p.settings.intent_regions)
 
+    @staticmethod
+    def _material_rejection(reason):
+        """Only a material-related certificate failure merits trimming a prefix.
+
+        A joint-limit or non-equivariant-geometry failure cannot be cured by
+        pretending the already-printed bottom layers were never present.
+        """
+        return any(marker in str(reason).lower() for marker in (
+            "template move collides", "older material can reach",
+            "fixed printed prefix can reach", "older material can reach a repeated",
+        ))
+
+    def retry_after_material_collision(self, region, reason, *, next_layer):
+        """Offer a later, *unprinted* two-layer template without erasing output.
+
+        Moving upward by two layers preserves the established parity and the
+        exact section/flow pattern. The first failed template is not copied;
+        ordinary machine planning writes those layers. Reattempts are bounded
+        so identical repeating self-collisions cannot trigger unbounded work.
+        """
+        if not self._material_rejection(reason):
+            return False
+        source_record = getattr(region, 'source_record', region.record())
+        origin = int(source_record['first_layer'])
+        attempts = self._material_retry_counts.get(origin, 0)
+        start = max(int(next_layer), region.first_layer+2)
+        if (attempts >= 3 or start+3 > region.last_layer
+                or start in self.retry_regions):
+            return False
+        narrowed = replace(region, first_layer=start)
+        narrowed.source_record = source_record
+        self.retry_regions[start] = narrowed
+        self._material_retry_counts[origin] = attempts+1
+        self.planner.audit.emit(
+            'shortcut_prefix_excluded',
+            'Retaining completed lower layers and retrying a shorter instruction shortcut',
+            data={'chunk': self.chunk.id, 'original_region': source_record,
+                  'excluded_layer_range': [region.first_layer, start-1],
+                  'next_template_layers': [start, start+1],
+                  'remaining_last_layer': region.last_layer,
+                  'reason': str(reason), 'retry_number': attempts+1})
+        return True
+
     def observe(self, index, path, mapped):
         if not self.eligible():
             return
         if self.region is None:
-            region = next((r for r in self.chunk.homogeneity
-                           if r.first_layer == path.layer and r.first_layer not in self.attempted), None)
+            region = self.retry_regions.pop(path.layer, None)
+            if region is None:
+                region = next((r for r in self.chunk.homogeneity
+                               if r.first_layer == path.layer and r.first_layer not in self.attempted), None)
             if region is None:
                 return
             self.region = region
@@ -163,9 +246,27 @@ class InstructionShortcuts:
 
     def try_copy(self, current, cursor):
         if self.region is None:
-            from .affine_shortcut import try_block
-            result=try_block(self,current,cursor)
-            if result is not None:return result
+            # For a tangent-following contour the fixed-upright affine
+            # constructor cannot preserve the requested rotary quality. Use
+            # the exact ordinary machine planner on a private two-parity
+            # source instead, then certify bulk reuse. Straight contours
+            # retain the faster analytic affine proof.
+            from .contours import classify_contour
+            path = current[1][0]
+            curved = (path.arc is not None or self.planner.settings.intent=='curved'
+                      or (path.role=='wall' and classify_contour(
+                          path.points,self.planner.settings.intent,
+                          self.planner.settings.chord_tolerance,
+                          self.planner.settings.smoothing,
+                          self.planner.settings.smoothing_length).curved))
+            if curved:
+                from .speculative_cycle import try_speculative
+                result=try_speculative(self,current,cursor)
+                if result is not None:return result
+            else:
+                from .affine_shortcut import try_block
+                result=try_block(self,current,cursor)
+                if result is not None:return result
         if self.region is None or current[1][0].layer < self.region.first_layer+2:
             return None
         region = self.region
@@ -187,6 +288,7 @@ class InstructionShortcuts:
             except (ValueError, PlanningError) as exc:
                 if isinstance(exc, PlanningError) and exc.code in ('CANCELLED', 'LOG_STORAGE', 'DISPLAY_STORAGE'):
                     raise
+                self.retry_after_material_collision(region, str(exc), next_layer=current[1][0].layer)
                 p.audit.emit('shortcut_declined', 'Homogeneous geometry needs ordinary instruction planning',
                              data={'chunk': self.chunk.id, 'region': region.record(), 'reason': str(exc)})
                 return None
@@ -194,7 +296,8 @@ class InstructionShortcuts:
             path_block = {'chunk': self.chunk.id, 'first_contour': current[0],
                           'last_contour': current[0]+count*len(self.sources)-1,
                           'first_layer': region.first_layer+2, 'last_layer': last_layer,
-                          'path_count': count*len(self.sources), 'region': region.record(),
+                          'path_count': count*len(self.sources),
+                          'region': getattr(region, 'source_record', region.record()),
                           'previous': (self.sources[-1][1][0].points[-1]+[0., 0., count*height]).tolist(),
                           'last_role': self.sources[-1][1][0].role}
             # The canonical section/parity generator has no layer-dependent
@@ -237,6 +340,7 @@ class InstructionShortcuts:
                 reason = str(exc)
         if result is None:
             cursor.restore(consumed[1:])
+            self.retry_after_material_collision(region, reason, next_layer=current[1][0].layer)
             p.audit.emit("shortcut_declined", "Homogeneous geometry needs ordinary instruction planning",
                          data={"chunk": self.chunk.id, "region": region.record(), "reason": reason})
             return None
@@ -281,13 +385,71 @@ class InstructionShortcuts:
         middle=float(center@self.axis);radius=float(extent@abs(self.axis))
         return middle-radius,middle+radius
 
-    def _certify_cycle(self, copies, height, region):
+    def _repair_template_transition(self, commands, shapes, origins, source_end, index, world):
+        """Replan a nondeposition leg against the *previous cycle's* beads.
+
+        The two-layer source can be valid when first printed but its direct
+        travel can intersect bead material during later repeats.  A reusable
+        cycle must therefore have its own safe travel.  Reuse the ordinary
+        machine router and its collision sweeps, without ever altering the
+        accepted deposition strokes or the real (already emitted) template.
+        """
+        p = self.planner
+        command = commands[index]
+        if command.kind not in ('travel', 'transform'):
+            return None
+        start_q = self.q0 if index == 0 else np.asarray(commands[index-1].joints)
+        start_point = self.point0 if index == 0 else np.asarray(commands[index-1].point)
+        end_q = np.asarray(command.joints)
+        trial = copy(p)
+        trial.audit = ProofAudit(p.audit)
+        trial.world = world
+        trial.q = np.asarray(start_q).copy()
+        trial.current_point = np.asarray(start_point).copy()
+        route = trial._travel_routes(end_q, np.asarray(command.point), np.asarray(command.normal))
+        if route is None or len(route) < 2:
+            return None
+        if not np.allclose(route[-1], end_q, atol=1e-10, rtol=0):
+            return None
+        pieces = []
+        previous = np.asarray(start_q)
+        for q in route:
+            q = np.asarray(q, dtype=float)
+            pose = p.kinematics.forward(q)
+            part_point = transform_points(np.linalg.inv(pose.frames[p.machine.bed]), pose.tip)
+            kind = 'transform' if np.any(np.abs(q-previous)[p.kinematics.rotary]>1e-3) else 'travel'
+            duration = max(1e-4, np.linalg.norm(part_point-start_point)/p.settings.travel_speed,
+                           p.kinematics.duration(previous,q))
+            pieces.append(replace(command, joints=q.tolist(), point=np.asarray(part_point).tolist(),
+                                  kind=kind, mode='transition', extrusion=0., seconds=duration))
+            start_point, previous = np.asarray(part_point), q
+        if not np.allclose(pieces[-1].point, command.point, atol=min(1e-7,p.settings.position_tolerance),rtol=0):
+            return None
+        result = commands[:index]+pieces+commands[index+1:]
+        if len(result)>4000:
+            return None
+        adjustment = len(pieces)-1
+        shifted = {j if j<index else j+adjustment: shape
+                   for j,shape in shapes.items() if j != index}
+        inherited = origins[index]
+        new_origins = origins[:index]+[inherited]*len(pieces)+origins[index+1:]
+        return result,shifted,new_origins,source_end+(adjustment if index<source_end else 0)
+
+    def _certify_cycle(self, copies, height, region, *, _commands=None, _shapes=None,
+                       _origins=None, _source_end=None, _repaired=frozenset()):
         p, kin = self.planner, self.planner.kinematics
-        commands = list(p.plan.instructions[self.start:])
-        if not commands or len(commands) > 4000:
-            raise ValueError("Instruction cycle exceeds its command budget")
-        commands.extend(self._close_cycle(commands, height))
-        if copies*len(commands) > 1_000_000:
+        if _commands is None:
+            commands = list(p.plan.instructions[self.start:])
+            if not commands or len(commands) > 4000:
+                raise ValueError("Instruction cycle exceeds its command budget")
+            _source_end = len(commands)
+            _shapes = {i: self.shapes[self.start+i] for i in range(len(commands))
+                       if self.start+i in self.shapes}
+            commands.extend(self._close_cycle(commands, height))
+            _origins = list(range(len(commands)))
+        else:
+            commands = _commands
+        if copies*len(commands) > 1_000_000 or len(commands)>4000:
             raise ValueError("Copied instruction output exceeds its command budget")
         joints = np.asarray([self.q0, *[c.joints for c in commands]])
         # A constant tilted bed is as translationally equivariant as an
@@ -323,7 +485,7 @@ class InstructionShortcuts:
                                  f"normal error {np.max(abs(normals-self.axis)):.3g}, "
                                  f"joints {joints[i].tolist()} -> {joints[i+1].tolist()})")
             length = np.linalg.norm(np.diff(points, axis=0), axis=1).sum()
-            shape = self.shapes.get(self.start+i)
+            shape = _shapes.get(i)
             if shape is None or length <= 1e-7 or shape[0] != p.settings.layer_height:
                 raise ValueError("Template material dimensions are unavailable or vary in height")
             width = command.extrusion*area/(length*shape[0])
@@ -341,8 +503,15 @@ class InstructionShortcuts:
         meshes = {name: {"vertices": mesh.vertices, "faces": mesh.faces}
                   for name, mesh in p.world.meshes.items()}
         world = CollisionWorld(proof_kin, p.settings, proof_audit, meshes)
+        world.record_deposits = False
         support = MaterialSupport(p.settings, None)
         support.tolerance = max(0., support.tolerance-1e-6)
+        # The normal planner certifies swept machine geometry against actual
+        # oriented bead solids, not just their oversized sphere broad phase.
+        # Give the speculative certificate the SAME conservative refinement.
+        # Register again after every addition so the bead model covers every
+        # sphere in the world; otherwise has_material_geometry() rejects it.
+        world.register_material_geometry(support)
         cycle_bottom, cycle_top = np.inf, -np.inf
         def add_material(points,normals,thickness,width,affine):
             world.deposit_many(points[:-1],points[1:])
@@ -351,6 +520,7 @@ class InstructionShortcuts:
                 support.add(points[0],points[-1],normals[0],thickness,width)
             else:
                 for a,b,up in zip(points[:-1],points[1:],normals[1:]):support.add(a,b,up,thickness,width)
+            world.register_material_geometry(support)
         for i, (points, normals) in traces.items():
             thickness, width = shapes[i]
             previous_points = points-height*self.axis
@@ -405,8 +575,36 @@ class InstructionShortcuts:
                     boxes[c.name][1]=np.maximum(boxes[c.name][1],center+extent3)
             start_point = self.point0 if i == 0 else np.asarray(commands[i-1].point)
             contact = np.array([start_point, command.point])
-            if not world.sweep(q0, q1, contact, travel=command.kind != "extrude").clear:
-                raise ValueError("A template move collides with the preceding cycle or current cycle material")
+            collision = world.sweep(q0, q1, contact, travel=command.kind != "extrude")
+            if not collision.clear:
+                # A valid *first* print of a template may contain a direct
+                # non-extruding route that ceases to be safe after one more
+                # cycle has been deposited.  Replan only that movement using
+                # the regular collision-checked travel router in this virtual
+                # world. No printed extrusion is altered, and all proofs are
+                # restarted against the revised complete cycle.
+                if (command.kind in ('travel','transform')
+                        and _origins[i] not in _repaired):
+                    repaired = self._repair_template_transition(
+                        commands, _shapes, _origins, _source_end, i, world)
+                    if repaired is not None:
+                        new_commands,new_shapes,new_origins,new_source_end = repaired
+                        p.audit.emit('shortcut_transition_repaired',
+                            'Replanned a copied-cycle travel against already deposited template material',
+                            level='DEBUG', data={'chunk':self.chunk.id,'layer':command.layer,
+                                                 'source_command':_origins[i],
+                                                 'new_legs':len(new_commands)-len(commands)+1,
+                                                 'collision_pair':collision.pair})
+                        return self._certify_cycle(copies,height,region,
+                            _commands=new_commands,_shapes=new_shapes,_origins=new_origins,
+                            _source_end=new_source_end,
+                            _repaired=_repaired|{_origins[i]})
+                # Do not waive actual collision, support or machine checks.
+                raise ValueError(
+                    "A template move collides with the preceding cycle or current cycle material "
+                    f"(command={i}, layer={command.layer}, kind={command.kind}, "
+                    f"reason={collision.reason}, pair={collision.pair}, "
+                    f"fraction={collision.fraction:.5g})")
             if i in traces:
                 points, normals = traces[i]
                 thickness, width = shapes[i]
@@ -455,16 +653,18 @@ class InstructionShortcuts:
         p.audit.emit("instruction_shortcut", "Certified a repeating printer instruction cycle",
                      data={"region": region.record(), "source_layers": [region.first_layer, region.first_layer+1],
                            "copies": copies, "cycle_height_mm": height, "template_instructions": len(commands),
+                           "repaired_travel_transitions": len(_repaired),
+                           "exact_bead_geometry_checked": True,
                            "sweep_samples_checked_once": sample_count,
                            "part_translation_axis": self.axis.tolist(),"joint_translation_axis":self.joint_axis.tolist(),
                            "proof": "build-axis-equivariant kinematics, closed joint cycle, interval limits, prior-cycle support and collision, older-material and fixed-component separation"})
-        return commands, traces, shapes
+        return CycleCertificate(commands,traces,shapes,commands[_source_end:],len(_repaired))
 
     def _copy_cycle(self, targets, copies, height, certificate):
         p = self.planner
-        commands, traces, shapes = certificate
+        commands,traces,shapes=certificate.commands,certificate.traces,certificate.shapes
         all_beads = []
-        extra = commands[len(p.plan.instructions)-self.start:]
+        extra = certificate.closure
         self._write(extra, {}, {}, 0., 0, self.sources[-1][0], all_beads)
         for copy in range(1, copies+1):
             p.audit.checkpoint()
@@ -478,8 +678,8 @@ class InstructionShortcuts:
         from .instruction_blocks import recipe, records
         from .planner import Instruction
         p = self.planner
-        commands, _, _ = certificate
-        extra = commands[len(p.plan.instructions)-self.start:]
+        commands = certificate.commands
+        extra = certificate.closure
         self._write(extra, {}, {}, 0., 0, self.sources[-1][0], [])
         start = len(p.plan.instructions)
         block = recipe(commands, copies, height, 1, 2, timing_guard=True,
@@ -491,17 +691,22 @@ class InstructionShortcuts:
         p.q, p.current_point = np.asarray(final.joints), np.asarray(final.point)
         p._context.update(layer=final.layer, role=final.role)
         p._retracted = self.retracted
-        p.audit.emit('instruction_cycle', 'Copied the homogeneous layer range as one instruction block',
-                     data={'start_index': start, 'count': len(copied), 'block': block})
-        p.audit.set_state('planner', {'joints': p.q, 'point': p.current_point, 'context': p._context,
-                                      'retracted': p._retracted, 'field_active': False,
-                                      'contour_fallback': False, 'instruction_count': len(p.plan.instructions)})
         offsets = np.arange(1, copies+1)[:,None]*height*self.axis
         p.world.copy_material(self.material_start, offsets)
         p.support.copy_material(self.support_start, offsets)
         p._bulk_cycles.append((start, len(p.plan.instructions), block))
-        beads = [[start+copy*len(commands)+index-self.start, thickness, width]
-                 for copy in range(copies) for index, (thickness, width) in self.shapes.items()]
+        # The instruction array and physical deposited-material state are now
+        # both committed. One event renders ALL copied instructions as a
+        # discontinuous, instantaneous jump, never an animation of unfinished
+        # copying. The same recipe is persisted in the state/recovery log.
+        p.audit.set_state('planner', {'joints': p.q, 'point': p.current_point, 'context': p._context,
+                                      'retracted': p._retracted, 'field_active': False,
+                                      'contour_fallback': False, 'instruction_count': len(p.plan.instructions)})
+        p.audit.emit('instruction_cycle', 'Copied the homogeneous layer range as one instruction block',
+                     data={'start_index': start, 'count': len(copied), 'block': block},
+                     visual={'instruction': asdict(final)})
+        beads = [[start+copy*len(commands)+index, thickness, width]
+                 for copy in range(copies) for index, (thickness, width) in certificate.shapes.items()]
         p.plan.stats['shortcut_instructions'] = p.plan.stats.get('shortcut_instructions', 0)+len(copied)
         p.plan.stats['shortcut_layers'] = p.plan.stats.get('shortcut_layers', 0)+copies*2
         return CopyResult([], beads, path_block)
@@ -525,7 +730,8 @@ class InstructionShortcuts:
                                                     "E_copy = E_template"],
                                       "template_extrusion_mm": command.extrusion}
                                      if dz and command.kind == "extrude" else None)
-            with p.audit.scope(layer=p._context["layer"], contour=command_contour, evaluation="instruction_shortcut"):
+            with p.audit.scope(layer=p._context["layer"], contour=command_contour,
+                               evaluation="instruction_shortcut", interpolated=bool(dz)):
                 p._append(q, point, command.normal, command.kind, command.mode, command.extrusion,
                           command.seconds*(1+1e-9)+1e-9,bead_height=command.bead_height)
                 if command.kind in ("retract", "unretract"):

@@ -220,6 +220,44 @@ def test_shadow_verification_never_modifies_live_material(monkeypatch):
     assert live.deposit_count == 0
 
 
+def test_parallel_shadow_reuses_bed_section_with_private_beads_and_index():
+    from sn_slicer.isolated_motion import _shadow_support
+    from sn_slicer.support import MaterialSupport
+
+    settings = Settings()
+    bed = trimesh.creation.box([12., 12., 2.])
+    bed.apply_translation([0., 0., -1.])
+    original = MaterialSupport(settings, bed)
+    normal = np.array([0., 0., 1.])
+    original.add(np.array([0., 0., .4]), np.array([1., 0., .4]), normal, .4)
+    shadow = _shadow_support(original, settings)
+    assert shadow.bed is original.bed
+    assert shadow.index is not original.index
+    assert shadow.contacts([[.5, 0., .8], [0., 1., .4], [7., 0., .4]],
+                           [normal]*3, .4).tolist() == [True, True, False]
+    shadow.add(np.array([0., 0., .8]), np.array([1., 0., .8]), normal, .4)
+    assert len(original.beads) == 1 and len(shadow.beads) == 2
+
+
+def test_parallel_retraction_must_be_stationary_and_balance_before_extrusion(monkeypatch):
+    import sn_slicer.isolated_motion as motion
+    import sn_slicer.layer_schedule as schedule
+    monkeypatch.setattr(schedule, 'fork_world', lambda _: _World())
+    monkeypatch.setattr(motion, '_shadow_support', lambda *_: _Support())
+    planner = _make_planner(_World())
+    common = dict(normal=[0., 0., 1.], seconds=.2, chunk='branch-003', layer=0,
+                  bead_height=.4, role='infill')
+    extrude = SimpleNamespace(**common, kind='extrude', joints=[1., 0., 0.],
+                              point=[1., 0., .4], extrusion=.12)
+    retract = SimpleNamespace(**{**vars(extrude), 'kind':'retract', 'extrusion':-.8})
+    undo = SimpleNamespace(**{**vars(extrude), 'kind':'unretract', 'extrusion':.8})
+    verify_motion(planner, [extrude, retract, undo], [0]*3, 0, planner.q, planner.current_point)
+    for invalid in ({'extrusion':.81}, {'joints':[2., 0., 0.], 'point':[2., 0., .4]}):
+        wrong = SimpleNamespace(**{**vars(undo), **invalid})
+        with pytest.raises(MotionReuseDeclined, match='stationary filament balance'):
+            verify_motion(planner, [extrude, retract, wrong], [0]*3, 0, planner.q, planner.current_point)
+
+
 def test_verified_archive_commits_instructions_and_support_before_single_visual_jump(monkeypatch):
     from dataclasses import dataclass, field
     import sn_slicer.isolated_motion as motion

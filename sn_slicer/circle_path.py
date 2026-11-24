@@ -9,6 +9,7 @@ import numpy as np
 from scipy.optimize import least_squares
 
 from .math3d import angle, transform_points, unit
+from .audit import PlanningError
 
 
 def fit_circle(points,tolerance,max_chord_error=None):
@@ -149,3 +150,73 @@ def joint_circle(planner, center, normal, start, direction, fit_error):
                         if arrival is not None:
                             return JointCircle(first, axis, turn, arrival)
     return None
+
+
+def best_joint_circle(planner, anchors, arc, to_part, *, search_seams=True):
+    """Find a *preferred* verified circular winding, without changing fallback policy.
+
+    A closed bead loop can be traversed from any seam and (for symmetric
+    constant-width closed walls) in either direction.  Changing the traversal
+    can avoid a large C-axis unwind from the previous layer.  Proposed starts
+    still go through joint_circle's FK, limit and collision-checked arrival.
+
+    If no winding is accessible, callers may retain the geometrically certified
+    arc and run their normal deposition candidate search, *including the user's
+    ordinary planar fallback policy*.  This function never filters candidates.
+    """
+    points=np.asarray(anchors, dtype=float)
+    if points.ndim != 2 or points.shape[1] != 3 or len(points) < 5:
+        return points, arc, None
+    if not np.allclose(points[0], points[-1], rtol=0., atol=1e-10):
+        return points, arc, None
+    count=len(points)-1
+    center=transform_points(to_part, arc['center'])
+    normal=np.asarray(to_part[:3, 2], dtype=float)
+    if not search_seams:
+        orbit=joint_circle(planner, center, normal,
+                           transform_points(to_part, points[0]),
+                           arc['direction'], arc['fit_error_mm'])
+        return points, arc, orbit
+
+    # Prefer where the previous deposition finished, then explore evenly
+    # spaced seams. Never change source geometry or silently discard a wall.
+    previous=np.asarray(planner.current_point, dtype=float)
+    travel_distance=np.linalg.norm(transform_points(to_part, points[:-1])-previous, axis=1)
+    nearest=int(np.argmin(travel_distance))
+    indices=list(dict.fromkeys((nearest, 0, count//4, count//2, 3*count//4)))
+    indices.sort(key=lambda i:(travel_distance[i],i))
+    best=None
+    # Reversing a closed, constant-flow contour deposits the identical swept
+    # geometry while making the opposite rotary winding available.  This is
+    # not permitted for paths with explicit direction-dependent extrusion;
+    # the caller only invokes us on identity-mapped, unmodified solid rings.
+    for reverse in (False, True):
+        oriented=points[::-1] if reverse else points
+        oriented_arc=({**arc,'direction':-arc['direction'],
+                       'reverse_winding_for_entry':True} if reverse else arc)
+        for original_index in indices:
+            # Convert the preferred seam's source index after reversal.
+            seam=(count-original_index)%count if reverse else original_index
+            trial=np.concatenate((oriented[seam:count],oriented[:seam+1]))
+            try:
+                planner.audit.checkpoint()
+                orbit=joint_circle(planner,center,normal,
+                                   transform_points(to_part,trial[0]),
+                                   oriented_arc['direction'],arc['fit_error_mm'])
+            except PlanningError as exc:
+                # If a checked candidate was found before the *shared*
+                # speculative deadline expired, keep it. Other failures are
+                # not optional and must retain their ordinary error semantics.
+                if exc.code != 'SEGMENT_TIME_LIMIT' or best is None:
+                    raise
+                return best[1],best[2],best[3]
+            if orbit is None:
+                continue
+            cost=float(planner.kinematics.time_score(planner.q,orbit.start))
+            if best is None or cost < best[0]:
+                best=(cost,trial,oriented_arc,orbit)
+            # An already checked near-zero transition need not spend any
+            # further CPU exploring equivalent winding seams.
+            if cost < 2.0:
+                return trial,oriented_arc,orbit
+    return (points,arc,None) if best is None else (best[1],best[2],best[3])

@@ -127,6 +127,34 @@ def test_parallel_chunk_paths_equal_serial_and_fail_closed(tmp_path):
         audit.close()
 
 
+def test_parallel_recovery_reuses_complete_worker_archives(tmp_path):
+    s = quiet_settings(layer_height=2, walls=1, infill=.2, solid_layers=1,
+                       field_enabled=False, parallel_slicing=True)
+    mesh = demo_mesh("mushroom")
+    original = Audit(s, tmp_path / "original")
+    try:
+        chunks = decompose(mesh, s, original)
+        report = certify_chunks(chunks, mesh, s, original)
+        prepared = prepare_parallel(chunks, s, original, report)
+    finally:
+        original.close()
+
+    resumed = Audit(s, tmp_path / "resumed")
+    try:
+        producer = prepare_parallel(chunks, s, resumed, report, stream=True,
+                                    resume_source=original.directory / "session.snlog")
+        try:
+            assert set(producer.results) == set(prepared)
+            for chunk_id, path in prepared.items():
+                assert producer.wait_for(chunk_id).read_bytes() == path.read_bytes()
+                assert list(producer.iter_paths(chunk_id))
+            assert not producer.chunk_slots
+        finally:
+            producer.close()
+    finally:
+        resumed.close()
+
+
 def test_exact_stock_kinematics_and_custom_chain_uses_general_solver(tmp_path):
     s = quiet_settings(); audit = Audit(s, tmp_path)
     try:

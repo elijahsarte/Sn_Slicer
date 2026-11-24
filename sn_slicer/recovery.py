@@ -24,6 +24,7 @@ class ResumePoint:
     selection_history: list = field(default_factory=list)
     verification_prefix: list | None = None
     requested_instruction_count: int | None = None
+    shortcut_adoptions: list = field(default_factory=list)
 
 
 @dataclass
@@ -37,6 +38,7 @@ class SavedSlice:
     component_meshes: dict
     selected_chunks: list | None = None
     selection_history: list = field(default_factory=list)
+    shortcut_adoptions: list = field(default_factory=list)
 
     def at(self, instruction_count=None):
         count = len(self.instructions) if instruction_count is None else instruction_count
@@ -66,7 +68,8 @@ class SavedSlice:
         return ResumePoint(self.source, self.instructions[:boundary],checkpoint,
                            self.component_meshes,beads,self.selected_chunks,
                            self.selection_history[:checkpoint.get('schedule_count',0)] if checkpoint else [],
-                           verification_prefix=verify,requested_instruction_count=count)
+                           verification_prefix=verify,requested_instruction_count=count,
+                           shortcut_adoptions=self.shortcut_adoptions)
 
 
 
@@ -92,8 +95,23 @@ def load_saved_slice(path, *, allow_preview=False):
     path = allowed_path(path)
     checkpoints, records = [], []
     selection_history=[]
+    shortcut_adoptions = []
+    last_contour = {}
     preview = False
     selected_chunks = None
+
+    def record_geometry_event(stage, data):
+        if stage == 'resume_checkpoint':
+            checkpoints.append(data)
+            if 'chunk' in data and 'contour' in data:
+                last_contour[data['chunk']] = data['contour']
+        elif stage == 'shortcut_adoption':
+            chunk = data['chunk']
+            # Early async journals recorded the adoption immediately after
+            # pulling a path and before committing its boundary.
+            shortcut_adoptions.append({
+                **data, 'path_index': data.get('path_index', last_contour.get(chunk, -1)+1)})
+
     if path.suffix.lower() in REPLAY_SUFFIXES:
         missing_commands = False
 
@@ -111,8 +129,8 @@ def load_saved_slice(path, *, allow_preview=False):
                 from .instruction_blocks import records as block_records
                 records.extend(enumerate((Instruction(**c) for c in block_records(event['data']['block'])),
                                          event['data']['start_index']))
-            elif stage == "resume_checkpoint":
-                checkpoints.append(event["data"])
+            elif stage in ('resume_checkpoint', 'shortcut_adoption'):
+                record_geometry_event(stage, event['data'])
             elif stage=='schedule_batch':selection_history.append(event['data'])
             elif stage == "chunk_test":
                 preview = True
@@ -143,9 +161,11 @@ def load_saved_slice(path, *, allow_preview=False):
                                 if custom else {})
             records = [(index, Instruction(**record)) for index, record in zip(
                 (i for i, in reader.db.execute("SELECT idx FROM instructions ORDER BY idx")), reader.instructions())]
-            checkpoints = [reader.event(seq)["data"] for seq, in reader.db.execute(
-                "SELECT sequence FROM events WHERE stage='resume_checkpoint' ORDER BY sequence")]
-            selection_history=[reader.event(seq)['data'] for seq, in reader.db.execute(
+            for seq, stage in reader.db.execute(
+                    "SELECT sequence,stage FROM events WHERE stage IN "
+                    "('resume_checkpoint','shortcut_adoption') ORDER BY sequence"):
+                record_geometry_event(stage, reader.event_data(seq)[1])
+            selection_history=[reader.event_data(seq)[1] for seq, in reader.db.execute(
                 "SELECT sequence FROM events WHERE stage='schedule_batch' ORDER BY sequence")]
             inherited=reader.state('inherited_resume',{})
             if len(records)<len(inherited.get('instructions',[])):
@@ -176,4 +196,5 @@ def load_saved_slice(path, *, allow_preview=False):
         **({} if 'quality_fallback' in settings else {'quality_fallback':False}),
     })
     selection_history=_schedule_positions(selection_history,instructions)
-    return SavedSlice(path, document, machine, settings, instructions, checkpoints, component_meshes,selected_chunks,selection_history)
+    return SavedSlice(path, document, machine, settings, instructions, checkpoints,
+                      component_meshes, selected_chunks, selection_history, shortcut_adoptions)

@@ -6,12 +6,24 @@ from math import dist
 import threading
 
 import numpy as np
+from .instruction_blocks import deferred, event_blocks, interpolated_motion, last_record, records
 from .rendering import PathBatches
 
 
 OVERLAY_STAGES = ("machine", "chunk", "attachment", "rotation_field", "deformation",
                   "classify", "support_proposal", "deposition_support", "assumed_substrate",
                   "parallel_worker", "prepared_path", "failure", "collision")
+
+
+def event_endpoint(event):
+    command = event.get('visual', {}).get('instruction')
+    if command is None and event['stage'] == 'instruction':
+        command = event.get('data', {}).get('instruction')
+    if command is None:
+        blocks = event_blocks(event)
+        if blocks:
+            command = last_record(blocks[-1])
+    return command
 
 
 class ReplayView:
@@ -26,13 +38,14 @@ class ReplayView:
         self.previous = None
         self._lock=threading.RLock()
 
-    def motion(self, position, command):
-        with self._lock:self._motion(position,command)
+    def motion(self, position, command, *, interpolated=False):
+        with self._lock:
+            self._motion(position, command, interpolated)
 
-    def _motion(self, position, command):
+    def _motion(self, position, command, interpolated):
         point = command["point"]
         if self.previous is not None and dist(self.previous, point) > 1e-7:
-            mode = command["mode"] if command["kind"] == "extrude" else "transition"
+            mode = PathBatches.motion_mode(command, interpolated)
             group = PathBatches.path_group(mode, command.get("role"), command["kind"])
             key = mode, group
             if key not in self.keys:
@@ -48,21 +61,21 @@ class ReplayView:
         with self._lock:self._event(position,event)
 
     def _event(self, position, event):
-        from .instruction_blocks import deferred, records
         if deferred(event):
             return
         visual = event.get("visual", {})
-        if 'instruction_blocks' in visual:
-            for block in visual['instruction_blocks']:
+        blocks = event_blocks(event)
+        if blocks:
+            for block in blocks:
                 for command in records(block):
-                    self.motion(position, command)
+                    self._motion(position, command, bool(block['layer_step']))
             return
-        command = visual.get("instruction")
-        if command is None and event["stage"] == "instruction":
-            command = event.get("data", {}).get("instruction")
-        if command:
-            self.motion(position, command)
         stage = event["stage"]
+        if stage == 'chunk_complete' and event.get('data', {}).get('already_indexed'):
+            return
+        command = event_endpoint(event)
+        if command:
+            self._motion(position, command, interpolated_motion(event))
         if stage in OVERLAY_STAGES and (visual or stage == "failure"):
             self.overlay(position, stage, visual)
 

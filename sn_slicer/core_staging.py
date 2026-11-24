@@ -15,6 +15,24 @@ from .math3d import transform_points, translation
 from .solid_boolean import boolean
 
 
+def _section_has_rotary_curvature(cross_section, settings):
+    """Test shape geometry, not constant-section alone, for curved walls.
+
+    A perfect cross-section invariant holds for both circular rods and
+    polygonal prisms. Only geometrically straight-edged boundaries qualify
+    as conventional terminal domains; smooth walls remain field domains.
+    The contour classifier is evaluated in automatic geometric mode so the
+    certificate does not depend on a user's global deposition preference.
+    """
+    from .contours import classify_contour
+    from .geometry import polygons
+    return any(classify_contour(np.asarray(ring.coords), "auto",
+                                settings.chord_tolerance, settings.smoothing,
+                                settings.smoothing_length).curved
+               for polygon in polygons(cross_section)
+               for ring in [polygon.exterior, *polygon.interiors])
+
+
 def stage_supported_cores(chunks,settings,audit):
     children=defaultdict(list)
     for chunk in chunks:
@@ -58,6 +76,112 @@ def stage_supported_cores(chunks,settings,audit):
                                 phase='geometry_preparation',machine_printability='undetermined')
         return parts,spans
 
+    def terminal_prismatic_partition(node, attached):
+        """Extract a certified prismatic tip along its own build direction.
+
+        The existing chunk frame is chosen for the *branch's* substrate, not
+        necessarily for a prismatic tip that turns sideways. Examine all six
+        signed directions of the local frame, transform the exact surface
+        into each chart, and apply the identical cross-section certificate.
+        The supporting branch always retains its original field/frame. No
+        assumed primitive, machine-axis name, or model-specific threshold is
+        used. A failed proof simply leaves the original chunk unchanged.
+        """
+        if attached or node.parent is None or node.depth >= settings.max_chunk_depth:
+            return None
+        from .preparation import classify_chunk
+        if not classify_chunk(node,settings)['field']:
+            return None
+        from .homogeneity import homogeneous_regions
+        from .subdomain_split import terminal_prism_cut
+        height=float(settings.layer_height)
+        surface_tol=min(1e-6,settings.chord_tolerance*1e-3)
+        # Rows map old local xyz to the candidate's xyz. Every rotation is
+        # proper (determinant +1), so watertight volume winding is preserved.
+        frames = (
+            ('+Z', ((1,0,0),(0,1,0),(0,0,1))),
+            ('+X', ((0,1,0),(0,0,1),(1,0,0))),
+            ('-X', ((0,-1,0),(0,0,1),(-1,0,0))),
+            ('+Y', ((0,0,1),(1,0,0),(0,1,0))),
+            ('-Y', ((0,0,1),(-1,0,0),(0,-1,0))),
+            ('-Z', ((-1,0,0),(0,1,0),(0,0,-1))),
+        )
+        for direction, rows in frames:
+            audit.checkpoint()
+            rotation=np.asarray(rows,dtype=float)
+            oriented=node.mesh.copy()
+            oriented.vertices=np.asarray(node.mesh.vertices)@rotation.T
+            if not oriented.is_volume:
+                continue
+            low,high=map(float,oriented.bounds[:,2])
+            support=np.asarray(node.support_points,dtype=float)@rotation.T
+            regions=homogeneous_regions(oriented,settings,audit)
+            selected=terminal_prism_cut(regions,(low,high),support,height,surface_tol)
+            if selected is None:
+                continue
+            region,cut=selected
+            # Constant cross-section alone is NOT a conventional-motion
+            # certificate: a circular rod is homogeneous along its axis too.
+            # Inspect the exact certified tip section and retain rotation-
+            # field treatment when the section contains coherent curvature.
+            # This is independent of box/cylinder identity or chunk names.
+            from .geometry import section
+            sample=cut+min(height*.5,(float(region.top)-cut)*.5)
+            tip_section=section(oriented,sample)
+            if tip_section.is_empty or _section_has_rotary_curvature(tip_section,settings):
+                continue
+            margin=max(1.,settings.line_width*2)
+            slab=trimesh.creation.box([*(oriented.extents[:2]+2*margin),
+                                        cut-low+margin])
+            slab.apply_translation([*oriented.bounds.mean(axis=0)[:2],
+                                    (low-margin+cut)/2])
+            try:
+                lower_oriented=boolean([oriented,slab],'intersection')
+                upper_oriented=boolean([oriented,slab],'difference')
+            except (ValueError,RuntimeError) as exc:
+                audit.emit('terminal_prism_declined','Exact internal cut unavailable',
+                           level='DEBUG',data={'chunk':node.id,
+                                               'direction':direction,'reason':str(exc)})
+                continue
+            bound=max(1e-6,abs(node.mesh.volume)*1e-8)
+            if (not lower_oriented.is_volume or not upper_oriented.is_volume
+                    or min(lower_oriented.volume,upper_oriented.volume)<settings.minimum_chunk_volume
+                    or abs(lower_oriented.volume+upper_oriented.volume-node.mesh.volume)>bound
+                    or len(lower_oriented.split())!=1 or len(upper_oriented.split())!=1):
+                continue
+            # The original supporting surface must remain with the branch.
+            # A separate prismatic tip is supported by the exact cut cap.
+            lower=lower_oriented.copy()
+            matrix=np.eye(4);matrix[:3,:3]=rotation.T
+            lower.apply_transform(matrix)
+            # The old attachment lies strictly below the selected plane by
+            # at least half a deposition layer (terminal_prism_cut). Exact
+            # lower = original ∩ halfspace therefore preserves that entire
+            # contact patch without a second expensive spatial-index query.
+            upper=upper_oriented.copy()
+            upper.apply_translation([0.,0.,-cut])
+            cap=upper.vertices[np.abs(upper.vertices[:,2])<=max(tolerance,1e-6)]
+            if len(cap)<3:
+                continue
+            upper_transform=matrix.copy()
+            upper_transform[:3,3]=rotation.T@[0.,0.,cut]
+            context=oriented.copy()
+            context.apply_translation([0.,0.,-cut])
+            audit.emit('terminal_prism_split',
+                       'Separated a certified terminal prism along its own signed attachment direction',
+                       data={'chunk':node.id,'direction':direction,'cut_local_mm':cut,
+                             'constant_section_start_mm':region.bottom,
+                             'constant_section_end_mm':region.top,
+                             'support_volume_mm3':float(lower.volume),
+                             'prism_volume_mm3':float(upper.volume),
+                             'original_volume_mm3':float(node.mesh.volume),
+                             'geometry_changed':False,
+                             'contact_type':'exact planar internal cut'})
+            return {'support':lower,'tip':upper,'tip_rotation':upper_transform,
+                    'tip_support':cap,'tip_context':context,'direction':direction,
+                    'cut':cut}
+        return None
+
     def make(node,mesh,to_part,parent,parent_part,support,depth,name,**extra):
         part=mesh.copy();part.apply_transform(to_part)
         substrate=None
@@ -69,6 +193,34 @@ def stage_supported_cores(chunks,settings,audit):
     def build(node,parent=None,parent_part=None,depth=0):
         attached=children[node.id]
         parts,spans=partition(node,attached)
+        if parts is None:
+            terminal=terminal_prismatic_partition(node,attached)
+            if terminal is not None:
+                # The branch and tip are different local build charts. Only
+                # the prismatic tip inherits the new planar pseudo-bed;
+                # leaving the branch's source frame intact preserves its
+                # rotary-field mapping and its original parent contact.
+                base=make(node,terminal['support'],node.to_part.copy(),
+                          parent,parent_part,node.support_points.copy(),depth,
+                          f'{node.id}.terminal-support',
+                          # Only an axial +Z cut creates a new local top. A
+                          # transverse tip must not suppress the branch's real
+                          # upper skin or change the curved field's build axis.
+                          internal_top=terminal['direction']=='+Z',
+                          skin_context=node.mesh.copy())
+                tip_frame=node.to_part@terminal['tip_rotation']
+                tip=make(node,terminal['tip'],tip_frame,
+                         base.id,base.part_mesh,terminal['tip_support'],depth+1,
+                         f'{node.id}.terminal-prism',internal_bottom=True,
+                         skin_context=terminal['tip_context'])
+                output.extend([base,tip])
+                decisions.append({'source_chunk':node.id,'stage':base.id,
+                                  'terminal_prism':tip.id,
+                                  'direction':terminal['direction'],
+                                  'cut':terminal['cut'],
+                                  'released':[tip.id],
+                                  'continuation_waits_for':[]})
+                return
         if parts is None:
             stage=make(node,node.mesh.copy(),node.to_part.copy(),parent,parent_part,node.support_points.copy(),depth,node.id)
             output.append(stage)
@@ -115,7 +267,13 @@ def stage_supported_cores(chunks,settings,audit):
         record['stage']=names[record['stage']]
         record['released']=[names[name] for name in record['released']]
         record['continuation_waits_for']=[names[name] for name in record['continuation_waits_for']]
+        if 'terminal_prism' in record:
+            record['terminal_prism']=names[record['terminal_prism']]
     if decisions:
         audit.emit('core_staging','Interleaved outboard branches with their required core height',data={'stages':decisions})
-        audit.set_state('core_staging',decisions)
+        # Staging also works with minimal audit sinks used by offline analysis
+        # and geometry-only clients; saving resumable state is supported only
+        # by full run auditors.
+        if hasattr(audit, 'set_state'):
+            audit.set_state('core_staging',decisions)
     return output

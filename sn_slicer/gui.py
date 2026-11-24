@@ -28,10 +28,12 @@ from .dialogs import MachineDialog, SettingsDialog
 from .axes_dialog import AxesDialog
 from .export import export_program, load_program, load_replay, save_replay
 from .geometry import Document, MODEL_FILTER, allowed_path, demo_mesh, geometry_mesh, load_document
+from .instruction_blocks import event_blocks, interpolated_motion
 from .kinematics import Kinematics
 from .math3d import transform_points
 from .planner import Planner, Plan, Instruction
 from .rendering import PathBatches
+from .replay_view import event_endpoint
 from .parallel_preview import ParallelPreview
 from .ui_data import EventSpool, EventTableModel, StateEventStore, diagnostic_preview, display_text, display_data
 from .windowing import fit_window, show_error
@@ -42,11 +44,12 @@ from .preparation import certify_chunks
 from .chunk_testing import ChunkTestDialog, PlaneTestDialog
 from .view_guides import ViewGuides
 
-COLORS = {"conventional": "#15966c", "rotary": "#d47812", "planar_fallback": "#c13d57", "quality_fallback": "#9856bd", "transition": "#477da3"}
+COLORS = {"conventional": "#15966c", "rotary": "#d47812", "interpolated": "#3549b8",
+          "planar_fallback": "#c13d57", "quality_fallback": "#9856bd", "transition": "#477da3"}
 PATH_LAYERS = (("wall", "Walls / boundaries"), ("solid", "Solid skins"), ("infill", "Sparse infill"),
                ("transition", "Travel and reorientation"), ("travel", "Travel moves"), ("transform", "Axis reorientation"),
                ("conventional", "Conventional motion"),
-               ("rotary", "Rotary motion"), ("planar_fallback", "Planar fallback"),
+               ("rotary", "Rotary motion"), ("interpolated", "Interpolated"), ("planar_fallback", "Planar fallback"),
                ("quality_fallback", "Adjusted print orientation"))
 SCENE_LAYERS = (("model", "Source model"), ("contour", "Active contour"), ("workers", "Concurrent geometry preparation (not printing)"),
                 ("proposed-supports", "Support columns"), ("unsupported-surface", "Exterior overhang faces"),
@@ -374,10 +377,11 @@ class Viewport(W.QFrame):
             self.parallel_preview.clear()
             self.dirty = True
         instruction = visual.get("instruction")
-        if instruction and 'instruction_blocks' not in visual:
+        indexed_completion = event.get('stage') == 'chunk_complete' and event.get('data', {}).get('already_indexed')
+        if instruction and not indexed_completion and not event_blocks(event):
             point = np.asarray(instruction["point"])
             if self.previous is not None and np.linalg.norm(point-self.previous) > 1e-7:
-                key = instruction["mode"] if instruction["kind"] == "extrude" else "transition"
+                key = self.paths.motion_mode(instruction, interpolated_motion(event))
                 self.paths.append(key, self.previous, point, instruction.get("role", ""), instruction["kind"],
                                   instruction.get("normal", (0., 0., 1.)))
             self.previous = point
@@ -507,7 +511,10 @@ class MainWindow(W.QMainWindow):
         root.addLayout(top)
         self.viewport = Viewport(); self.viewport.setMinimumSize(100, 100); root.addWidget(self.viewport, 1)
         legend = W.QHBoxLayout()
-        for name, color in [("Conventional", COLORS["conventional"]), ("Rotary", COLORS["rotary"]), ("Travel", COLORS["transition"]), ("Fallback", COLORS["planar_fallback"])]:
+        for name, key in (("Conventional", "conventional"), ("Rotary", "rotary"),
+                          ("Interpolated", "interpolated"), ("Travel", "transition"),
+                          ("Fallback", "planar_fallback")):
+            color = COLORS[key]
             label = W.QLabel("● "+name); label.setStyleSheet(f"color: {color}; font-size: 9pt"); legend.addWidget(label)
         legend.addStretch(); root.addLayout(legend)
         playback = W.QHBoxLayout()
@@ -904,7 +911,10 @@ class MainWindow(W.QMainWindow):
                 self.error("Save failed", exc)
 
     def set_busy(self, busy):
-        self.sidebar_controls.setEnabled(not busy)
+        # isRunning() can still be false immediately before QThread.start().
+        # Keep edits locked throughout the launch window too.
+        self._slicing_busy = bool(busy)
+        self.sidebar_controls.refresh_access()
         self.resume_file_action.setEnabled(not busy)
         self.verify_support_action.setEnabled(not busy)
         for widget in (self.open_button, self.units, self.machine_button, self.settings_button, self.load_profile_button, self.load_replay_button, *self.sample_actions):
@@ -1080,8 +1090,10 @@ class MainWindow(W.QMainWindow):
         if self.worker and self.worker.audit:
             if self.worker.audit.pause.is_set():
                 self.worker.audit.pause.clear(); self.pause_button.setText("Resume")
+                self.stage_label.setText("Pausing at the next planning checkpoint · runtime-safe options can be changed while paused")
             else:
                 self.worker.audit.pause.set(); self.pause_button.setText("Pause")
+            self.sidebar_controls.refresh_access()
 
     def cancel_slice(self):
         if self.worker:
@@ -1239,21 +1251,26 @@ class MainWindow(W.QMainWindow):
             return
         if event.get("visual") or event["stage"] == "failure":
             self.viewport.ingest(event, self.visual_toggle.isChecked())
-        if event['stage'] == 'chunk_complete':
+        stage, data = event['stage'], event.get('data', {})
+        if event_blocks(event) or (stage == 'chunk_complete' and not data.get('already_indexed')):
             store = self.replay_events if replay else self.events
             target = self.replay_index if position is None else position
             index = store.replay_view
             _, start, end = index.window(target, self.viewport.paths.limit)
             self.viewport.paths.seek(index, start, end)
-            final = event['visual']['instruction']
-            self.viewport.previous = np.asarray(final['point'])
-            self.viewport.pending_q = final['joints']
+            final = event_endpoint(event)
+            if final is not None:
+                self.viewport.previous = np.asarray(final['point'])
+                self.viewport.pending_q = final['joints']
             self.viewport.dirty = True
-            self.stats_label.setText(f"{event['data']['instructions']:,} instructions · chunk completed")
         # A finished worker can still have events waiting for the bounded UI
         # drain. Draw and log them without replacing the final outcome.
         if self._session_finished and not replay:
             return
+        if stage == 'chunk_complete':
+            self.stats_label.setText(f"{data['instructions']:,} instructions · chunk completed")
+        elif stage == 'instruction_cycle':
+            self.stats_label.setText(f"{data['start_index']+data['count']:,} instructions")
         if event["stage"] not in ("ik_candidate", "ik_iteration", "collision", "inverse_map", "collision_sample"):
             self.stage_label.setText(display_text(event["message"]))
         if event["stage"] == "instruction":
@@ -1408,7 +1425,7 @@ class MainWindow(W.QMainWindow):
         if pose_position >= 0:
             pose = store[pose_position]
             visual = pose.get("visual", {})
-            command = visual.get("instruction") or pose.get("data", {}).get("instruction", {})
+            command = event_endpoint(pose) or {}
             viewport.pending_q = command.get("joints", visual.get("joints", viewport.pending_q))
         viewport.dirty = True
         viewport.redraw()
@@ -1491,7 +1508,7 @@ class MainWindow(W.QMainWindow):
                     self.viewport.paths.set_visible(group, visible)
             if "keep_field_overlays" in interface: self.actions["Keep field overlays during deposition"].setChecked(interface["keep_field_overlays"])
             result = reader.state("result", {})
-            instructions = [Instruction(**i) for i in self.events.index_replay(reader.instructions())]
+            instructions = [Instruction(**i) for i in self.events.index_replay()]
             if instructions:
                 complete = result.get("stage") == "complete"
                 self.plan = Plan(machine.model_dump(), settings.model_dump(), source["source"], source["sha256"], instructions,
@@ -1668,15 +1685,17 @@ def launch(model=None, machine_path=None, settings_path=None, scale=1, demo=None
             QtCore.QTimer.singleShot(200,capture_outcome)
             return
         capture_validation('complete' if window.plan and window.plan.complete else 'stopped')
-    if model:
+    if model or demo:
         def open_and_slice():
-            window.open_model(path=str(model), scale_override=scale)
+            if model:
+                window.open_model(path=str(model), scale_override=scale)
+            else:
+                window.load_sample(demo)
             capture_validation('model-ready')
             if slice_on_open and window.document is not None:
+                window.visual_toggle.setChecked(True)
                 window.start_slice()
                 if validation_directory and window.worker:
                     window.worker.finished.connect(capture_outcome)
         QtCore.QTimer.singleShot(0, open_and_slice)
-    elif demo:
-        QtCore.QTimer.singleShot(0, lambda: window.load_sample(demo))
     return application.exec()

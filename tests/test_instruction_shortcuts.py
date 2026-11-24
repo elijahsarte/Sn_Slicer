@@ -135,7 +135,8 @@ def test_instruction_shortcut_excludes_fixed_obstacle_from_future_material(tmp_p
         # Suppress fixture/machine box pairs only; fixture/deposited-material
         # collisions remain active, so later ordinary planning must stop.
         ignore_collisions_with=[c.name for c in machine.components]))
-    config = settings(record_state=False, output_directory=str(tmp_path/"outputs"))
+    config = settings(record_state=False, instruction_shortcut_version=3,
+                      output_directory=str(tmp_path/"outputs"))
     events = []
     audit = Audit(config, tmp_path, callback=events.append)
     planner = Planner(Document(box(), "obstructed cube", "cube", np.zeros(3)), machine, config, audit)

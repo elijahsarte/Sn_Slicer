@@ -16,6 +16,18 @@ def test_target_route_space_spans_transverse_normals_and_independent_roll():
     np.testing.assert_allclose(space.frame(np.pi, .73)[0], -space.up, atol=1e-12)
 
 
+def test_deposition_proposals_try_small_tilts_and_keep_both_sideways_directions():
+    space = TargetRouteSpace.at(np.zeros(3), np.array([0., 0., 1.]), np.array([1., 0., 0.]))
+    poses = list(space.samples(10, near_spacing=np.deg2rad(3.)))
+    normals = np.array([normal for normal, _ in poses])
+    closeness = normals @ space.up
+    assert np.all(np.diff(closeness) <= 1e-12)
+    np.testing.assert_allclose(closeness[:4], np.cos(np.deg2rad(3.)))
+    assert any(np.allclose(n, [0, 1, 0]) for n in normals)
+    assert any(np.allclose(n, [0, -1, 0]) for n in normals)
+    assert closeness[-1] < 0
+
+
 def test_sideways_route_preserves_bead_center_and_volume_at_continuous_tilts():
     centers = np.array([[1., -3., 4.], [1., 7., 4.]])
     space = BeadRouteSpace(centers, np.array([0., 0., 1.]), np.array([1., 0., 0.]), .32, .46)

@@ -8,7 +8,49 @@ from .audit import PlanningError
 from .math3d import PATH_POSITION_EPSILON
 
 
-def conserve_roundoff(lengths,source_lengths,amounts,filament_per_mm,settings,role,audit):
+def _one_sided_transfers(ids, neighbors, lengths, source_lengths, amounts, boundary_density,
+                         bound, settings, field_profile):
+    """Certify and assign each side of one explicit height transition."""
+    if field_profile is None or len(neighbors) != 2:
+        return None
+    points, source_points, heights = field_profile
+    markers = ids[(lengths[ids] == 0) & (source_lengths[ids] == 0)
+                  & (heights[ids] != heights[ids+1])]
+    if len(markers) != 1 or np.any((lengths[ids] == 0) != (source_lengths[ids] == 0)):
+        return None
+    marker = int(markers[0])
+    if amounts[marker] != 0:
+        return None
+
+    # Below the motion resolution, allow at most two minimum-length steps
+    # on either side of an explicit boundary. Check the actual prepared
+    # polylines, local height and filament independently for both sides.
+    cap = min(2*bound, settings.chord_tolerance*.25, settings.position_tolerance*.25)
+    underside_tolerance = min(.03, settings.layer_height*.05)*.25
+    result = []
+    for edges, target, adjacent in ((ids[ids < marker], neighbors[0], neighbors[0]+1),
+                                     (ids[ids > marker], neighbors[1], neighbors[1])):
+        if not len(edges):
+            continue
+        first, end = int(edges[0]), int(edges[-1]+1)
+        physical_arc = float(lengths[edges].sum())
+        source_arc = float(source_lengths[edges].sum())
+        flow = float(amounts[edges].sum())
+        if (max(physical_arc, source_arc) > cap or not np.isfinite(boundary_density)
+                or flow > cap*boundary_density
+                or physical_arc-np.linalg.norm(points[end]-points[first]) > cap*1e-3
+                or source_arc-np.linalg.norm(source_points[end]-source_points[first]) > cap*1e-3
+                or np.max(np.abs(heights[first:end+1]-heights[adjacent])) > underside_tolerance):
+            return None
+        result.append((target, dict(first=first,last=end-1,filament_mm=flow,
+                                    source_length_mm=source_arc,mapped_length_mm=physical_arc,
+                                    source_chart_error_bound_mm=cap,physical_error_bound_mm=cap,
+                                    boundary_filament_per_mm=boundary_density,one_sided_height_marker=marker)))
+    return result
+
+
+def conserve_roundoff(lengths,source_lengths,amounts,filament_per_mm,settings,role,audit,
+                      *, mapped_field=False, field_profile=None):
     usable=lengths>=PATH_POSITION_EPSILON
     if usable.all():return usable,amounts,{}
     details=dict(role=role,skipped_segments=int((~usable).sum()),
@@ -36,17 +78,42 @@ def conserve_roundoff(lengths,source_lengths,amounts,filament_per_mm,settings,ro
         density=max(filament_per_mm,*(float(amounts[j]/lengths[j]) for j in neighbors))
         # Each connected omitted interval has a Hausdorff bound <= its arc
         # length. A long collapsed source span cannot hide among tiny steps.
-        if not np.isfinite(density) or max(source,mapped)>bound or filament>bound*density:
+        source_bound = bound
+        stretch = None
+        if (mapped_field and source > bound and len(neighbors) == 2
+                and np.all(source_lengths[neighbors] > 0)):
+            # Source distance is measured in the deformed slicing chart.
+            # Allow its bound to scale only as much as demonstrated by BOTH
+            # neighboring retained edges and every individual omitted edge.
+            # A zero-length height marker must also have zero source length.
+            stretch = float(np.min(lengths[neighbors]/source_lengths[neighbors]))
+            if (0 < stretch < 1. and np.all(lengths[ids] >= stretch*source_lengths[ids])):
+                source_bound = min(bound/stretch, settings.chord_tolerance*.25,
+                                   settings.position_tolerance*.25)
+        if (not np.isfinite(density) or source>source_bound or mapped>bound
+                or filament>bound*density):
+            split = _one_sided_transfers(ids,neighbors,lengths,source_lengths,amounts,density,
+                                         bound,settings,field_profile)
+            if split is not None:
+                for target, record in split:
+                    result[target] += record['filament_mm']
+                    transfers.setdefault(target,[]).append(record)
+                result[ids] = 0.
+                continue
             reject(run_start=int(ids[0]),run_end=int(ids[-1]),run_source_length_mm=source,
                    run_mapped_length_mm=mapped,run_filament_mm=filament,run_error_bound_mm=bound,
+                   source_chart_error_bound_mm=source_bound, retained_minimum_stretch=stretch,
                    boundary_filament_per_mm=density)
         target=int(ids[-1]+1) if ids[-1]+1<len(usable) else int(ids[0]-1)
         assert usable[target]
         result[target]+=filament;result[ids]=0.
         transfers.setdefault(target,[]).append(dict(first=int(ids[0]),last=int(ids[-1]),filament_mm=filament,
                                                     source_length_mm=source,mapped_length_mm=mapped,
+                                                    source_chart_error_bound_mm=source_bound,
+                                                    physical_error_bound_mm=bound,
+                                                    retained_minimum_stretch=stretch,
                                                     boundary_filament_per_mm=density))
     audit.emit('path_roundoff_transfer','Conserved isolated sub-resolution interval filament in adjacent checked moves',level='DEBUG',
-               data={**details,'transfers':transfers,'filament_dropped':0.,'per_connected_interval_error_mm':bound},
-               math={'rule':'each connected source/mapped arc and filament-equivalent length <= bound; all transferred flow is physically checked on its receiving move'})
+               data={**details,'transfers':transfers,'filament_dropped':0.},
+               math={'rule':'arcs and filament-equivalent length obey their recorded bounds; any height-boundary certificate transfers flow to checked receiving moves on the same side'})
     return usable,result,transfers

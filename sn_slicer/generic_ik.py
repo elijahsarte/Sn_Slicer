@@ -13,10 +13,11 @@ No collisions, joint limits, or deposition support checks are relaxed.
 from __future__ import annotations
 
 import ast
+from collections import OrderedDict
 
 import numpy as np
 
-from .math3d import rotation, translation
+from .math3d import rotation, translation, unit
 
 
 class GenericIK:
@@ -32,6 +33,10 @@ class GenericIK:
         self.machine = kin.machine
         self.count = len(self.machine.axes)
         self._components = kin.components
+        self._origins = {name: translation(component.origin) for name, component in self._components.items()}
+        self._tcp = np.asarray(self.machine.tcp, dtype=float)
+        self._up = np.asarray(self.machine.tool_up, dtype=float)
+        self._up /= np.linalg.norm(self._up)
         self._axis_by_component = {name: [] for name in self._components}
         for i, axis in enumerate(self.machine.axes):
             self._axis_by_component[axis.component].append(i)
@@ -39,6 +44,7 @@ class GenericIK:
         # never by sampling a fixed set of joint values.  This is valid even
         # with custom trigonometric and nonlinear expressions.
         self._constant_axis = {}
+        self._axis_derivatives = {}
         for i, axis in enumerate(self.machine.axes):
             varying = False
             for transform in axis.transforms:
@@ -50,8 +56,16 @@ class GenericIK:
                                for expr in strings)
             if not varying:
                 self._constant_axis[i] = self._axis_matrix(i, axis.home)
+            else:
+                derivative = self._prove_axis_derivative(axis)
+                if derivative is not None:
+                    self._axis_derivatives[i] = derivative
         self._plans = {False: self._make_plan(False), True: self._make_plan(True)}
+        self._regularizer = np.diag(1e-5/(kin.maximum-kin.minimum))
         self.affine_translation_axes = self._translation_axes()
+        # Certified affine columns are independent of translation coordinates.
+        # The relative tool/bed Jacobian changes only with non-affine joints.
+        self._affine_inverse_cache = OrderedDict()
         self.single_turn_periods = self._single_turn_periods()
 
     @staticmethod
@@ -122,6 +136,27 @@ class GenericIK:
                 proven.append(i)
         return frozenset(proven)
 
+    def _prove_axis_derivative(self, axis):
+        """Describe analytic derivatives for the declared operation product."""
+        derivatives = []
+        for operation in axis.transforms:
+            coefficients = [self._affine_expression(expr) for expr in operation.vector]
+            if any(value is None for value in coefficients):
+                return None
+            if operation.kind == 'translate':
+                derivative = np.zeros((4, 4))
+                derivative[:3, 3] = [slope for slope, _ in coefficients]
+                derivatives.append((derivative, None))
+            else:
+                amount = self._affine_expression(operation.amount)
+                direction = [offset for _, offset in coefficients]
+                if amount is None or any(slope for slope, _ in coefficients) or not any(direction):
+                    return None
+                x, y, z = unit(direction)
+                generator = np.deg2rad(amount[0])*np.array([[0., -z, y], [z, 0., -x], [-y, x, 0.]])
+                derivatives.append((generator, np.asarray(operation.origin, dtype=float)))
+        return derivatives
+
     def _single_turn_periods(self):
         """Joint periods whose relative motion is exactly one rigid rotation."""
         def ancestors(endpoint):
@@ -182,28 +217,59 @@ class GenericIK:
         if rotary and angle(pose.frames[self.machine.tool][:3, :3] @ self.kin.tool_tangent,
                             bed[:3, :3] @ tangent) > settings.orientation_tolerance:
             return None
-        error = pose.tip - target
-        columns = []
-        for index in indices:
-            h = min(1., (self.kin.maximum[index]-current[index])*.5)
-            if h <= 1e-8:
-                h = -min(1., (current[index]-self.kin.minimum[index])*.5)
-            if abs(h) <= 1e-8:
+        # The AST certificate for these axes establishes that their combined
+        # TCP/bed-relative displacement is affine for *fixed* remaining axes.
+        # Cache its inverse by the complete non-affine joint state, not by a
+        # model name, machine configuration, layer or guessed tolerance.
+        # Each returned endpoint is still checked by full forward kinematics.
+        active = self._plans[bool(world)][1]
+        key = (bool(world), tuple(indices),
+               tuple((i, float(current[i])) for i in active if i not in indices))
+        entry = self._affine_inverse_cache.get(key)
+        if entry is None:
+            reference = current.copy()
+            reference[indices] = self.kin.home[indices]
+            reference_pose = self.kin.forward(reference)
+            reference_bed = np.eye(4) if world else reference_pose.frames[self.machine.bed]
+            reference_tip = reference_pose.tip-reference_bed[:3, 3]
+            columns = []
+            for index in indices:
+                h = min(1., (self.kin.maximum[index]-reference[index])*.5)
+                if h <= 1e-8:
+                    h = -min(1., (reference[index]-self.kin.minimum[index])*.5)
+                if abs(h) <= 1e-8:
+                    return None
+                trial = reference.copy()
+                trial[index] += h
+                moved = self.kin.forward(trial)
+                moved_bed = np.eye(4) if world else moved.frames[self.machine.bed]
+                moved_tip = moved.tip-moved_bed[:3, 3]
+                columns.append((moved_tip-reference_tip)/h)
+            jacobian = np.asarray(columns).T
+            if not np.isfinite(jacobian).all():
                 return None
-            trial = current.copy()
-            trial[index] += h
-            moved = self.kin.forward(trial)
-            moved_bed = np.eye(4) if world else moved.frames[self.machine.bed]
-            moved_error = moved.tip-transform_points(moved_bed, point)
-            columns.append((moved_error-error)/h)
-        jacobian = np.asarray(columns).T
-        if not np.isfinite(jacobian).all():
-            return None
-        # A small minimum-distance correction among redundant translational
-        # axes.  If joint limits prevent it, use the full nonlinear optimizer.
-        change = np.linalg.lstsq(jacobian, -error, rcond=1e-12)[0]
+            left, singular, right = np.linalg.svd(jacobian, full_matrices=False)
+            resolved = singular > singular[0]*1e-12
+            inverse = (right.T*np.divide(1., singular, out=np.zeros_like(singular), where=resolved)) @ left.T
+            unique = np.count_nonzero(resolved) == len(indices)
+            anchor = (reference[indices], reference_tip, reference_bed[:3, :3]) if unique else None
+            entry = inverse, anchor
+            self._affine_inverse_cache[key] = entry
+            if len(self._affine_inverse_cache) > 256:
+                self._affine_inverse_cache.popitem(last=False)
+        else:
+            self._affine_inverse_cache.move_to_end(key)
+        # Redundant translations use the least-norm solution; no rotary axis
+        # changes. Limits and the exact forward endpoint still gate acceptance.
+        inverse, anchor = entry
         q = current.copy()
-        q[indices] += change
+        if anchor is None:
+            q[indices] += inverse @ (target-pose.tip)
+        else:
+            # A unique translation solution need not inherit roundoff from
+            # the previously accepted affine coordinates.
+            reference, reference_tip, reference_rotation = anchor
+            q[indices] = reference + inverse @ (reference_rotation @ point-reference_tip)
         if np.any(q < self.kin.minimum-1e-9) or np.any(q > self.kin.maximum+1e-9):
             return None
         q = np.clip(q, self.kin.minimum, self.kin.maximum)
@@ -336,15 +402,31 @@ class GenericIK:
         return matrix
 
     def _axis_with_derivative(self, i, value, minimum, maximum):
-        """Differentiate a *local* joint, respecting configured joint bounds.
+        """Differentiate a local joint's declared transform product.
 
         Central differences generally have second-order truncation error;
         one-sided differences are used only where an endpoint forbids a
         symmetric perturbation.  Nonlinear axis expressions are supported.
         """
-        center = self._axis_matrix(i, value)
         if i in self._constant_axis:
-            return center, np.zeros((4, 4))
+            return self._constant_axis[i], np.zeros((4, 4))
+        exact = self._axis_derivatives.get(i)
+        if exact is not None:
+            center = derivative = None
+            for piece, (matrix, origin) in zip(self.kin.operations_at(i, value), exact):
+                if origin is None:
+                    local_derivative = matrix
+                else:
+                    local_derivative = np.zeros((4, 4))
+                    local_derivative[:3, :3] = matrix @ piece[:3, :3]
+                    local_derivative[:3, 3] = -local_derivative[:3, :3] @ origin
+                if center is None:
+                    center, derivative = piece, local_derivative
+                else:
+                    derivative = derivative @ piece + center @ local_derivative
+                    center = center @ piece
+            return center, derivative
+        center = self._axis_matrix(i, value)
         h = 3e-6 * max(1., abs(value))
         lo, hi = max(minimum, value-h), min(maximum, value+h)
         if hi <= lo:
@@ -371,39 +453,62 @@ class GenericIK:
             component = self._components[name]
             parent = component.parent
             parent_matrix = frames[parent]
-            local = translation(component.origin)
-            if derivatives:
-                dlocal = np.zeros((self.count, 4, 4))
-            for i in self._axis_by_component[name]:
-                if derivatives:
+            local = self._origins[name]
+            axes = self._axis_by_component[name]
+            if derivatives and axes:
+                dlocal = np.empty((len(axes), 4, 4))
+                for offset, i in enumerate(axes):
                     axis_matrix, axis_derivative = self._axis_with_derivative(
                         i, q[i], self.kin.minimum[i], self.kin.maximum[i])
-                    dlocal = np.matmul(dlocal, axis_matrix)
-                    dlocal[i] += local @ axis_derivative
-                else:
-                    axis_matrix = self._axis_matrix(i, q[i])
-                local = local @ axis_matrix
+                    if offset:
+                        dlocal[:offset] = dlocal[:offset] @ axis_matrix
+                    dlocal[offset] = local @ axis_derivative
+                    local = local @ axis_matrix
+            else:
+                for i in axes:
+                    local = local @ self._axis_matrix(i, q[i])
             frames[name] = parent_matrix @ local
             if derivatives:
-                dframes[name] = np.matmul(dframes[parent], local) + np.matmul(parent_matrix, dlocal)
+                derivative = dframes[parent] @ local
+                if axes:
+                    # Each joint is attached to exactly one component, so
+                    # the local product adds only these columns. Descendants
+                    # still inherit the entire ordered parent derivative.
+                    derivative[axes] += parent_matrix @ dlocal
+                dframes[name] = derivative
 
         return frames, dframes
 
     def part_poses(self, joints):
         """Part-space tool poses for any number, kind and ordering of axes."""
-        joints = np.asarray(joints, dtype=float)
-        points = np.empty((len(joints), 3))
-        normals = np.empty((len(joints), 3))
-        tcp = np.asarray(self.machine.tcp, dtype=float)
-        up = np.asarray(self.machine.tool_up, dtype=float)
-        up /= np.linalg.norm(up)
-        for index, q in enumerate(joints):
-            frames, _ = self._frames(q)
-            tool = frames[self.machine.tool]
-            bed = frames[self.machine.bed]
-            tip = tool[:3, :3] @ tcp + tool[:3, 3]
-            points[index] = bed[:3, :3].T @ (tip-bed[:3, 3])
-            normals[index] = bed[:3, :3].T @ (tool[:3, :3] @ up)
+        joints = np.ascontiguousarray(joints, dtype=float)
+        # Hold identical coordinates once per batch. Other coordinates still
+        # use the compiled user expression and original axis operation order.
+        bits = joints.view(np.uint64)
+        frames = {'world': np.eye(4)}
+        for name in self._plans[False][0]:
+            local = self._origins[name]
+            for index in self._axis_by_component[name]:
+                values = joints[:, index]
+                axis_bits = bits[:, index]
+                if len(values) and np.all(axis_bits == axis_bits[0]):
+                    matrices = self._axis_matrix(index, values[0])
+                elif index in self._constant_axis:
+                    matrices = self._constant_axis[index]
+                else:
+                    matrices = np.empty((len(values), 4, 4))
+                    for row, value in enumerate(values):
+                        matrices[row] = self._axis_matrix(index, value)
+                local = local @ matrices
+            frames[name] = frames[self._components[name].parent] @ local
+        # A fixed chain may never have needed a batch dimension.
+        tool = np.broadcast_to(frames[self.machine.tool], (len(joints), 4, 4))
+        bed = np.broadcast_to(frames[self.machine.bed], tool.shape)
+        inverse_rotation = bed[:, :3, :3].swapaxes(1, 2)
+        tip = tool[:, :3, :3] @ self._tcp + tool[:, :3, 3]
+        up = tool[:, :3, :3] @ self._up
+        points = (inverse_rotation @ (tip-bed[:, :3, 3])[..., None])[..., 0]
+        normals = (inverse_rotation @ up[..., None])[..., 0]
         return points, normals
 
     def calculate(self, q, point, normal, tangent, current, rotary=False, world=False, derivatives=True):
@@ -423,9 +528,7 @@ class GenericIK:
         identity = np.eye(4)
         tool = frames[self.machine.tool]
         bed = identity if world else frames[self.machine.bed]
-        tcp_local = np.asarray(self.machine.tcp, dtype=float)
-        up_local = np.asarray(self.machine.tool_up, dtype=float)
-        up_local /= np.linalg.norm(up_local)
+        tcp_local, up_local = self._tcp, self._up
         tool_tip = tool[:3, :3] @ tcp_local + tool[:3, 3]
         tool_up = tool[:3, :3] @ up_local
         target = bed[:3, :3] @ point + bed[:3, 3]
@@ -452,7 +555,7 @@ class GenericIK:
                 dtan = np.einsum('ijk,k->ij', dtool[:, :3, :3], self.kin.tool_tangent)
                 dtarget_tan = np.einsum('ijk,k->ij', dbed[:, :3, :3], tangent)
                 rows.append((dtarget_tan-dtan)*4.)
-            rows.append(np.diag(1e-5/(self.kin.maximum-self.kin.minimum)))
+            rows.append(self._regularizer)
             jacobian = np.concatenate(rows, axis=1).T
         geometry = {'tcp_world': tool_tip, 'target_world': target,
                     'tool_up_world': tool_up, 'normal_world': target_up,

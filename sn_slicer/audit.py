@@ -4,6 +4,7 @@ import contextlib
 import contextvars
 from collections import deque
 import json
+from math import isfinite
 import os
 import platform
 import sqlite3
@@ -35,11 +36,17 @@ class Cancelled(PlanningError):
 
 
 def json_value(value):
+    if type(value) is float:
+        return value if isfinite(value) else str(value)
     if isinstance(value, np.ndarray):
-        return json_value(value.tolist())
+        values = value.tolist()
+        if (value.dtype.kind in "biu" or
+                (value.dtype.kind == "f" and value.dtype.itemsize <= 8 and np.isfinite(value).all())):
+            return values
+        return json_value(values)
     if isinstance(value, np.generic):
         return json_value(value.item())
-    if isinstance(value, float) and not np.isfinite(value):
+    if isinstance(value, float) and not isfinite(value):
         return str(value)
     if isinstance(value, dict):
         return {str(k): json_value(v) for k, v in value.items()}
@@ -84,9 +91,32 @@ class Audit:
         self.cancel = threading.Event()
         self.pause = threading.Event()
         self.pause.set()
+        self._runtime_changes = deque()
         self.emit("run", "Run created", data={"settings": settings.model_dump(), "python": platform.python_version(), "platform": platform.platform(), "schema": 1,
                   "algorithm_revision": ALGORITHM_REVISION, "algorithm_change_log": ALGORITHM_CHANGE_LOG,
                   "algorithm_changes": ALGORITHM_CHANGES})
+
+    def request_runtime_option(self, name, value):
+        """Queue a validated change; the GUI never mutates a working planner."""
+        from .runtime_options import validate_live_change
+        validate_live_change(self.settings, name, value)
+        with self._lock:
+            self._runtime_changes.append((name, value))
+
+    def _apply_runtime_options(self):
+        # Apply on the planning thread, never from the Qt GUI thread. Preserve
+        # the audit's original start settings and also record each transition.
+        with self._lock:
+            changes = list(self._runtime_changes)
+            self._runtime_changes.clear()
+        for name, value in changes:
+            old = getattr(self.settings, name)
+            if old == value:
+                continue
+            setattr(self.settings, name, value)
+            self.emit('runtime_option', 'Applied live slicing option at checkpoint',
+                      data={'option': name, 'old': old, 'new': value,
+                            'applies_to': 'subsequent planning only'})
 
     def checkpoint(self):
         pause_started = time.monotonic()
@@ -95,6 +125,7 @@ class Audit:
                 raise Cancelled()
         if self.cancel.is_set():
             raise Cancelled()
+        self._apply_runtime_options()
         if self._deadline is not None:
             self._deadline += time.monotonic()-pause_started
             if time.monotonic() > self._deadline:

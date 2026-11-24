@@ -63,6 +63,27 @@ def _within_bounds(points, bounds, radii):
     return np.all((points >= bounds[0]-radii[:, None]) & (points <= bounds[1]+radii[:, None]), axis=1)
 
 
+def _ball_query_union(groups):
+    """Return the sorted union of integer point IDs from one tree."""
+    nonempty = [ids for ids in groups if len(ids)]
+    if not nonempty:
+        return np.empty(0, dtype=np.intp)
+    if len(nonempty) == 1:
+        # One ball already visits each tree index at most once.
+        return np.sort(nonempty[0])
+    joined = np.concatenate(nonempty, dtype=np.intp)
+    if len(joined) >= 256:
+        first, last = int(joined.min()), int(joined.max())
+        span = last-first+1
+        if span <= min(8*len(joined), 2_000_000):
+            # Mark a bounded dense range once. Scanning it emits the same
+            # sorted IDs as unique(), including all distinct coincident beads.
+            marked = np.zeros(span, dtype=bool)
+            marked[joined-first] = True
+            return np.flatnonzero(marked)+first
+    return np.unique(joined)
+
+
 @dataclass
 class CollisionResult:
     clear: bool
@@ -173,17 +194,23 @@ class CollisionWorld:
         starts,ends=np.asarray(starts,dtype=float),np.asarray(ends,dtype=float)
         edges=ends-starts;lengths=np.linalg.norm(edges,axis=1)
         valid=lengths>=PATH_POSITION_EPSILON
-        starts,edges,lengths=starts[valid],edges[valid],lengths[valid]
+        if not valid.all():
+            starts,edges,lengths=starts[valid],edges[valid],lengths[valid]
         if not len(lengths):return
         height=self.settings.layer_height if height is None else height
         width=self.settings.line_width if width is None else width
         spacing=min(self.settings.line_width,self.settings.layer_height)
         counts=np.maximum(1,np.ceil(lengths/spacing).astype(int))
-        sites=np.repeat(np.arange(len(counts)),counts)
-        bases=np.repeat(np.r_[0,np.cumsum(counts[:-1])],counts)
-        fractions=(np.arange(len(sites))-bases+.5)/counts[sites]
-        centers=starts[sites]+edges[sites]*fractions[:,None]
-        ds=lengths/counts
+        if counts.max() == 1:
+            centers = starts+edges*.5
+            ds = lengths
+            sites = slice(None)
+        else:
+            sites=np.repeat(np.arange(len(counts)),counts)
+            bases=np.repeat(np.r_[0,np.cumsum(counts[:-1])],counts)
+            fractions=(np.arange(len(sites))-bases+.5)/counts[sites]
+            centers=starts[sites]+edges[sites]*fractions[:,None]
+            ds=lengths/counts
         # Retain the original conservative envelope when a volume-corrected
         # bead is narrower; enlarge it when the actual bead is taller/wider.
         radii=np.sqrt((max(self.settings.line_width,width)/2)**2+(max(self.settings.layer_height,height)/2)**2+(ds/2)**2)[sites]
@@ -266,10 +293,13 @@ class CollisionWorld:
             if bounds is not None and (np.any(query_max<bounds[0]) or np.any(query_min>bounds[1])):
                 continue
             points,radii,tree=self._index_blocks[level]
-            groups=tree.query_ball_point(centers,radius)
-            groups=[np.asarray(ids,dtype=np.int64) for ids in groups if len(ids)]
-            if groups:
-                indices=np.unique(np.concatenate(groups));chunks.append(points[indices]);sizes.append(radii[indices])
+            # The union below already sorts the result. Sorting every
+            # individual KD-tree result repeats that work.
+            groups=tree.query_ball_point(centers, radius, return_sorted=False)
+            indices = _ball_query_union(groups)
+            if len(indices):
+                chunks.append(points[indices])
+                sizes.append(radii[indices])
         if len(self.centers)>self._indexed:
             tail=np.asarray(self.centers[self._indexed:])
             mask=np.any(np.linalg.norm(tail[:,None,:]-centers[None,:,:],axis=2)<=radius,axis=1)
@@ -430,6 +460,13 @@ class CollisionWorld:
             if len(distances):best=min(best,float(distances.min()))
         return best
 
+    def travel_contact(self, pose, endpoints):
+        """Use the nearest permitted tool-tip contact at a travel pose."""
+        tip_part = transform_points(np.linalg.inv(pose.frames[self.machine.bed]), pose.tip)
+        distances = np.linalg.norm(np.asarray(endpoints)-tip_part, axis=1)
+        index = int(np.argmin(distances))
+        return endpoints[index] if distances[index] <= self.machine.contact_allowance else None
+
     def sweep(self, start, end, contact=None, travel=False):
         q0, q1 = np.asarray(start), np.asarray(end)
         delta = abs(q1-q0)
@@ -439,7 +476,8 @@ class CollisionWorld:
         count = max(1, int(np.ceil(np.max(delta/resolution))), int(np.ceil(spatial/self.settings.collision_step_mm)))
         for i, fraction in enumerate(np.linspace(0, 1, count+1)):
             self.audit.checkpoint()
-            pose = self.kinematics.forward(q0+(q1-q0)*fraction)
+            pose = (p0 if i == 0 else p1 if i == count
+                    else self.kinematics.forward(q0+(q1-q0)*fraction))
             current_contact = None
             if contact is not None:
                 if callable(contact):
@@ -447,11 +485,10 @@ class CollisionWorld:
                     # point. Only the same local tool-tip exception applies.
                     current_contact = np.asarray(contact(float(fraction)),dtype=float)
                 elif np.asarray(contact).shape == (2, 3):
-                    current_contact = contact[0]+(contact[1]-contact[0])*fraction
                     if travel:
-                        tip_part = transform_points(np.linalg.inv(pose.frames[self.machine.bed]), pose.tip)
-                        distances = np.linalg.norm(np.asarray(contact)-tip_part, axis=1)
-                        current_contact = contact[int(np.argmin(distances))] if distances.min() <= self.machine.contact_allowance else None
+                        current_contact = self.travel_contact(pose, contact)
+                    else:
+                        current_contact = contact[0]+(contact[1]-contact[0])*fraction
                 else:
                     current_contact = contact
             result = self.check_pose(pose, current_contact)

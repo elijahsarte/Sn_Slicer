@@ -76,6 +76,25 @@ def test_audit_queue_never_blocks_lifecycle_when_full(tmp_path):
     assert kinds[-2:] == ['layer', 'done']
 
 
+def test_worker_mesh_copy_keeps_geometry_without_native_index():
+    import pickle
+    import trimesh
+    from sn_slicer.chunks import Chunk
+
+    mesh = trimesh.creation.box()
+    mesh.metadata['native_section'] = {'sha256': 'source-provenance'}
+    native_index = mesh.triangles_tree
+    chunk = Chunk('branch', mesh, np.eye(4), substrate=mesh, skin_context=mesh)
+    packet = preparation._worker_geometry(chunk, ('mesh', 'part_mesh', 'substrate', 'skin_context'))
+    restored = pickle.loads(pickle.dumps(packet))
+    assert mesh.triangles_tree is native_index
+    for copy in (restored.mesh, restored.substrate, restored.skin_context):
+        np.testing.assert_array_equal(copy.vertices, mesh.vertices)
+        np.testing.assert_array_equal(copy.faces, mesh.faces)
+        assert copy.metadata['native_section'] == mesh.metadata['native_section']
+        assert len(copy.triangles_tree) == len(mesh.faces)
+
+
 @pytest.mark.skipif('fork' not in mp.get_all_start_methods(), reason='fork-backed native-free integration test')
 def test_freed_workers_immediately_take_next_chunks_without_owner_drain(tmp_path, monkeypatch):
     # Fork keeps the test-only writer without overriding the production pool's
@@ -140,6 +159,7 @@ def test_worker_error_aborts_pool_instead_of_silently_skipping_chunk(tmp_path, m
 
 def test_same_frame_independent_chunks_are_available_to_workers_without_motion_test_certificate(tmp_path):
     import trimesh
+    from sn_slicer.config import Settings
     left = trimesh.creation.box(extents=[2., 2., 2.])
     right = left.copy()
     right.apply_translation([10., 0., 0.])
@@ -151,16 +171,16 @@ def test_same_frame_independent_chunks_are_available_to_workers_without_motion_t
                               after=[], support_points=np.zeros((0, 3)),
                               to_part=np.eye(4), homogeneity=())]
     audit, _ = _audit(tmp_path)
-    settings = SimpleNamespace(backend='builtin', chord_tolerance=.04,
-                               parallel_slicing=True, parallel_workers=2,
-                               fast_slicing=False, instruction_shortcut_version=6)
+    settings = Settings(backend='builtin', chord_tolerance=.04,
+                        parallel_slicing=True, parallel_workers=2,
+                        fast_slicing=False, instruction_shortcut_version=6)
     report = preparation.certify_chunks(chunks, source, settings, audit)
     assert not any(r['eligible'] for r in report['chunks'])
     assert all(r['preparation_eligible'] for r in report['chunks'])
     # Isolated test certification still excludes these same-frame chunks;
     # independent geometry work nevertheless receives both assignments.
     class FakePool:
-        def __init__(self, selection, *_):
+        def __init__(self, selection, *_, **options):
             self.selected = {c.id for c in selection}
     original_pool = preparation.ParallelPreparation
     try:

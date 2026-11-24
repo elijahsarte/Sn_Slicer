@@ -103,3 +103,54 @@ def test_roundoff_accepts_nonunit_field_cross_section_but_conserves_its_flow(bui
     assert result.sum()==pytest.approx(amounts.sum(),abs=1e-16)
     assert result[1]==0 and result[2]>amounts[2]
     assert transfers[2][0]['boundary_filament_per_mm']==.13
+
+
+def test_field_roundoff_bounds_source_distance_using_both_retained_edges(build):
+    from sn_slicer.path_roundoff import conserve_roundoff
+    planner,_,_=build
+    # Stress 01 contour 863 includes a zero-length physical height marker
+    # inside this contracting interval.
+    source = np.array([6.716e-8, 7.4e-11, 0., 1.348e-8, 2.691e-8])
+    lengths = source*np.array([.68749, .68749, 1., .68749, .64668])
+    amounts = source*.026
+    usable, result, transfers = conserve_roundoff(
+        lengths, source, amounts, .0748, planner.settings, 'wall', planner.audit, mapped_field=True)
+    np.testing.assert_array_equal(usable, [True, False, False, False, True])
+    assert result.sum() == pytest.approx(amounts.sum(), abs=1e-16)
+    assert transfers[4][0]['source_chart_error_bound_mm'] > 1e-8
+    lengths[3] = 0.
+    with pytest.raises(PlanningError, match='collapsed'):
+        conserve_roundoff(lengths, source, amounts, .0748, planner.settings,
+                          'wall', planner.audit, mapped_field=True)
+
+
+def test_field_roundoff_conserves_flow_on_each_side_of_a_height_marker(build):
+    from sn_slicer.path_roundoff import conserve_roundoff
+    planner, _, _ = build
+    lengths = np.array([3e-8, 5e-9, 0., 8e-9, 4e-9, 3e-8])
+    source = lengths/7.5
+    amounts = lengths*.13
+    heights = np.array([.1, .1, .1, 1.3, 1.3, 1.3, 1.3])
+
+    def coordinates(distances):
+        x = np.r_[0., np.cumsum(distances)]
+        return np.column_stack((x, np.zeros_like(x), np.zeros_like(x)))
+
+    def transfer(field_heights):
+        return conserve_roundoff(lengths, source, amounts, .0748, planner.settings,
+                                 'wall', planner.audit, mapped_field=True, field_profile=(
+                                     coordinates(lengths), coordinates(source), field_heights))
+
+    usable, result, transfers = transfer(heights)
+    np.testing.assert_array_equal(usable, [True, False, False, False, False, True])
+    assert result[0] == pytest.approx(amounts[0]+amounts[1], abs=1e-20)
+    assert result[-1] == pytest.approx(amounts[-1]+amounts[3]+amounts[4], abs=1e-20)
+    assert result.sum() == pytest.approx(amounts.sum(), abs=1e-20)
+    assert transfers[0][0]['one_sided_height_marker'] == transfers[5][0]['one_sided_height_marker'] == 2
+    with pytest.raises(PlanningError, match='collapsed'):
+        transfer(np.full(len(heights), .1))
+    with pytest.raises(PlanningError, match='collapsed'):
+        transfer(np.r_[.1, .2, heights[2:]])
+    lengths[3] = 0.
+    with pytest.raises(PlanningError, match='collapsed'):
+        transfer(heights)

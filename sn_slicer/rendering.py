@@ -132,6 +132,12 @@ class PathBatches:
         return {mode: sum(b["count"] for b in self.batches if b["mode"] == mode) for mode in self.colors}
 
     @staticmethod
+    def motion_mode(command, interpolated=False):
+        if command['kind'] != 'extrude':
+            return 'transition'
+        return 'interpolated' if interpolated else command['mode']
+
+    @staticmethod
     def path_group(mode, role, kind):
         if mode == "transition":
             return kind if kind in ("travel", "transform") else "transition"

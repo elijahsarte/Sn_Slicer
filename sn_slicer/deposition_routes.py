@@ -39,25 +39,36 @@ class TargetRouteSpace:
         heading = np.cos(roll)*meridian + np.sin(roll)*np.cross(normal, meridian)
         return normal, heading
 
-    def samples(self, count):
-        # Include the exact two transverse side faces. A spherical Fibonacci
-        # sequence then covers the rest of the sphere, including inverted poses.
-        for azimuth in (np.pi/2, -np.pi/2):
-            yield self.frame(np.pi/2, azimuth)
-        for i in range(count):
-            yield self.frame(np.arccos(1-2*(i+.5)/count), np.pi*(3-np.sqrt(5))*i)
+    def near_samples(self, spacing):
+        radii = sorted({min(np.pi/2, multiple*spacing) for multiple in (1, 2, 4)})
+        return [(radius, azimuth) for radius in radii for azimuth in np.arange(4)*np.pi/2]
+
+    def samples(self, count, *, near_spacing=None):
+        # Retain the transverse side faces and whole Fibonacci sphere. The
+        # deposition search adds small off-normal tilts before large angles.
+        samples = [(np.pi/2, azimuth) for azimuth in (np.pi/2, -np.pi/2)]
+        samples.extend((np.arccos(1-2*(i+.5)/count), np.pi*(3-np.sqrt(5))*i)
+                       for i in range(count))
+        if near_spacing is not None:
+            samples.extend(self.near_samples(near_spacing))
+            samples.sort(key=lambda sample: sample[0])
+        for tilt, azimuth in samples:
+            yield self.frame(tilt, azimuth)
 
 
-def target_candidates(planner, point, normal, tangent, rotary, *, deposition):
+def target_candidates(planner, point, normal, tangent, rotary, *, deposition, nearby=False):
     """Lazy contact-guided IK for arbitrary machines, alongside nominal IK."""
     from .quality import deposition_height
     settings, kin, audit = planner.settings, planner.kinematics, planner.audit
     space = TargetRouteSpace.at(point, normal, tangent)
-    frames = ((direction, heading, rotary) for direction, heading in space.samples(settings.route_samples))
+    spacing = np.deg2rad(settings.orientation_tolerance)
+    directions = (space.samples(settings.route_samples, near_spacing=spacing if deposition else None)
+                  if not nearby else (space.frame(*sample) for sample in space.near_samples(spacing)))
+    frames = ((direction, heading, rotary) for direction, heading in directions)
     # Free tool roll matters to non-axisymmetric arms and independent
     # attachments even when the TCP and deposited bead normal coincide.
-    rolls = () if rotary else ((*space.frame(0., 0., np.pi*(3-np.sqrt(5))*i), True)
-                               for i in range(settings.route_samples))
+    rolls = () if rotary or nearby else ((*space.frame(0., 0., np.pi*(3-np.sqrt(5))*i), True)
+                                        for i in range(settings.route_samples))
     witnesses = ()
     if deposition:
         witnesses = ((direction, space.forward, rotary) for direction in

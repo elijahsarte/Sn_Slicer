@@ -64,6 +64,21 @@ def last_record(block):
     return next(records(single))
 
 
+def event_blocks(event):
+    if event.get('stage') == 'instruction_cycle':
+        return (event['data']['block'],)
+    return event.get('visual', {}).get('instruction_blocks', ())
+
+
+def interpolated_motion(event):
+    blocks = event_blocks(event)
+    if blocks:
+        # Translated layer recipes advance the layer index. Literal parallel
+        # and recovery blocks keep this step at zero.
+        return bool(blocks[0]['layer_step'])
+    return event.get('context', {}).get('interpolated', False)
+
+
 def chunk_blocks(instructions, start, cycles):
     """Keep ordinary entry/exit instructions and cycle recipes in print order."""
     result, cursor = [], start

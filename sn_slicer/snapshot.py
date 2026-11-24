@@ -11,6 +11,7 @@ from contextlib import closing
 import io
 import lzma
 import json
+from math import isfinite
 import os
 import sqlite3
 import struct
@@ -36,12 +37,13 @@ def inflate(data, *, dictionary=None):
     return raw
 
 
-def pack_array(array):
+def pack_array(array, *, compact=False):
     stream = io.BytesIO()
     np.save(stream, array, allow_pickle=False)
     raw = stream.getvalue()
-    best = zlib.compress(raw, 9)
-    if len(raw)>32768:
+    level = 9 if compact else 3
+    best = zlib.compress(raw, level)
+    if compact and len(raw)>32768:
         # Store exact bytes; this is an additional codec, not a quantization.
         xz=lzma.compress(raw,preset=9 | lzma.PRESET_EXTREME)
         if len(xz)+1<len(best):best=b'L'+xz
@@ -49,9 +51,9 @@ def pack_array(array):
     if width > 1 and array.nbytes:
         offset = len(raw)-array.nbytes
         shuffled = np.frombuffer(raw, dtype=np.uint8, offset=offset).reshape(-1, width).T.tobytes()
-        alternative = b"S"+struct.pack("<II", offset, width)+zlib.compress(raw[:offset]+shuffled, 9)
+        alternative = b"S"+struct.pack("<II", offset, width)+zlib.compress(raw[:offset]+shuffled, level)
         if len(alternative) < len(best):best=alternative
-        if len(raw)>32768:
+        if compact and len(raw)>32768:
             alternative=b'T'+struct.pack('<II',offset,width)+lzma.compress(
                 raw[:offset]+shuffled,preset=9 | lzma.PRESET_EXTREME)
             if len(alternative)<len(best):best=alternative
@@ -129,9 +131,15 @@ class StateLog:
         self.closed = False
 
     def encode(self, value):
+        if type(value) is float:
+            return value if isfinite(value) else str(value)
         if isinstance(value, np.ndarray):
             if value.size < 64:
-                return self.encode(value.tolist())
+                values = value.tolist()
+                if (value.dtype.kind in "biu" or
+                        (value.dtype.kind == "f" and value.dtype.itemsize <= 8 and np.isfinite(value).all())):
+                    return values
+                return self.encode(values)
             array = np.ascontiguousarray(value)
             if array.dtype.hasobject:
                 raise ValueError("Object arrays cannot be saved in a state log")
@@ -142,7 +150,7 @@ class StateLog:
             return {"$array": digest}
         if isinstance(value, np.generic):
             return self.encode(value.item())
-        if isinstance(value, float) and not np.isfinite(value):
+        if isinstance(value, float) and not isfinite(value):
             return str(value)
         if isinstance(value, dict):
             return {str(k): self.encode(v) for k, v in value.items()}
@@ -157,9 +165,12 @@ class StateLog:
         if not self.codec:
             return zlib.compress(json.dumps(encoded, separators=(",", ":"), allow_nan=False).encode(), 9)
         raw = self.codec.pack(encoded)
-        if compress and self.schema >= 3 and len(raw) >= 128:
+        return self._compress_record(raw) if compress else raw
+
+    def _compress_record(self, raw):
+        if self.schema >= 3 and len(raw) >= 128:
             # 0xc1 is reserved in MessagePack and cannot prefix a valid record.
-            packed = b"\xc1"+zlib.compress(raw, 9)
+            packed = b"\xc1"+zlib.compress(raw, 3 if self.schema >= 4 else 9)
             if len(packed) < len(raw):
                 return packed
         return raw
@@ -178,13 +189,14 @@ class StateLog:
             if type_id is None:
                 type_id = len(self._event_types)+1; self._event_types[kind] = type_id
                 self.db.execute("INSERT INTO event_types VALUES(?,?,?,?)", (type_id, *kind))
-            context = self.pack(event.get("context", {}))
-            digest = hashlib.sha256(context).digest()
-            context_id = self._contexts.get(digest)
+            raw_context = self.pack(event.get("context", {}), compress=False)
+            context_id = self._contexts.get(raw_context)
             if context_id is None:
+                context = self._compress_record(raw_context)
+                digest = hashlib.sha256(context).digest()
                 row = self.db.execute("SELECT id FROM contexts WHERE hash=?", (digest,)).fetchone()
                 context_id = row[0] if row else self.db.execute("INSERT INTO contexts(hash,payload) VALUES(?,?)", (digest, context)).lastrowid
-                self._contexts[digest] = context_id
+                self._contexts[raw_context] = context_id
                 if len(self._contexts) > 8192: self._contexts.popitem(last=False)
             body = {k:v for k,v in event.items() if k not in ("schema", "run_id", "sequence", "elapsed", "utc", "stage", "level", "message", "context")}
             if event["stage"] == "instruction" and "instruction" in body.get("visual", {}):
@@ -226,10 +238,8 @@ class StateLog:
             # In schema 4, cross-record byte deltas or per-event zlib-9 would
             # re-compress the same information thousands of times and impede
             # independent random event access. Leave individual exact MessagePack
-            # records raw, then compress the *whole 256-event block* once using
-            # the strongest effective lossless codec. This is faster to write,
-            # smaller for homogeneous solver events, and needs no delta-chain
-            # reconstruction when exploring one arbitrary event.
+            # records raw, then compress the whole 256-event block once.
+            # This needs no delta-chain reconstruction during random reads.
             if self.schema>=4:
                 self._pending_block.append((seq,event['elapsed'],utc,type_id,context_id,payload))
                 if len(self._pending_block)>=256:self._flush_event_block()
@@ -276,11 +286,9 @@ class StateLog:
         if not records:return
         bodies=[row[-1] for row in records]
         plain=msgpack.packb(bodies,use_bin_type=True)
-        zlib_data=zlib.compress(plain,9)
-        payload=b'Z'+zlib_data
-        if len(plain)>8192:
-            extreme=lzma.compress(plain,preset=9 | lzma.PRESET_EXTREME)
-            if len(extreme)+1<len(payload):payload=b'L'+extreme
+        # This runs synchronously inside the planner. Compact snapshots can
+        # still use expensive compression for large geometry arrays.
+        payload = b'Z'+zlib.compress(plain, 3)
         block=self.db.execute('INSERT INTO event_record_blocks(payload) VALUES(?)',(payload,)).lastrowid
         self.db.executemany('INSERT INTO event_records VALUES(?,?,?,?,?,?)',
             ((seq,elapsed,utc,typ,ctx,b'B'+struct.pack('<QH',block,i))
@@ -438,22 +446,40 @@ class StateReader:
         if len(self._raw_events) > 128: self._raw_events.popitem(last=False)
         return raw
 
-    def instructions(self):
+    def event_data(self, sequence):
+        """Read a stage and its required data without loading display and solver arrays."""
+        if not self.codec:
+            event = self.event(sequence, arrays=False)
+            return event["stage"], self.decode(event["data"])
+        row = self.db.execute("SELECT stage,payload FROM events WHERE sequence=?", (sequence,)).fetchone()
+        if row is None:
+            raise IndexError(sequence)
+        stage, payload = row
+        data = self.unpack(self.event_body(sequence, payload), arrays=False)["data"]
+        return stage, self.decode(data)
+
+    def instructions(self, *, include_event=False):
         if self.codec:
             previous, block = None, None
             for row in self.db.execute("SELECT sequence FROM instructions ORDER BY idx"):
                 if row[0] != previous:
-                    event = self.event(row[0])
-                    previous = row[0]
-                    if event['stage'] == 'instruction_cycle':
-                        from .instruction_blocks import records
-                        block = iter(records(event['data']['block']))
+                    if include_event:
+                        event = self.event(row[0])
+                        stage, data = event["stage"], event["data"]
                     else:
-                        block = iter((event['data']['instruction'],))
-                yield next(block)
+                        stage, data = self.event_data(row[0])
+                    previous = row[0]
+                    if stage == 'instruction_cycle':
+                        from .instruction_blocks import records
+                        block = iter(records(data['block']))
+                    else:
+                        block = iter((data['instruction'],))
+                command = next(block)
+                yield (command, event) if include_event else command
             return
-        for row in self.db.execute("SELECT payload FROM instructions ORDER BY idx"):
-            yield self.unpack(row[0])
+        for sequence, payload in self.db.execute("SELECT sequence,payload FROM instructions ORDER BY idx"):
+            command = self.unpack(payload)
+            yield (command, self.event(sequence)) if include_event else command
 
     def close(self):
         self.db.close()
@@ -510,7 +536,7 @@ def compact_log(source, target, gui_state=None, progress=None):
     try:
         writer = StateLog(temporary)
         for digest, payload in reader.db.execute("SELECT hash,data FROM blobs"):
-            compressed = pack_array(unpack_array(payload))
+            compressed = pack_array(unpack_array(payload), compact=True)
             writer.db.execute("INSERT INTO blobs VALUES(?,?)", (digest, min((payload, compressed), key=len)))
         total = reader.db.execute("SELECT count(*) FROM events").fetchone()[0]
         for count, (sequence,) in enumerate(reader.db.execute("SELECT sequence FROM events ORDER BY sequence"), 1):
@@ -521,10 +547,12 @@ def compact_log(source, target, gui_state=None, progress=None):
         for index, sequence, payload in reader.db.execute("SELECT idx,sequence,payload FROM material"):
             writer.material(index, reader.unpack(payload, arrays=False), sequence)
         if gui_state is not None: writer.set_state("interface", gui_state)
+        # Schema 4 buffers the final partial event block outside SQLite.
+        # Count rows only after those records are included in the database.
+        writer.flush()
         for table in ("events", "instructions", "material", "blobs"):
             if reader.db.execute("SELECT count(*) FROM "+table).fetchone()[0] != writer.db.execute("SELECT count(*) FROM "+table).fetchone()[0]:
                 raise ValueError("Compact log failed record-count verification: "+table)
-        writer.flush()
         if writer.db.execute("PRAGMA integrity_check").fetchone() != ("ok",):
             raise ValueError("Compact log failed database integrity verification")
         writer.db.execute('PRAGMA journal_mode=DELETE')

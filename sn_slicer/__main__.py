@@ -23,10 +23,15 @@ def _post_terminal_notification(title, message, failed):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Sn Slicer hybrid multi-axis slicer")
-    parser.add_argument("model", nargs="?", help="STL/OBJ/3MF/STEP/other supported 3D file")
+    parser.add_argument("model", nargs="?", help="3D file to open and slice in the GUI (STL/OBJ/3MF/STEP and other supported formats)")
     parser.add_argument("--headless", action="store_true", help="Slice without opening the GUI")
     parser.add_argument('--progress-interval',type=float,default=10.,help='Headless status interval in seconds; 0 disables periodic status')
-    parser.add_argument("--slice-on-open", action="store_true", help="Start slicing automatically after opening the model in the GUI")
+    gui_start = parser.add_mutually_exclusive_group()
+    gui_start.add_argument("--slice-on-open", dest="slice_on_open", action="store_true",
+                           help="Start slicing the supplied model or demo with live visualization")
+    gui_start.add_argument("--open-only", dest="slice_on_open", action="store_false",
+                           help="Open the model in the GUI and wait for the Slice button")
+    parser.set_defaults(slice_on_open=None)
     parser.add_argument("--demo", choices=["cube", "cylinder", "mushroom", "hook"])
     parser.add_argument("--machine", help="Machine profile JSON (overrides the saved active machine)")
     parser.add_argument("--settings", help="Slicing settings JSON")
@@ -44,6 +49,8 @@ def main(argv=None):
     parser.add_argument("--scale", type=float, default=1, help="Input length multiplier (25.4 for inch meshes)")
     parser.add_argument("--write-examples", action="store_true", help="Create examples/ and profiles/ without slicing")
     args = parser.parse_args(argv)
+    if args.slice_on_open is not None and (args.headless or not (args.model or args.demo)):
+        parser.error("--slice-on-open and --open-only require a model or demo in GUI mode")
     if args.restart_from_replay:
         if args.resume_from or args.resume_latest:
             parser.error('--restart-from-replay conflicts with other resume options')
@@ -65,8 +72,9 @@ def main(argv=None):
         write_examples(Path.cwd()); return 0
     if not args.headless:
         from .gui import launch
+        slice_on_open = bool(args.model) if args.slice_on_open is None else args.slice_on_open
         return launch(args.model, machine_path=args.machine, settings_path=args.settings, scale=args.scale,
-                      demo=args.demo, slice_on_open=args.slice_on_open)
+                      demo=args.demo, slice_on_open=slice_on_open)
 
     # Load the desktop entry point before importing the headless native stack.
     # Importing that stack first can crash Qt during initialization on Windows.

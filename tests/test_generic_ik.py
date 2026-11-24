@@ -85,6 +85,25 @@ def test_dynamic_joint_dependency_preserves_non_kinematic_axes():
     assert world == [1,2,3]
 
 
+def test_affine_operation_derivatives_follow_a_coupled_axis_product():
+    machine = _arbitrary_machine()
+    machine.axes[0].transforms = [
+        Transform(kind='translate', vector=('q/10', '2-q/4', 'q/5')),
+        Transform(vector=('1', '-2', '.3'), amount='q*.7+2', origin=(4, -3, 2)),
+        Transform(kind='translate', vector=('0', 'q/3', '1')),
+    ]
+    kin = Kinematics(machine)
+    generic = kin.generic_ik
+    assert 0 in generic._axis_derivatives
+    assert 3 not in generic._axis_derivatives  # nonlinear q*cos(radians(q))
+    for q in (-29., 0., 17.):
+        value, derivative = generic._axis_with_derivative(0, q, -35., 35.)
+        before = generic._axis_matrix(0, q-1e-4)
+        after = generic._axis_matrix(0, q+1e-4)
+        np.testing.assert_array_equal(value, generic._axis_matrix(0, q))
+        np.testing.assert_allclose(derivative, (after-before)/(2e-4), atol=2e-10)
+
+
 def test_part_pose_sampling_matches_reference_full_forward():
     for machine in [default_machine(), _arbitrary_machine()]:
         kin = Kinematics(machine)
@@ -156,3 +175,49 @@ def test_exact_solver_memoization_does_not_reuse_mutable_collision_flags(tmp_pat
         np.testing.assert_array_equal(a[0].pose.q,b[0].pose.q)
     finally:
         audit.close()
+
+
+def test_parallel_numeric_seeds_keep_candidate_order_and_owner_context(tmp_path):
+    kin = Kinematics(_arbitrary_machine())
+    settings = Settings(ik_seeds=3, record_replay=False, visual_enabled=False)
+    audit = Audit(settings, tmp_path)
+    q = _randomized_q(kin)
+    pose = kin.forward(q)
+    bed = pose.frames[kin.machine.bed]
+    tool = pose.frames[kin.machine.tool]
+    point = bed[:3, :3].T @ (pose.tip-bed[:3, 3])
+    normal = bed[:3, :3].T @ pose.up
+    tangent = bed[:3, :3].T @ tool[:3, :3] @ kin.tool_tangent
+
+    def solve():
+        kin._solve_cache.clear()
+        return kin.solve(point, normal, tangent, q, settings, audit,
+                         rotary=True, broad=True, force_numeric=True)
+
+    try:
+        serial = solve()
+        assert serial
+        kin.numeric_worker_capacity = lambda: 2
+        solve()
+        for warmup in kin._numeric_pool._warmup:
+            warmup.result(timeout=30)
+        with audit.scope(chunk="test chunk", contour=40):
+            parallel = solve()
+        assert len(parallel) == len(serial)
+        for expected, actual in zip(serial, parallel):
+            np.testing.assert_allclose(actual.pose.q, expected.pose.q, rtol=1e-12, atol=1e-12)
+            np.testing.assert_allclose(actual.score, expected.score, rtol=1e-12, atol=1e-12)
+    finally:
+        kin.close_numeric_workers()
+        audit.close()
+
+    from sn_slicer.snapshot import StateReader
+
+    state = StateReader(audit.state_path)
+    try:
+        sequences = state.db.execute("SELECT sequence FROM events WHERE stage='parallel_ik'").fetchall()
+        assert len(sequences) == 1
+        context = state.event(sequences[0][0])["context"]
+        assert context["chunk"] == "test chunk" and context["contour"] == 40
+    finally:
+        state.close()

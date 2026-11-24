@@ -128,13 +128,17 @@ def held_translation_is_local_optimum(kin, candidate, normal):
     return not home_upright or np.allclose(home,bed,atol=1e-12,rtol=0)
 
 
-def deposition_mode_rank(candidate, selected_mode, rotary_requested, directly_interpolatable):
-    """Compare candidates without confusing faster free-heading with rotary.
+def deposition_mode_rank(candidate, selected_mode, rotary_requested, directly_interpolatable,
+                         executed_rotary=None):
+    """Rank feasible endpoints by geometry, then *executed* motion intent.
 
-    Geometry/normal alignment and interpolation feasibility precede preference;
-    only when those are equal does the declared rotary intent outrank time.
-    This operates on pose data alone, independent of axis topology.
+    The older score trusted the candidate's 'rotary' label even when its
+    rotary joints were frozen. Actual joint displacement is supplied by the
+    planner where available. Neither choice removes the alternate candidate;
+    collisions, support, reach and actual interpolation still determine whether
+    the preferred solution can be accepted.
     """
     values = candidate_quality(candidate)
-    mode_penalty = int(bool(rotary_requested) and selected_mode != 'rotary')
+    real_mode = selected_mode == 'rotary' and executed_rotary is not False
+    mode_penalty = int(bool(rotary_requested) and not real_mode)
     return (not bool(directly_interpolatable), *values[:4], mode_penalty, *values[4:])

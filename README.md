@@ -53,6 +53,16 @@ dependency wheels and a working OpenGL driver are required for the GUI.
 With a built wheel, install the wheel in the fresh environment and run
 `python -B -m sn_slicer` using that environment's interpreter.
 
+Pass a model to start slicing as soon as it loads. The desktop window shows
+live progress and the toolpath.
+
+```powershell
+python -m sn_slicer "examples/stress_15/01.stl"
+```
+
+Add `--open-only` to inspect the model before slicing, or `--headless` to
+slice in the terminal.
+
 `requirements.txt` installs Sn Slicer and its runtime dependencies from
 `pyproject.toml`. Use the extras below to add CUDA, CAD import, or test tools.
 The installed command is `sn-slicer`. The active package and generated internal

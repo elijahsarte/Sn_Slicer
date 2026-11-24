@@ -12,6 +12,7 @@ from collections import OrderedDict
 
 from PySide6 import QtCore, QtGui
 import numpy as np
+from .instruction_blocks import interpolated_motion
 from .replay_view import OVERLAY_STAGES, ReplayView
 
 
@@ -149,21 +150,27 @@ class StateEventStore:
         self.cache = OrderedDict()
         self.replay_view = ReplayView()
 
-    def index_replay(self, instructions):
+    def index_replay(self):
         from bisect import bisect_left
         completed = []
         for sequence, in self.reader.db.execute("SELECT sequence FROM events WHERE stage='chunk_complete' ORDER BY sequence"):
             data = self.reader.event(sequence)['data']
-            completed.append((data['first_instruction'], data['instructions'], sequence))
+            if not data.get('already_indexed'):
+                completed.append((data['first_instruction'], data['instructions'], sequence))
         group = 0
-        for i, ((sequence,), command) in enumerate(zip(self.reader.db.execute("SELECT sequence FROM instructions ORDER BY idx"), instructions)):
-            while group < len(completed) and i >= completed[group][1]:
+        previous_event = None
+        for idx, (command, event) in enumerate(self.reader.instructions(include_event=True)):
+            sequence = event['sequence']
+            if event is not previous_event:
+                interpolated = interpolated_motion(event)
+                previous_event = event
+            while group < len(completed) and idx >= completed[group][1]:
                 group += 1
-            if group < len(completed) and completed[group][0] <= i < completed[group][1]:
+            if group < len(completed) and completed[group][0] <= idx < completed[group][1]:
                 sequence = completed[group][2]
             position = bisect_left(self.sequences, sequence)
             if position < len(self.sequences) and self.sequences[position] == sequence:
-                self.replay_view.motion(position, command)
+                self.replay_view.motion(position, command, interpolated=interpolated)
             yield command
         marks = ",".join("?" for _ in OVERLAY_STAGES)
         query = (f"SELECT sequence,stage FROM events WHERE stage IN ({marks}) "

@@ -1,7 +1,27 @@
 """Continuous vertex normals constrained to advance every incident layer chart."""
+import warnings
+
 import numpy as np
-from scipy.optimize import linprog, minimize
+from scipy.optimize import OptimizeWarning, linprog, minimize
 from .math3d import unit
+
+
+def _forward_cone(adjacent):
+    arguments = dict(A_ub=np.column_stack((-adjacent, np.ones(len(adjacent)))),
+                     b_ub=np.zeros(len(adjacent)), bounds=[(-1, 1)]*3+[(0, 1)],
+                     method='highs')
+    objective = [0., 0., 0., -1.]
+    # Only four variables. Starting a native scheduler with every available
+    # core for each geometry worker is disproportionately expensive.
+    with warnings.catch_warnings():
+        warnings.filterwarnings('ignore', message=r"Unrecognized options detected: .*threads",
+                                category=OptimizeWarning)
+        result = linprog(objective, options={'threads': 1}, **arguments)
+    if result.status == 4:
+        # A host may already have initialized HiGHS with a different thread
+        # count. Retry its default configuration on an internal solver error.
+        result = linprog(objective, **arguments)
+    return result
 
 
 def coherent_vertex_normals(vertices,cells,normals,weights):
@@ -24,8 +44,7 @@ def coherent_vertex_normals(vertices,cells,normals,weights):
         adjacent=normals[np.any(cells==vertex,axis=1)]
         # Find whether the incident normals share a strict hemisphere. The
         # margin makes normalization safe and rejects an empty forward cone.
-        result=linprog([0.,0.,0.,-1.],A_ub=np.column_stack((-adjacent,np.ones(len(adjacent)))),
-                       b_ub=np.zeros(len(adjacent)),bounds=[(-1,1)]*3+[(0,1)],method='highs')
+        result = _forward_cone(adjacent)
         if not result.success or result.x[3]<=1e-6:
             unresolved.append(int(vertex));continue
         margin=min(.05,result.x[3]*.5)
