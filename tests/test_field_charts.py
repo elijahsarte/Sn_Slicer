@@ -6,7 +6,7 @@ from sn_slicer.audit import Audit,PlanningError
 from sn_slicer.config import Settings
 from sn_slicer.chunks import Chunk
 from sn_slicer.field import MappedPath
-from sn_slicer.field_charts import prepare_field_chart,RigidChartField,chart_frames
+from sn_slicer.field_charts import prepare_field_chart,RigidChartField,chart_frames,attachment_frames
 from sn_slicer.math3d import frame,transform_points
 
 
@@ -85,3 +85,49 @@ def test_mixed_geometry_failures_are_not_reported_as_all_mesher_failures(tmp_pat
         assert not failure.value.details['kinematics_evaluated']
         assert {r['code'] for r in failure.value.details['rigid_chart_attempts']}=={'FIELD_DOMAIN_RECOVERY','FIELD_SUBSTRATE_ORDER'}
     finally:audit.close()
+
+
+def test_chart_search_uses_existing_domain_after_native_time_limit(tmp_path, monkeypatch):
+    calls = []
+
+    def build(mesh, *args, **kwargs):
+        cache = kwargs["_domain_cache"]
+        calls.append(kwargs.get("_contact_mode"))
+        if len(calls) == 1:
+            cache[(0, 1, 2)] = object()
+            kwargs["_meshing_remaining"][0] = 0.
+            raise PlanningError("FIELD_MESHER_TIME_LIMIT", "Native limit")
+        assert kwargs["_meshing_remaining"][0] == 0. and cache
+        return SimpleNamespace(mesh=mesh, active=True)
+
+    monkeypatch.setattr("sn_slicer.field_charts.RotationField", build)
+    audit = Audit(Settings(record_state=False), tmp_path)
+    try:
+        chart = prepare_field_chart(source_chunk(), audit.settings, audit)
+        assert isinstance(chart, RigidChartField)
+        assert calls == [None, "preserve"]
+    finally:
+        audit.close()
+
+
+def test_nearby_axis_does_not_hide_exact_tilt_of_real_parent_contact(tmp_path):
+    angle = np.deg2rad(8.)
+    normal = np.array([np.sin(angle), 0., np.cos(angle)])
+    chart = frame([0., 0., 0.], normal)
+    mesh = trimesh.creation.box([2., 2., 2.])
+    mesh.apply_translation([0., 0., 1.])
+    contact = transform_points(chart, mesh.vertices[mesh.vertices[:, 2] == 0.])
+    mesh.apply_transform(chart)
+    parent = trimesh.creation.box([4., 4., 2.])
+    parent.apply_translation([0., 0., -1.])
+    parent.apply_transform(chart)
+    chunk = Chunk('branch', mesh, np.eye(4), 'root', contact, substrate=parent)
+    audit = Audit(Settings(record_state=False), tmp_path)
+    try:
+        accepted = attachment_frames(chunk, audit.settings, audit, [(np.eye(4), 0.)])
+        assert len(accepted) == 1
+        fitted, extent_below = accepted[0]
+        np.testing.assert_allclose(fitted[:3, 2], normal, atol=1e-12)
+        assert extent_below < 1e-12
+    finally:
+        audit.close()

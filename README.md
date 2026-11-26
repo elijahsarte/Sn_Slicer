@@ -237,6 +237,11 @@ Similarity is **volumetric intersection over union**, evaluated with SciPy's `sc
 .\.venv\Scripts\python.exe -m pytest tests -q
 ```
 
+Headless slices use the active machine and last slicing settings saved in the
+desktop app, including **Shortcut slicing**. Pass `--settings` or `--machine`
+for a per-run profile, or `--parallel` / `--no-parallel` to override that
+setting alone. Recovered jobs keep their archived machine and planning settings.
+
 `fast_preview.json` deliberately has no infill or solid skins and uses thick layers to exercise geometry quickly. Use `default_settings.json` or your own calibrated process settings for a filled part.
 
 Completed printer programs save automatically as `.snjob` files in `sliced_models/`. **Settings → Slicing and diagnostics → Diagnostics → Output directory** controls this location. The GUI shows the path when slicing completes. Explicit CLI `--output` paths override the default. Isolated chunk previews and incomplete slices only produce diagnostic artifacts.
@@ -340,15 +345,15 @@ ends before off-screen rendering, so the slicer can keep writing its log.
 
 ```powershell
 # Generate inputs without slicing, then run all cases with full-state logging.
-.\.venv\Scripts\python.exe tools/validate_hybrid_models.py --generate-only
-.\.venv\Scripts\python.exe tools/validate_hybrid_models.py --reuse-models
+.\.venv\Scripts\python.exe tools/Examples/validate_hybrid_models.py --generate-only
+.\.venv\Scripts\python.exe tools/Examples/validate_hybrid_models.py --reuse-models
 
 # Investigate a result's actual joint motion, log evaluations and sections.
-.\.venv\Scripts\python.exe tools/inspect_hybrid_result.py artifacts\hybrid_validation\<attempt>\<model>\result.json
+.\.venv\Scripts\python.exe tools/Examples/inspect_hybrid_result.py artifacts\hybrid_validation\<attempt>\<model>\result.json
 
 # Recheck a saved output at finer reconstruction spacing.
-.\.venv\Scripts\python.exe tools/validate_hybrid_models.py --resimulate artifacts\hybrid_validation\<attempt>\<model>\result.json --pitch .08 --resolution-check
-.\.venv\Scripts\python.exe tools/validate_hybrid_models.py --collect
+.\.venv\Scripts\python.exe tools/Examples/validate_hybrid_models.py --resimulate artifacts\hybrid_validation\<attempt>\<model>\result.json --pitch .08 --resolution-check
+.\.venv\Scripts\python.exe tools/Examples/validate_hybrid_models.py --collect
 ```
 
 Each completed `.snjob` is loaded from disk, independently checked for deposition support, and simulated through the same API as the GUI. Blocked cases reconstruct their accepted prefix with an explicit partial label. Results retain source hashes, settings, machine geometry, native output, reconstructed STL, images, library metrics, and any error. `artifacts/hybrid_validation/summary/report.md` compiles each machine/process configuration and retains the attempt history.
@@ -373,4 +378,9 @@ In **Axes → Component motions**, **Attached to (multiple)** declares physical 
 
 Core algorithm changes are documented in [the detailed change history](docs/CORE_ALGORITHM_CHANGES.md), also available in Help. Runs record their algorithm revision. The November 6 rotating-arm Benchy investigation and remaining single-chart limitation are documented in [the diagnosis](docs/BENCHY_ARM_DIAGNOSIS.md).
 
-Fifteen exclusively numbered adversarial models are in [examples/stress_15](examples/stress_15/README.md), with a rendered gallery, geometric validation manifest, seven comparison machine profiles and four settings profiles. The reproducible generator is `tools/generate_stress_15.py`; the full bundle is `examples/stress_15.zip`.
+Fifteen exclusively numbered adversarial models are in [examples/stress_15](examples/stress_15/README.md), with a rendered gallery, geometric validation manifest, seven comparison machine profiles and four settings profiles. The reproducible generator is `tools/Examples/generate_stress_15.py`; the full bundle is `examples/stress_15.zip`.
+
+
+### Graphical Test Lab
+
+Run `python launch_test_suite.py` from the repository directory. Discovery lists tests without running them; **Run all tests** executes them, and **Profile all tests** records mathematical operation calls and timings (slower). Use Results and Operation Profiler for comparisons. Historical version notes are stored under the ignored `updates/` directory. Example-only tools are in `tools/Examples/`.

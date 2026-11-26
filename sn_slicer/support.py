@@ -1,9 +1,10 @@
 """Deposition support checked against material already placed in part coordinates."""
+
+from .performance import timed
 from dataclasses import dataclass
 
 import numpy as np
 import trimesh
-from rtree import index as spatial_index
 from shapely import STRtree, contains_xy, points as geometry_points, distance as geometry_distance, multipoints, convex_hull
 from shapely.geometry import MultiPoint,Point,LineString
 
@@ -55,6 +56,27 @@ def bead_extent(axes,half):
     return (half[..., 0, None]*np.abs(axes[..., :, 0])
             + half[..., 1, None]*np.sqrt(axes[..., :, 0]**2+axes[..., :, 1]**2)
             + half[..., 2, None]*np.abs(axes[..., :, 2]))
+
+
+def _capsule_projection(components, halves):
+    return (halves[:, 0]*abs(components[:, 0])
+            + halves[:, 1]*np.linalg.norm(components[:, :2], axis=1)
+            + halves[:, 2]*abs(components[:, 2]))
+
+
+def _possible_slab_contacts(centers, axes, halves, point, normal, axial, extent, radius, tolerance):
+    """Reject only capsules separated from the finite contact cylinder."""
+    offsets = centers-point
+    lateral = offsets-axial[:, None]*normal
+    distances = np.linalg.norm(lateral, axis=1)
+    # Cover both the clipping epsilon and roundoff at the model's scale.
+    pad = 1e-12+64*np.finfo(float).eps*(np.linalg.norm(offsets, axis=1)+halves.sum(axis=1)+radius)
+    axis_overlap = np.abs(axial) <= extent+tolerance+pad
+    direction = np.divide(lateral, distances[:, None], out=np.zeros_like(lateral), where=distances[:, None] > 0.)
+    projected = np.einsum('nji,nj->ni', axes, direction)
+    alignment = abs(direction@normal)
+    projected_distance = abs(np.einsum('ni,ni->n', offsets, direction))
+    return axis_overlap & (projected_distance <= _capsule_projection(projected, halves)+radius+tolerance*alignment+pad)
 
 
 def _capsule_slab_lateral_distance(center,axes,half,point,normal,tolerance):
@@ -137,16 +159,24 @@ def _path_location(context):
     return ', '.join(location) or 'Deposition path'
 
 
+def _new_spatial_index(entries=None):
+    # Native R-tree remains the production default. A caller can explicitly
+    # supply a compatible read-only index for independently audited fixtures.
+    from rtree import index as spatial_index
+    props=spatial_index.Property(dimension=3)
+    return spatial_index.Index(properties=props) if entries is None else spatial_index.Index(entries,properties=props)
+
+
 class MaterialSupport:
     """Sample bead undersides against prior oriented beads and the real bed.
 
     Same-layer material can anchor a short, explicitly bounded infill bridge.
     It cannot support an endlessly extending wall or a floating contour.
     """
-    def __init__(self, settings, bed_mesh):
+    def __init__(self, settings, bed_mesh, *, bead_index=None):
         self.settings = settings
         self.bed = section(bed_mesh, -1e-5) if bed_mesh is not None else None
-        self.index = spatial_index.Index(properties=spatial_index.Property(dimension=3))
+        self.index = _new_spatial_index() if bead_index is None else bead_index
         self.beads = []
         self._geometry_cache={'owner':id(self.beads),'count':0,'arrays':None}
         self.substrates = []
@@ -244,7 +274,7 @@ class MaterialSupport:
                     boxes = np.concatenate((centers-extents, centers+extents), axis=1)
                     for index, box in enumerate(boxes, first):
                         yield index, box, None
-            replacement=spatial_index.Index(entries(),properties=spatial_index.Property(dimension=3))
+            replacement=_new_spatial_index(entries())
             self.index.close();self.index=replacement
         self.planar_layers.clear()
         self.bulk_loading=False
@@ -334,10 +364,9 @@ class MaterialSupport:
                 # or coalesced. Reject only if its ENTIRE capsule prism lies
                 # above the contact slab; exact witnesses still decide below.
                 projection=np.einsum('nji,j->ni',axes,n)
-                extent=(halves[:,0]*abs(projection[:,0])
-                        +halves[:,1]*np.linalg.norm(projection[:,:2],axis=1)
-                        +halves[:,2]*abs(projection[:,2]))
-                below = (centers-p) @ n-extent <= self.tolerance
+                extent = _capsule_projection(projection, halves)
+                center_axial = (centers-p) @ n
+                below = center_axial-extent <= self.tolerance
                 valid = (np.abs(axial) <= self.tolerance) & (lateral <= radius) & (below | anchors)
                 supported[i] = np.any(valid)
                 if not supported[i]:
@@ -345,7 +374,9 @@ class MaterialSupport:
                     # unconstrained nearest point lies above/below that slab.
                     # Preserve the same axial/lateral limits and below rule;
                     # solve the actual contact-existence problem on fallback.
-                    candidates=np.flatnonzero(below | anchors)
+                    possible = _possible_slab_contacts(centers, axes, halves, p, n, center_axial,
+                                                       extent, radius, self.tolerance)
+                    candidates=np.flatnonzero((below | anchors) & possible)
                     for offset in range(0,len(candidates),64):
                         batch=candidates[offset:offset+64]
                         box=_slab_lateral_distances(centers[batch],axes[batch],halves[batch],p,n,self.tolerance)
@@ -439,7 +470,7 @@ class MaterialSupport:
             for i, (center, axes, half) in enumerate(self.beads):
                 extent = bead_extent(axes,half)
                 yield i, tuple(center-extent)+tuple(center+extent), None
-        replacement = spatial_index.Index(entries(), properties=spatial_index.Property(dimension=3))
+        replacement = _new_spatial_index(entries())
         self.index.close()
         self.index = replacement
 
@@ -499,6 +530,7 @@ class MaterialSupport:
                        visual={"unsupported_points": points})
         raise PlanningError(code, message, points=points, **details)
 
+    @timed('support.path')
     def check_path(self, points, normals, thickness, role, audit, context=None):
         lengths = np.linalg.norm(np.diff(points, axis=0), axis=1)
         samples, ups, distances, sampled_heights = [], [], [], []
@@ -514,7 +546,16 @@ class MaterialSupport:
             cumulative += length
         samples, ups, distances = np.asarray(samples), unit(np.asarray(ups)), np.asarray(distances)
         sampled_heights=np.asarray(sampled_heights)
-        supported = self.contacts(samples, ups, sampled_heights)
+        if len(samples) >= 16:
+            # Adjacent intervals often repeat the same endpoint. Query each
+            # bit-identical (position, normal, height) once, then restore the
+            # original sample sequence for bridge spans and diagnostics.
+            rows = np.column_stack((samples, ups, sampled_heights))
+            keys = rows.view(np.dtype((np.void, rows.strides[0]))).ravel()
+            _, unique, repeated = np.unique(keys, return_index=True, return_inverse=True)
+            supported = self.contacts(samples[unique], ups[unique], sampled_heights[unique])[repeated]
+        else:
+            supported = self.contacts(samples, ups, sampled_heights)
         direct_contacts = int(supported.sum())
         bridges = []
         anchor_sites = []
@@ -593,6 +634,7 @@ class MaterialSupport:
                           "The executed samples leave the approved contact or bridge region.")
 
 
+@timed('support.proposal')
 def support_proposal(mesh, settings, audit, bed_mesh=None, failure=None):
     """Mark overhang faces and propose bed-vertical supports, ray-clipped to solids.
 

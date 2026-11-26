@@ -234,8 +234,12 @@ def test_unsupported_aligned_pose_is_rejected_before_any_air_motion(tmp_path,mon
                 children.append(normal.copy());raise ProposedChild()
             return ordinary(point,normal,tangent,rotary,extrusion,depth,budget)
         monkeypatch.setattr(p,'_print_segment',observe)
-        with pytest.raises(ProposedChild):p.print_segment(np.array([2.,0.,40.]),np.array([0.,0.,1.]),np.array([1.,0.,0.]),False,.1)
-        np.testing.assert_array_equal(children[0],[0.,0.,1.])
+        # With no independently supported nominal path, subdividing this
+        # unsupported aligned hypothesis is not a useful recovery.
+        monkeypatch.setattr(p,'_preferred_clearance_candidates',lambda *a,**k:[])
+        monkeypatch.setattr(p,'_spatial_contact_candidates',lambda *a,**k:[])
+        with pytest.raises(PlanningError):p.print_segment(np.array([2.,0.,40.]),np.array([0.,0.,1.]),np.array([1.,0.,0.]),False,.1)
+        assert not children
         assert not p.plan.instructions and not p.world.centers
     finally:audit.close()
 
@@ -306,11 +310,12 @@ def test_alignment_support_screens_actual_compensated_goal(tmp_path,monkeypatch)
         c=Candidate(p.kinematics.forward(q),(0.,0.,.01,1.,1),.01,0.,0.,False)
         monkeypatch.setattr(p,'_deposition_candidate_groups',lambda *a:iter([([c],'quality_fallback')]))
         class ObservedActualGoal(Exception):pass
-        def screen(candidate,start,end,start_normal,end_normal):
-            np.testing.assert_allclose(end,actual,atol=1e-12)
-            np.testing.assert_array_equal(start_normal,[0.,0.,1.])
+        def screen(points,normals,height,role,audit,context):
+            assert context['assessment']=='hypothetical_aligned_motion'
+            np.testing.assert_allclose(points[-1],actual,atol=1e-12)
+            np.testing.assert_array_equal(normals[0],[0.,0.,1.])
             raise ObservedActualGoal()
-        monkeypatch.setattr(p,'_aligned_support',screen)
+        monkeypatch.setattr(p.support,'check_path',screen)
         with pytest.raises(ObservedActualGoal):p.print_segment(target,np.array([0.,0.,1.]),np.array([1.,0.,0.]),False,.1)
         assert not p.plan.instructions
     finally:audit.close()

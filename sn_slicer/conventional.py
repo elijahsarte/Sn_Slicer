@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from .performance import timed
+
 import re
 import subprocess
 import tempfile
@@ -40,6 +42,41 @@ def _lines(g):
     if g.geom_type in ("LineString", "LinearRing"):
         return [g]
     return [line for child in getattr(g, "geoms", []) for line in _lines(child)]
+
+
+@timed("contours.path_order")
+def _ordered_paths(paths, previous, deferred_walls, closing_order, advancing, front_axis):
+    """Stable nearest-start selection inside immutable lexicographic tiers.
+
+    The first two ordering keys never depend on the previous endpoint. Sort
+    them once, then search only the active tier using packed start coordinates.
+    Keep the original scalar norm for near ties, preserving the old tie rule.
+    """
+    tiers = {}
+    for path in paths:
+        key = (2 if id(path) in deferred_walls else int(path.role != 'wall'),
+               closing_order.get(id(path), path.points[0, front_axis])
+               if advancing and path.role == 'solid' else -deferred_walls.get(id(path), 0.))
+        tiers.setdefault(key, []).append(path)
+    for key in sorted(tiers):
+        group = tiers[key]
+        starts = np.asarray([path.points[0] for path in group])
+        active = np.arange(len(group))
+        while len(active):
+            if previous is None or len(active)==1:
+                index = 0
+            else:
+                distances = np.linalg.norm(starts[active]-previous,axis=1)
+                best = distances.min()
+                if not np.isfinite(best):
+                    index = min(range(len(active)),key=lambda j: (np.linalg.norm(starts[active[j]]-previous),j))
+                else:
+                    tied = np.flatnonzero(np.abs(distances-best)<=1e-12*max(1.,best))
+                    index = int(tied[0]) if len(tied)==1 else min(tied,key=lambda j: (np.linalg.norm(starts[active[j]]-previous),j))
+            path = group[active[index]]
+            active = np.delete(active,index)
+            previous = path.points[-1]
+            yield path
 
 
 def _section_levels(mesh):
@@ -134,9 +171,10 @@ def _closing_row_order(paths, axis, substrate, width, audit):
     return order
 
 
+@timed('contours.conventional')
 def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneous=(), control=None,
                        internal_bottom=False, internal_top=False, layer_offset=0, skin_context=None,
-                       adaptive_gaps=None):
+                       adaptive_gaps=None, preformed_shell=False):
     """Planar perimeters and clipped alternating infill, in a chunk's local frame."""
     h, width, walls = settings.layer_height, settings.deposition_line_width, settings.perimeter_count
     gap_settings = settings if width == settings.line_width else settings.model_copy(update={'line_width': width})
@@ -193,7 +231,7 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
         source_section_area = float(geometry.area)
         roof = GeometryCollection()
         cavity = GeometryCollection()
-        if settings.hollow and not geometry.is_empty:
+        if settings.hollow and not preformed_shell and not geometry.is_empty:
             geometry, _ = shell_at(float(sample_z))
             if layer:
                 prior_z = low+(layer-.5)*h if centered_sections else low+layer*h
@@ -338,15 +376,9 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
                     deferred_walls[id(path)] = line.distance(geometry.boundary)
             if deferred_walls:
                 closing_order = _closing_row_order(paths, front_axis, prior_shell.buffer(reach), width, audit)
-        while paths:
+        for path in _ordered_paths(paths, previous, deferred_walls, closing_order, advancing, front_axis):
             if control is not None and control.next_layer > layer:
                 break
-            index = min(range(len(paths)), key=lambda i: (
-                2 if id(paths[i]) in deferred_walls else int(paths[i].role != "wall"),
-                closing_order.get(id(paths[i]), paths[i].points[0, front_axis])
-                    if advancing and paths[i].role == "solid" else -deferred_walls.get(id(paths[i]), 0.),
-                0 if previous is None else np.linalg.norm(paths[i].points[0]-previous), i))
-            path = paths.pop(index)
             path.thickness = min(h, high-(low+layer*h))
             if path.widths is None and width != settings.line_width:
                 path.widths = np.full(len(path.points)-1, width)
@@ -424,6 +456,7 @@ def parse_gcode(text, spacing=2.0):
         yield item
 
 
+@timed('contours.external')
 def external_paths(mesh, settings, audit):
     exe = allowed_path(settings.slicer_executable)
     if not exe.is_file():

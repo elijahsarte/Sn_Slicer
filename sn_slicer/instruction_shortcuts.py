@@ -4,6 +4,8 @@ One two-layer cycle is checked against the preceding cycle and its own
 deposition history. Older cycles and the fixed prefix are excluded by a
 plane normal to the chunk's build axis. Output copies reuse that certificate.
 """
+
+from .performance import timed
 from collections import deque
 from contextlib import contextmanager
 from copy import copy
@@ -244,6 +246,7 @@ class InstructionShortcuts:
                 return
             self.shapes.update({i: (height, width) for i, height, width in self.planner._path_beads})
 
+    @timed('shortcut.instruction_copy')
     def try_copy(self, current, cursor):
         if self.region is None:
             # For a tangent-following contour the fixed-upright affine
@@ -435,6 +438,7 @@ class InstructionShortcuts:
         new_origins = origins[:index]+[inherited]*len(pieces)+origins[index+1:]
         return result,shifted,new_origins,source_end+(adjustment if index<source_end else 0)
 
+    @timed('shortcut.certificate')
     def _certify_cycle(self, copies, height, region, *, _commands=None, _shapes=None,
                        _origins=None, _source_end=None, _repaired=frozenset()):
         p, kin = self.planner, self.planner.kinematics

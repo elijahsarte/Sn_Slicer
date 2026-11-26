@@ -12,12 +12,17 @@ No collisions, joint limits, or deposition support checks are relaxed.
 """
 from __future__ import annotations
 
+from .performance import timed
+
 import ast
+import math
 from collections import OrderedDict
+from functools import lru_cache
+from struct import pack
 
 import numpy as np
 
-from .math3d import rotation, translation, unit
+from .math3d import rotation, translation, unit, batch_expression, expression
 
 
 class GenericIK:
@@ -45,6 +50,7 @@ class GenericIK:
         # with custom trigonometric and nonlinear expressions.
         self._constant_axis = {}
         self._axis_derivatives = {}
+        self._nonlinear_derivatives = {}
         for i, axis in enumerate(self.machine.axes):
             varying = False
             for transform in axis.transforms:
@@ -60,15 +66,118 @@ class GenericIK:
                 derivative = self._prove_axis_derivative(axis)
                 if derivative is not None:
                     self._axis_derivatives[i] = derivative
+                else:
+                    nonlinear=self._prove_nonlinear_derivative(axis)
+                    if nonlinear is not None:self._nonlinear_derivatives[i]=nonlinear
+        self._cached_derivative = lru_cache(maxsize=4096)(self._derivative_at)
+        self._simple_translation = {}
+        for i,axis in enumerate(self.machine.axes):
+            if len(axis.transforms)!=1 or axis.transforms[0].kind!='translate':continue
+            expr=axis.transforms[0].vector
+            if any(v.strip()=='q' for v in expr):
+                try:
+                    constants=tuple(None if v.strip()=='q' else float(v) for v in expr)
+                except ValueError:continue
+                if all(v is None or np.isfinite(v) and abs(v)<=1e9 for v in constants):
+                    self._simple_translation[i]=constants
+        # Compile whole-array operation kernels once. Rotation axes are
+        # certified constant, so normalization is not repeated per sample.
+        self._batch_axes={}
+        for i,axis in enumerate(self.machine.axes):
+            plan=[]
+            for op in axis.transforms:
+                fs=tuple(batch_expression(v) for v in op.vector)
+                if any(f is None for f in fs):break
+                if op.kind=='translate':plan.append((fs,None,None));continue
+                constants=[self._affine_expression(v) for v in op.vector]
+                amount=batch_expression(op.amount)
+                if amount is None or any(v is None or v[0]!=0 for v in constants) or not any(v[1] for v in constants):break
+                # No cancellation of q-dependent direction expressions; the
+                # scalar interpreter remains authoritative for their domains.
+                if any(any(isinstance(n,ast.Name) and n.id=='q' for n in ast.walk(ast.parse(v,mode='eval'))) for v in op.vector):break
+                try:direction=unit([expression(v)(0.) for v in op.vector])
+                except (ValueError,OverflowError,ZeroDivisionError):break
+                plan.append((amount,direction,np.asarray(op.origin)))
+            else:self._batch_axes[i]=tuple(plan)
         self._plans = {False: self._make_plan(False), True: self._make_plan(True)}
-        self._regularizer = np.diag(1e-5/(kin.maximum-kin.minimum))
+        self._inverse_span = 1. / (kin.maximum-kin.minimum)
+        self._regularizer = np.diag(1e-5*self._inverse_span)
+        self._identity = np.eye(4)
+        self._identity.flags.writeable = False
+        self._zero_derivatives = np.zeros((self.count, 4, 4))
+        self._zero_derivatives.flags.writeable = False
+        # Track only structurally nonzero ancestor columns. Static descendants
+        # with identity origins can share the immutable-by-convention frame.
+        self._frame_steps = {}
+        for world,(order,_) in self._plans.items():
+            inherited={'world':np.empty(0,dtype=int)}
+            steps=[]
+            for name in order:
+                parent=self._components[name].parent
+                axes=tuple(self._axis_by_component[name])
+                previous=inherited[parent]
+                active=np.array([i for i in axes if i not in self._constant_axis],dtype=int)
+                inherited[name]=np.concatenate((previous,active))
+                steps.append((name,parent,self._origins[name],not any(self._components[name].origin),axes,previous,active))
+            self._frame_steps[world]=tuple(steps)
+        # Flatten each endpoint chain to ordered local factors. Differentiate
+        # the *action on endpoint vectors*, not N copies of every 4x4 frame.
+        self._endpoint_steps={}
+        for endpoint in (self.machine.tool,self.machine.bed):
+            chain=[];node=endpoint
+            while node!='world':chain.append(node);node=self._components[node].parent
+            steps=[]
+            for name in reversed(chain):
+                if any(self._components[name].origin):steps.append((None,self._origins[name]))
+                for i in self._axis_by_component[name]:steps.append((i,self._constant_axis.get(i)))
+            self._endpoint_steps[endpoint]=tuple(steps)
+        # A pure coordinate translation has derivative e_j*w, independent
+        # of all downstream rigid factors (homogeneous weight w is conserved).
+        self._endpoint_coordinate_columns = dict(kin._coordinate_translation)
         self.affine_translation_axes = self._translation_axes()
         # Certified affine columns are independent of translation coordinates.
         # The relative tool/bed Jacobian changes only with non-affine joints.
         self._affine_inverse_cache = OrderedDict()
         self.single_turn_periods = self._single_turn_periods()
+        # Only q-dependent rotations can change orientation. Pure or nonlinear
+        # translations have exact zero orientation columns regardless of chain.
+        self.orientation_axes=frozenset(i for i,axis in enumerate(self.machine.axes)
+            if i not in self._constant_axis and any(op.kind=='rotate' and any(
+                isinstance(n,ast.Name) and n.id=='q' for expr in (*op.vector,op.amount)
+                for n in ast.walk(ast.parse(expr,mode='eval'))) for op in axis.transforms))
+        # Sum certified absolute angular rates of the ordered rotations.
+        # Unknown rates use infinity rather than guessing an admissible sector.
+        self._angular_rates={}
+        for i in self.orientation_axes:
+            rate=0.
+            for op in self.machine.axes[i].transforms:
+                if op.kind!='rotate':continue
+                direction=[self._affine_expression(v) for v in op.vector]
+                amount=self._affine_expression(op.amount)
+                if (amount is None or any(v is None or v[0]!=0 for v in direction)
+                        or any(isinstance(n,ast.Name) and n.id=='q' for expr in op.vector
+                               for n in ast.walk(ast.parse(expr,mode='eval')))):
+                    rate=float('inf');break
+                rate+=abs(amount[0])
+            self._angular_rates[i]=rate
+        tool_path=tuple(i for i,_ in self._endpoint_steps[self.machine.tool] if i in self.orientation_axes)
+        bed_path=tuple(i for i,_ in self._endpoint_steps[self.machine.bed] if i in self.orientation_axes)
+        # Common ancestor rotations cancel exactly in the relative frame.
+        common=set(tool_path)&set(bed_path)
+        self._angular_paths={True:tool_path,False:tuple(i for i in (*tool_path,*bed_path) if i not in common)}
+
+    def orientation_reach_bound(self,current,world=False):
+        reach=0.
+        for i in self._angular_paths[bool(world)]:
+            rate=self._angular_rates[i]
+            if not np.isfinite(rate):return 180.
+            reach+=rate*max(abs(current[i]-self.kin.minimum[i]),abs(self.kin.maximum[i]-current[i]))
+            if reach>=180.:return 180.
+        return min(180.,reach)
+
 
     @staticmethod
+    @lru_cache(maxsize=4096)
     def _affine_expression(source):
         """Prove an axis expression is a*q+b without relying on samples.
 
@@ -157,6 +266,70 @@ class GenericIK:
                 derivatives.append((generator, np.asarray(operation.origin, dtype=float)))
         return derivatives
 
+    @staticmethod
+    def _dual_expression(text):
+        """Differentiate a smooth restricted AST by the chain rule.
+
+        Value/domain validation is still performed by the scalar transform
+        interpreter. Nonsmooth or unsupported expressions retain differences.
+        """
+        def visit(n):
+            if isinstance(n,ast.Constant) and type(n.value) in (int,float):
+                v=float(n.value);return lambda q:(v,0.)
+            if isinstance(n,ast.Name):
+                if n.id=='q':return lambda q:(q,1.)
+                if n.id in ('pi','e'):
+                    v=getattr(math,n.id);return lambda q:(v,0.)
+            if isinstance(n,ast.UnaryOp) and isinstance(n.op,(ast.UAdd,ast.USub)):
+                f=visit(n.operand)
+                if isinstance(n.op,ast.UAdd):return f
+                def neg(q):v,d=f(q);return -v,-d
+                return neg
+            if isinstance(n,ast.BinOp) and isinstance(n.op,(ast.Add,ast.Sub,ast.Mult,ast.Div)):
+                f,g=visit(n.left),visit(n.right)
+                if isinstance(n.op,ast.Div) and not (isinstance(n.right,ast.Constant) and n.right.value!=0):raise ValueError
+                def binary(q):
+                    a,da=f(q);b,db=g(q)
+                    if isinstance(n.op,ast.Add):return a+b,da+db
+                    if isinstance(n.op,ast.Sub):return a-b,da-db
+                    if isinstance(n.op,ast.Mult):return a*b,da*b+a*db
+                    return a/b,da/b
+                return binary
+            if isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and len(n.args)==1 and not n.keywords:
+                f=visit(n.args[0]);name=n.func.id
+                if name not in ('sin','cos','radians','degrees'):raise ValueError
+                def call(q):
+                    a,d=f(q)
+                    if name=='sin':return math.sin(a),math.cos(a)*d
+                    if name=='cos':return math.cos(a),-math.sin(a)*d
+                    if name=='radians':return math.radians(a),math.radians(d)
+                    return math.degrees(a),math.degrees(d)
+                return call
+            raise ValueError
+        try:
+            affine=GenericIK._affine_expression(text)
+            if affine is not None:
+                a,b=affine;return lambda q:(a*q+b,a)
+            return visit(ast.parse(text,mode='eval').body)
+        except (ValueError,TypeError,OverflowError):return None
+
+    def _prove_nonlinear_derivative(self,axis):
+        result=[]
+        for op in axis.transforms:
+            if op.kind=='translate':
+                fs=tuple(self._dual_expression(v) for v in op.vector)
+                if any(f is None for f in fs):return None
+                result.append((fs,None,None))
+            else:
+                if any(any(isinstance(n,ast.Name) and n.id=='q' for n in ast.walk(ast.parse(v,mode='eval'))) for v in op.vector):return None
+                f=self._dual_expression(op.amount)
+                if f is None:return None
+                try:x,y,z=unit([expression(v)(0.) for v in op.vector])
+                except (ValueError,OverflowError,ZeroDivisionError):return None
+                g=math.pi/180*np.array([[0.,-z,y],[z,0.,-x],[-y,x,0.]])
+                result.append((f,g,np.asarray(op.origin)))
+        return tuple(result)
+
     def _single_turn_periods(self):
         """Joint periods whose relative motion is exactly one rigid rotation."""
         def ancestors(endpoint):
@@ -189,6 +362,7 @@ class GenericIK:
                         periods[i] = period
         return periods
 
+    @timed('kinematics.affine_inverse')
     def affine_continuation(self, point, normal, tangent, current, settings,
                             rotary=False, world=False):
         """Solve *only* certified linear translations with all rotations held.
@@ -287,6 +461,48 @@ class GenericIK:
         return Candidate(result, pose_quality(self.kin, result, result_target, current),
                          position_error, orientation_error, tangent_error, bool(rotary))
 
+    @timed('kinematics.project_tcp')
+    def project_tcp(self, point, seed, audit=None):
+        """Project a nearby joint seed onto an exact part-space TCP target.
+
+        Use bounded least-norm Jacobian corrections over the actual influencing
+        joints. This is a proposal, not a collision or support certificate.
+        No topology, axis type, ordering, or Cartesian stage is assumed.
+        """
+        q=np.asarray(seed,dtype=float).copy()
+        if (not np.isfinite(q).all() or np.any(q<self.kin.minimum) or np.any(q>self.kin.maximum)):
+            return None
+        indices=np.asarray(self.active_indices(False),dtype=int)
+        if not len(indices):return None
+        point=np.asarray(point,dtype=float)
+        spans=self.kin.maximum[indices]-self.kin.minimum[indices]
+        scale=np.maximum(spans,1e-12)
+        n=np.array([0.,0.,1.]);t=np.array([1.,0.,0.])
+        for _ in range(12):
+            if audit is not None:audit.checkpoint()
+            residual,jacobian,_=self.calculate(q,point,n,t,q,derivatives=True)
+            r=residual[:3]/10.;j=jacobian[:3,indices]*scale/10.
+            if np.linalg.norm(r)<=1e-9:return self.kin.forward(q)
+            if not (np.isfinite(j).all() and np.isfinite(r).all()):return None
+            # Solve in normalized joint units to avoid mixing millimeters,
+            # degrees and other arbitrary declared coordinate magnitudes.
+            delta=scale*np.linalg.lstsq(j,-r,rcond=1e-10)[0]
+            if not np.isfinite(delta).all():return None
+            old=float(r@r)
+            for fraction in (1.,.5,.25,.125,.0625):
+                trial=q.copy();trial[indices]=np.clip(q[indices]+fraction*delta,
+                    self.kin.minimum[indices],self.kin.maximum[indices])
+                if np.array_equal(q,trial):continue
+                rr,_,_=self.calculate(trial,point,n,t,q,derivatives=False)
+                if float(rr[:3]@rr[:3])/100.<old:
+                    q=trial;break
+            else:return None
+        pose=self.kin.forward(q)
+        from .math3d import transform_points
+        if np.linalg.norm(pose.tip-transform_points(pose.frames[self.machine.bed],point))<=1e-8:return pose
+        return None
+
+    @timed('kinematics.rotary_continuation')
     def rotary_orientation_continuation(self, point, normal, tangent, current,
                                         settings, world=False, rotary=True, upright=False):
         """Locally align rotary orientation on *any* declared moving chains.
@@ -301,7 +517,7 @@ class GenericIK:
         """
         from .math3d import angle
         active = self._plans[bool(world)][1]
-        rotations = [int(i) for i in active if i not in self.affine_translation_axes]
+        rotations = [int(i) for i in active if i in self.orientation_axes]
         q = np.asarray(current, dtype=float).copy()
         if upright:
             # Hold the actual tool ancestry fixed while aligning the bed. The
@@ -340,6 +556,7 @@ class GenericIK:
                 return None
             old_cost = float(orientation @ orientation)
             progressed = False
+            trial_keys=set()
             for fraction in (1., .5, .25, .125, .0625):
                 trial = q.copy()
                 trial[rotations] = np.clip(
@@ -347,6 +564,9 @@ class GenericIK:
                     self.kin.minimum[rotations], self.kin.maximum[rotations])
                 if np.array_equal(trial, q):
                     continue
+                key=trial[rotations].tobytes()
+                if key in trial_keys:continue
+                trial_keys.add(key)
                 trial_residual, _, _ = self.calculate(
                     trial, point, normal, tangent, current, rotary=rotary,
                     world=world, derivatives=False)
@@ -393,13 +613,7 @@ class GenericIK:
     def _axis_matrix(self, i, value):
         if i in self._constant_axis:
             return self._constant_axis[i]
-        pieces = self.kin.operations_at(i, value)
-        if len(pieces) == 1:
-            return pieces[0]
-        matrix = np.eye(4)
-        for piece in pieces:
-            matrix = matrix @ piece
-        return matrix
+        return self.kin._cached_axis_product(i, pack('=d', value))
 
     def _axis_with_derivative(self, i, value, minimum, maximum):
         """Differentiate a local joint's declared transform product.
@@ -412,6 +626,13 @@ class GenericIK:
             return self._constant_axis[i], np.zeros((4, 4))
         exact = self._axis_derivatives.get(i)
         if exact is not None:
+            if len(exact)==1:
+                center=self._axis_matrix(i,value)
+                matrix,origin=exact[0]
+                if origin is None:return center,matrix
+                derivative=np.zeros((4,4));derivative[:3,:3]=matrix@center[:3,:3]
+                derivative[:3,3]=-derivative[:3,:3]@origin
+                return center,derivative
             center = derivative = None
             for piece, (matrix, origin) in zip(self.kin.operations_at(i, value), exact):
                 if origin is None:
@@ -426,6 +647,19 @@ class GenericIK:
                     derivative = derivative @ piece + center @ local_derivative
                     center = center @ piece
             return center, derivative
+        nonlinear=self._nonlinear_derivatives.get(i)
+        if nonlinear is not None:
+            center=derivative=None
+            for piece,(fn,g,origin) in zip(self.kin.operations_at(i,value),nonlinear):
+                d=np.zeros((4,4))
+                if g is None:d[:3,3]=[f(value)[1] for f in fn]
+                else:
+                    d[:3,:3]=(g@piece[:3,:3])*fn(value)[1]
+                    d[:3,3]=-d[:3,:3]@origin
+                if not np.isfinite(d).all():break
+                if center is None:center,derivative=piece,d
+                else:derivative=derivative@piece+center@d;center=center@piece
+            else:return self._axis_matrix(i,value),derivative
         center = self._axis_matrix(i, value)
         h = 3e-6 * max(1., abs(value))
         lo, hi = max(minimum, value-h), min(maximum, value+h)
@@ -443,42 +677,111 @@ class GenericIK:
             derivative = (center-before)/(value-lo)
         return center, derivative
 
+    def _derivative_at(self,i,bits):
+        from struct import unpack
+        value,=unpack('=d',bits)
+        center,derivative=self._axis_with_derivative(i,value,self.kin.minimum[i],self.kin.maximum[i])
+        center.flags.writeable=False;derivative.flags.writeable=False
+        return center,derivative
+
+    @timed('kinematics.derivative_frames')
     def _frames(self, q, world=False, derivatives=False):
-        """Propagate only tool/bed ancestor frames, plus chain-rule tangents."""
-        order, _ = self._plans[world]
-        identity = np.eye(4)
-        frames = {'world': identity}
-        dframes = {'world': np.zeros((self.count, 4, 4))} if derivatives else None
-        for name in order:
-            component = self._components[name]
-            parent = component.parent
-            parent_matrix = frames[parent]
-            local = self._origins[name]
-            axes = self._axis_by_component[name]
-            if derivatives and axes:
-                dlocal = np.empty((len(axes), 4, 4))
-                for offset, i in enumerate(axes):
-                    axis_matrix, axis_derivative = self._axis_with_derivative(
-                        i, q[i], self.kin.minimum[i], self.kin.maximum[i])
-                    if offset:
-                        dlocal[:offset] = dlocal[:offset] @ axis_matrix
-                    dlocal[offset] = local @ axis_derivative
-                    local = local @ axis_matrix
+        """Propagate tool/bed frames using structurally sparse joint columns."""
+        frames = {'world': self._identity}
+        dframes = {'world': self._zero_derivatives} if derivatives else None
+        for name,parent,origin,zero_origin,axes,previous,active in self._frame_steps[world]:
+            parent_matrix=frames[parent]
+            local=self._identity if zero_origin else origin
+            if derivatives and len(active):
+                dlocal=np.empty((len(active),4,4));offset=0
+                for i in axes:
+                    if i in self._constant_axis:
+                        axis_matrix=self._constant_axis[i]
+                        if offset: dlocal[:offset]=dlocal[:offset]@axis_matrix
+                    else:
+                        axis_matrix,axis_derivative=self._cached_derivative(i,pack('=d',q[i]))
+                        if offset: dlocal[:offset]=dlocal[:offset]@axis_matrix
+                        dlocal[offset]=axis_derivative if local is self._identity else local@axis_derivative
+                        offset+=1
+                    local=axis_matrix if local is self._identity else local@axis_matrix
             else:
                 for i in axes:
-                    local = local @ self._axis_matrix(i, q[i])
-            frames[name] = parent_matrix @ local
+                    axis_matrix=self._axis_matrix(i,q[i])
+                    local=axis_matrix if local is self._identity else local@axis_matrix
+            frames[name]=parent_matrix if local is self._identity else local if parent=='world' else parent_matrix@local
             if derivatives:
-                derivative = dframes[parent] @ local
-                if axes:
-                    # Each joint is attached to exactly one component, so
-                    # the local product adds only these columns. Descendants
-                    # still inherit the entire ordered parent derivative.
-                    derivative[axes] += parent_matrix @ dlocal
-                dframes[name] = derivative
+                if local is self._identity and not len(active):
+                    dframes[name]=dframes[parent]
+                    continue
+                if not len(previous) and not len(active):
+                    dframes[name]=self._zero_derivatives
+                    continue
+                derivative=self._zero_derivatives.copy()
+                if len(previous): derivative[previous]=dframes[parent][previous]@local
+                if len(active): derivative[active]=dlocal if parent=='world' else parent_matrix@dlocal
+                dframes[name]=derivative
+        return frames,dframes
 
-        return frames, dframes
+    def _batch_axis(self,index,values):
+        plan=self._batch_axes.get(index)
+        if plan is not None and len(values)>=16:
+            # Fall back to original scalar interpreter on any invalid value.
+            with np.errstate(all='ignore'):
+                result=None
+                for fn,direction,origin in plan:
+                    if direction is None:
+                        v=np.column_stack([np.broadcast_to(f(values),values.shape) for f in fn])
+                        if not np.isfinite(v).all() or np.max(np.abs(v),initial=0.)>1e9:break
+                        matrix=np.broadcast_to(self._identity,(len(values),4,4)).copy();matrix[:,:3,3]=v
+                    else:
+                        amounts=np.broadcast_to(fn(values),values.shape)
+                        if not np.isfinite(amounts).all() or np.max(np.abs(amounts),initial=0.)>1e9:break
+                        from scipy.spatial.transform import Rotation
+                        matrix=np.broadcast_to(self._identity,(len(values),4,4)).copy()
+                        # Use the same constant direction as scalar FK. Large
+                        # angles retain the original SciPy argument reduction.
+                        matrix[:,:3,:3]=Rotation.from_rotvec(np.deg2rad(amounts)[:,None]*direction).as_matrix()
+                        if np.any(origin):matrix[:,:3,3]=origin-matrix[:,:3,:3]@origin
+                    result=matrix if result is None else result@matrix
+                else:
+                    if result is not None:return result
+        return np.array([self._axis_matrix(index,v) for v in values]).reshape(-1,4,4)
 
+    def _endpoint_action(self, endpoint, q, vectors, factors):
+        steps=self._endpoint_steps[endpoint];prefix=self._identity;records=[]
+        jac=np.zeros((self.count,3,vectors.shape[1]));columns=self._endpoint_coordinate_columns
+        # Static and pure-coordinate factors need no downstream vector work
+        # unless an earlier general derivative depends on their action.
+        for i,const in steps:
+            if const is not None:matrix=const;derivative=None
+            elif i in columns:
+                col=columns[i]
+                jac[i]=prefix[:3,col,None]*vectors[3,:]
+                # A pure coordinate translation before the first general
+                # derivative changes only the last column. No downstream
+                # derivative record needs this factor's allocated matrix.
+                if not records and abs(q[i])<=1e9:
+                    updated=prefix.copy()
+                    updated[:3,3]+=prefix[:3,col]*q[i]
+                    prefix=updated
+                    continue
+                matrix=self._axis_matrix(i,q[i]);derivative=None
+            else:
+                if i not in factors:factors[i]=self._cached_derivative(i,pack('=d',q[i]))
+                matrix,derivative=factors[i]
+            if derivative is not None or records:
+                records.append((i,prefix,matrix,derivative))
+            prefix=matrix if prefix is self._identity else prefix@matrix
+        suffix=vectors
+        for j in range(len(records)-1,-1,-1):
+            i,before,matrix,derivative=records[j]
+            if derivative is not None:
+                action=derivative@suffix
+                jac[i]=action[:3] if before is self._identity else before[:3,:]@action
+            if j:suffix=matrix@suffix
+        return prefix,jac
+
+    @timed('kinematics.batch_transforms')
     def part_poses(self, joints):
         """Part-space tool poses for any number, kind and ordering of axes."""
         joints = np.ascontiguousarray(joints, dtype=float)
@@ -495,10 +798,20 @@ class GenericIK:
                     matrices = self._axis_matrix(index, values[0])
                 elif index in self._constant_axis:
                     matrices = self._constant_axis[index]
+                elif index in self._simple_translation and np.isfinite(values).all() and np.max(np.abs(values),initial=0.)<=1e9:
+                    spec = self._simple_translation[index]
+                    if spec.count(None) == 1 and all(v is None or v == 0. for v in spec):
+                        # Ordered coordinate translation: only t changes.
+                        column = spec.index(None)
+                        updated = np.broadcast_to(local, (len(values),4,4)).copy()
+                        updated[:,:3,3] += local[..., :3,column]*values[:,None]
+                        local = updated
+                        continue
+                    matrices = np.broadcast_to(self._identity,(len(values),4,4)).copy()
+                    for column,value in enumerate(spec):
+                        matrices[:,column,3]=values if value is None else value
                 else:
-                    matrices = np.empty((len(values), 4, 4))
-                    for row, value in enumerate(values):
-                        matrices[row] = self._axis_matrix(index, value)
+                    matrices = self._batch_axis(index,values)
                 local = local @ matrices
             frames[name] = frames[self._components[name].parent] @ local
         # A fixed chain may never have needed a batch dimension.
@@ -511,7 +824,18 @@ class GenericIK:
         normals = (inverse_rotation @ up[..., None])[..., 0]
         return points, normals
 
-    def calculate(self, q, point, normal, tangent, current, rotary=False, world=False, derivatives=True):
+    def endpoint_vectors(self, point, normal, tangent, rotary=False):
+        """Homogeneous target actions are constant for a complete numerical seed."""
+        tool=np.empty((4,3 if rotary else 2));bed=np.empty_like(tool)
+        tool[:,0]=(*self._tcp,1.);tool[:,1]=(*self._up,0.)
+        bed[:,0]=(*point,1.);bed[:,1]=(*normal,0.)
+        if rotary:
+            tool[:,2]=(*self.kin.tool_tangent,0.);bed[:,2]=(*tangent,0.)
+        tool.flags.writeable=False;bed.flags.writeable=False
+        return tool,bed
+
+    @timed('kinematics.jacobian_residual')
+    def calculate(self, q, point, normal, tangent, current, rotary=False, world=False, derivatives=True, *, endpoint_vectors=None):
         """Return SciPy residual, Jacobian, and world-space geometric facts.
 
         q/current are full joint vectors, even when optimizing only the
@@ -524,39 +848,40 @@ class GenericIK:
         normal = np.asarray(normal, dtype=float)
         tangent = np.asarray(tangent, dtype=float)
         world = bool(world)
-        frames, dframes = self._frames(q, world, derivatives)
-        identity = np.eye(4)
-        tool = frames[self.machine.tool]
-        bed = identity if world else frames[self.machine.bed]
+        if derivatives:
+            vectors_tool,vectors_bed=(self.endpoint_vectors(point,normal,tangent,rotary)
+                                      if endpoint_vectors is None else endpoint_vectors)
+            factors={}
+            tool,dt=self._endpoint_action(self.machine.tool,q,vectors_tool,factors)
+            if world:bed=self._identity;db=np.zeros_like(dt)
+            else:bed,db=self._endpoint_action(self.machine.bed,q,vectors_bed,factors)
+        else:
+            frames,_=self._frames(q,world,False)
+            tool=frames[self.machine.tool];bed=self._identity if world else frames[self.machine.bed]
         tcp_local, up_local = self._tcp, self._up
         tool_tip = tool[:3, :3] @ tcp_local + tool[:3, 3]
         tool_up = tool[:3, :3] @ up_local
         target = bed[:3, :3] @ point + bed[:3, 3]
         target_up = bed[:3, :3] @ normal
-        values = [(tool_tip-target)*10., (tool_up-target_up)*10.]
+        residual = np.empty((9 if rotary else 6)+self.count)
+        residual[:3]=(tool_tip-target)*10.;residual[3:6]=(tool_up-target_up)*10.
         if rotary:
             tangent_world = bed[:3, :3] @ tangent
             tool_tangent = tool[:3, :3] @ self.kin.tool_tangent
-            values.append((tangent_world-tool_tangent)*4.)
+            residual[6:9]=(tangent_world-tool_tangent)*4.
         else:
             tangent_world = tool_tangent = None
-        values.append((q-current)/(self.kin.maximum-self.kin.minimum)*1e-5)
-        residual = np.concatenate(values)
+        residual[9 if rotary else 6:]=(q-current)*self._inverse_span*1e-5
         jacobian = None
         if derivatives:
-            dtool = dframes[self.machine.tool]
-            dbed = np.zeros_like(dtool) if world else dframes[self.machine.bed]
-            dtip = np.einsum('ijk,k->ij', dtool[:, :3, :3], tcp_local) + dtool[:, :3, 3]
-            dtarget = np.einsum('ijk,k->ij', dbed[:, :3, :3], point) + dbed[:, :3, 3]
-            dup = np.einsum('ijk,k->ij', dtool[:, :3, :3], up_local)
-            dtarget_up = np.einsum('ijk,k->ij', dbed[:, :3, :3], normal)
-            rows = [(dtip-dtarget)*10., (dup-dtarget_up)*10.]
-            if rotary:
-                dtan = np.einsum('ijk,k->ij', dtool[:, :3, :3], self.kin.tool_tangent)
-                dtarget_tan = np.einsum('ijk,k->ij', dbed[:, :3, :3], tangent)
-                rows.append((dtarget_tan-dtan)*4.)
-            rows.append(self._regularizer)
-            jacobian = np.concatenate(rows, axis=1).T
+            # Each vector action already includes its complete derivative
+            # through the ordered parent chain and pivot translations.
+            delta=dt-db
+            jacobian=np.empty((len(residual),self.count))
+            jacobian[:3]=delta[:,:,0].T*10.
+            jacobian[3:6]=delta[:,:,1].T*10.
+            if rotary:jacobian[6:9]=-delta[:,:,2].T*4.
+            jacobian[9 if rotary else 6:]=self._regularizer.T
         geometry = {'tcp_world': tool_tip, 'target_world': target,
                     'tool_up_world': tool_up, 'normal_world': target_up,
                     'tangent_world': tangent_world, 'tool_tangent_world': tool_tangent,

@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+from .performance import timed
+
 from dataclasses import dataclass, replace
 from functools import lru_cache
 import itertools
+import ast
+import math
 from struct import pack, unpack
 from types import SimpleNamespace
 import warnings
@@ -67,7 +71,35 @@ class Kinematics:
         self.home = np.array([a.home for a in machine.axes])
         self.rotary = np.array([a.unit == "deg" for a in machine.axes])
         self._axis_names = [a.name for a in machine.axes]
+        # Compile the actual component DAG and invariant local origins once.
+        # Axis operation order remains exactly the order declared by the user.
+        self._origins = {c.name: translation(c.origin) for c in machine.components}
+        self._component_axes = {c.name: [] for c in machine.components}
+        for i, axis in enumerate(machine.axes):
+            self._component_axes[axis.component].append(i)
+        order, visited = [], set()
+        def visit(name):
+            if name == 'world' or name in visited:
+                return
+            visit(self.components[name].parent)
+            visited.add(name)
+            order.append(name)
+        for c in machine.components:
+            visit(c.name)
+        self._frame_plan = tuple((name, self.components[name].parent,
+                                  self._origins[name], tuple(self._component_axes[name]),
+                                  not any(self.components[name].origin)) for name in order)
+        self._tcp = np.asarray(machine.tcp, dtype=float)
+        self._tool_up = np.asarray(machine.tool_up, dtype=float)
+        self._world = np.eye(4)
+        self._world.flags.writeable = False
+        for origin in self._origins.values(): origin.flags.writeable = False
+        self._cached_bed_frame = lru_cache(maxsize=2048)(self._bed_frame)
+        self._cached_head_rotation = lru_cache(maxsize=2048)(self._head_rotation)
+        self._cached_cartesian_windings = lru_cache(maxsize=1024)(self._cartesian_windings)
         self._axis_limits = np.column_stack((self.minimum, self.maximum))
+        self._lower_tol = self.minimum-1e-7
+        self._upper_tol = self.maximum+1e-7
         tool_up = unit(machine.tool_up)
         helper = [1., 0, 0] if abs(tool_up[0]) < .8 else [0., 1, 0]
         self.tool_tangent = unit(np.cross(tool_up, helper))
@@ -76,16 +108,49 @@ class Kinematics:
         self._wrist_cache = OrderedDict()
         self._solve_cache = OrderedDict()  # Exact-input memoization; machine-local.
         self._narrow_seed_cache = OrderedDict()
+        self._numeric_seed_cache = OrderedDict()
+        self.numeric_search_counts = {'requested_seeds':0,'reused_seeds':0,'worker_seeds':0,'owner_seeds':0}
         self.numeric_worker_capacity = None
         self._numeric_pool = None
         for axis in machine.axes:
             operations = [(t, [expression(v) for v in t.vector], expression(t.amount)) for t in axis.transforms]
             self.compiled.append(operations)
+        # Recognize direct translation joints by their actual expressions,
+        # independently of joint letters and machine topology.
+        self._direct_translation = {}
+        self._single_rotation = {}
+        self._fused_pairs = {}
+        for i,axis in enumerate(machine.axes):
+            if len(axis.transforms)!=2:continue
+            first,second=axis.transforms
+            if {first.kind,second.kind}!={'translate','rotate'}:continue
+            r,t=(first,second) if first.kind=='rotate' else (second,first)
+            if any(any(isinstance(n,ast.Name) and n.id=='q' for n in ast.walk(ast.parse(v,mode='eval'))) for v in r.vector):continue
+            try:direction=tuple(expression(v)(0.) for v in r.vector)
+            except (ValueError,OverflowError,ZeroDivisionError):continue
+            if any(direction):self._fused_pairs[i]=(direction,expression(r.amount),r.origin,tuple(expression(v) for v in t.vector),first.kind=='translate')
+        for i,axis in enumerate(machine.axes):
+            if len(axis.transforms)!=1 or axis.transforms[0].kind!='rotate':continue
+            op=axis.transforms[0]
+            if any(any(isinstance(n,ast.Name) and n.id=='q' for n in ast.walk(ast.parse(v,mode='eval'))) for v in op.vector):continue
+            try:direction=tuple(expression(v)(0.) for v in op.vector)
+            except (ValueError,OverflowError,ZeroDivisionError):continue
+            if any(direction):self._single_rotation[i]=(direction,expression(op.amount),op.origin)
+        for i,axis in enumerate(machine.axes):
+            if len(axis.transforms)!=1 or axis.transforms[0].kind!='translate':continue
+            try: spec=tuple(None if v.strip()=='q' else float(v) for v in axis.transforms[0].vector)
+            except ValueError:continue
+            if all(v is None or math.isfinite(v) and abs(v)<=1e9 for v in spec):self._direct_translation[i]=spec
+        self._coordinate_translation={i:spec.index(None) for i,spec in self._direct_translation.items() if spec.count(None)==1 and all(v is None or v==0. for v in spec)}
         self._cached_operations = lru_cache(maxsize=2048)(self._evaluate_operations)
+        self._cached_axis_product = lru_cache(maxsize=2048)(self._axis_product)
+        self._cached_local_frame = lru_cache(maxsize=4096)(self._local_frame)
         # Validate expression domains across limits, rather than just at q=0.
         for fraction in (0.0, 0.25, 0.5, 0.75, 1.0):
             self.forward(self.minimum+(self.maximum-self.minimum)*fraction)
         self.analytic_cartesian = self._is_cartesian_bed()
+        self._stock_extra_frames = tuple(step for step in self._frame_plan if step[0] not in {'bed','carriage_x','carriage_y','carriage_z','nozzle'})
+        self._stock_tcp_up = np.array([0.,0.,1.]);self._stock_tcp_up.flags.writeable=False
         from .wrist import detect_wrist
         self.wrist_sequence=detect_wrist(machine)
         # General-purpose acceleration is available for *every* component
@@ -113,11 +178,15 @@ class Kinematics:
                    [t.model_dump() for t in a.transforms] == [t.model_dump() for t in b.transforms]
                    for a, b in zip(self.machine.axes, reference.axes))
 
+    @timed('kinematics.analytic_inverse')
     def _analytic_solve(self, point, normal, tangent, current, settings, audit, rotary, broad, world):
         seeds = self.seed_states(current, settings.ik_seeds if broad else 1)
         candidates = []
-        for seed in seeds:
+        for seed_index, seed in enumerate(seeds):
             audit.checkpoint()
+            # Rotary alignment in this proven topology does not depend on
+            # the seed. The first iteration already checks every winding.
+            if rotary and not world and seed_index: continue
             if world:
                 if angle(normal, [0, 0, 1]) > settings.orientation_tolerance: continue
                 if rotary and angle(tangent, self.tool_tangent) > settings.orientation_tolerance: continue
@@ -136,20 +205,10 @@ class Kinematics:
                     else:
                         correction = Rotation.from_rotvec(cross/sine*np.arctan2(sine, a[2])).as_matrix()
                     rotation_matrix = correction @ initial
-                with warnings.catch_warnings():
-                    warnings.simplefilter("ignore", UserWarning)
-                    euler = Rotation.from_matrix(rotation_matrix).as_euler("XYZ", degrees=True)
-                # Both Euler branches and all legal full-turn windings.
-                branches = [euler, np.array([euler[0]+180, 180-euler[1], euler[2]+180])]
-                matrices = []
-                for branch in branches:
-                    windings = [range(int(np.ceil((lo-v)/360-1e-9)), int(np.floor((hi-v)/360+1e-9))+1)
-                                for v, lo, hi in zip(branch, self.minimum[3:], self.maximum[3:])]
-                    for winding in itertools.product(*windings):
-                        matrices.append((rotation_matrix, branch+360*np.array(winding)))
+                matrices = [(rotation_matrix, angles) for angles in self._cached_cartesian_windings(rotation_matrix.tobytes())]
             for matrix, angles in matrices:
-                q = np.r_[(point if world else matrix @ point)-np.asarray(self.machine.tcp), angles]
-                if np.any(q < self.minimum-1e-7) or np.any(q > self.maximum+1e-7): continue
+                q = np.empty(6); q[:3] = (point if world else matrix @ point)-self._tcp; q[3:] = angles
+                if np.any(q < self._lower_tol) or np.any(q > self._upper_tol): continue
                 q = np.clip(q, self.minimum, self.maximum)
                 if not broad and np.any(np.abs(q[3:]-np.asarray(current)[3:]) > 180+1e-6):
                     # A wrapped equivalent endpoint is not a continuous local
@@ -158,12 +217,13 @@ class Kinematics:
                     continue
                 if any(np.linalg.norm(q-c.pose.q) < 1e-5 for c in candidates): continue
                 pose = self.forward(q)
-                bed = np.eye(4) if world else pose.frames[self.machine.bed]
-                error = float(np.linalg.norm(pose.tip-transform_points(bed, point)))
+                bed = self._world if world else pose.frames[self.machine.bed]
+                target = transform_points(bed, point)
+                error = float(np.linalg.norm(pose.tip-target))
                 normal_error = angle(pose.up, bed[:3, :3] @ normal)
                 tangent_error = angle(self.tool_tangent, bed[:3, :3] @ tangent) if rotary else 0.
                 if error > settings.position_tolerance or max(normal_error, tangent_error) > settings.orientation_tolerance: continue
-                score = pose_quality(self, pose, transform_points(bed, point), current)
+                score = pose_quality(self, pose, target, current)
                 candidates.append(Candidate(pose, score, error, normal_error, tangent_error, rotary))
                 audit.emit("ik_candidate", "Exact Cartesian/rotary-bed pose", level="DEBUG",
                            data={"feasible": True, "solver": "analytic", "position_error": error, "orientation_error": normal_error, "tangent_error": tangent_error, "rotary": rotary, "score": score},
@@ -171,6 +231,19 @@ class Kinematics:
                                  "equations": "R*n=Z; rotary: R*t=Y; XYZ=R*p-TCP; enumerate both XYZ Euler branches and legal 360-degree windings"})
         return sorted(candidates, key=lambda c: c.score)
 
+    def _cartesian_windings(self,bits):
+        from .wrist import _euler_base
+        euler=np.asarray(_euler_base(bits,'XYZ'))
+        result=[]
+        for branch in (euler,np.array([euler[0]+180,180-euler[1],euler[2]+180])):
+            windings=[range(math.ceil((lo-v)/360-1e-9),math.floor((hi-v)/360+1e-9)+1)
+                      for v,lo,hi in zip(branch,self.minimum[3:],self.maximum[3:])]
+            for winding in itertools.product(*windings):
+                angles=branch+360*np.array(winding)
+                angles.flags.writeable=False;result.append(angles)
+        return tuple(result)
+
+    @timed('kinematics.part_poses')
     def part_poses(self, joints):
         """Batched rigid FK in the bed frame; custom chains use forward()."""
         joints = np.asarray(joints, dtype=float)
@@ -178,8 +251,8 @@ class Kinematics:
             raise ValueError("Invalid joint vectors")
         if getattr(self,'wrist_sequence',None):
             head=Rotation.from_euler(self.wrist_sequence,joints[:,6:9],degrees=True)
-            tips=joints[:,:3]+head.apply(np.broadcast_to(self.machine.tcp,(len(joints),3)))
-            ups=head.apply(np.broadcast_to([0.,0.,1.],(len(joints),3)))
+            tips=joints[:,:3]+head.apply(np.asarray(self.machine.tcp,dtype=float))
+            ups=head.apply(np.array([0.,0.,1.]))
             bed=Rotation.from_euler('XYZ',joints[:,3:6],degrees=True).inv()
             points, normals = bed.apply(tips), bed.apply(ups)
             # Pure yaw mathematically preserves Z. Quaternion roundoff must
@@ -206,6 +279,7 @@ class Kinematics:
         normals = np.column_stack((-cc*sb*ca+sc*sa, sc*sb*ca+cc*sa, cb*ca))
         return points, normals
 
+    @timed('kinematics.forward')
     def forward(self, q):
         q = np.asarray(q, dtype=float)
         if q.shape != self.home.shape or not np.isfinite(q).all():
@@ -218,50 +292,118 @@ class Kinematics:
         if getattr(self,'analytic_cartesian',False) or getattr(self,'wrist_sequence',None):
             # This topology was proven by _is_cartesian_bed(). Evaluate its
             # rigid transforms directly, including additional static children.
-            a,b,c=np.deg2rad(q[3:6]);ca,cb,cc=np.cos([a,b,c]);sa,sb,sc=np.sin([a,b,c])
-            bed=np.eye(4)
-            bed[:3,:3]=[[cb*cc,-cb*sc,sb],
-                        [ca*sc+sa*sb*cc,ca*cc-sa*sb*sc,-sa*cb],
-                        [sa*sc-ca*sb*cc,sa*cc+ca*sb*sc,ca*cb]]
-            frames={'world':np.eye(4),'bed':bed,'carriage_x':translation([q[0],0,0]),
-                    'carriage_y':translation([q[0],q[1],0]),'carriage_z':translation(q[:3]),
-                    'nozzle':translation(q[:3])}
+            bed=self._cached_bed_frame(q[3:6].tobytes())
+            x,y,z=q[:3]
+            cx=self._world.copy();cx[0,3]=x
+            cy=cx.copy();cy[1,3]=y
+            cz=cy.copy();cz[2,3]=z
+            frames={'world':self._world,'bed':bed,'carriage_x':cx,
+                    'carriage_y':cy,'carriage_z':cz,'nozzle':cz}
             if getattr(self,'wrist_sequence',None):
-                head=translation(q[:3]);head[:3,:3]=Rotation.from_euler(self.wrist_sequence,q[6:9],degrees=True).as_matrix()
+                head=cz.copy();head[:3,:3]=self._cached_head_rotation(q[6:9].tobytes())
                 frames['arm']=head;frames['nozzle']=head
-            def resolve_static(name):
+            extras=self._stock_extra_frames
+            # Stock Cartesian machines may also have a static component named arm.
+            for name,parent,origin,axes,zero_origin in extras:
                 if name not in frames:
-                    component=self.components[name]
-                    frames[name]=resolve_static(component.parent)@translation(component.origin)
-                return frames[name]
-            for name in self.components:resolve_static(name)
+                    frames[name]=frames[parent] if zero_origin else frames[parent]@origin
             tool=frames['nozzle']
-            pose=Pose(q.copy(),frames,tool[:3,3]+tool[:3,:3]@self.machine.tcp,tool[:3,2].copy())
+            if getattr(self,'wrist_sequence',None):
+                tip=tool[:3,3]+tool[:3,:3]@self._tcp;up=tool[:3,2].copy()
+            else:
+                tip=q[:3]+self._tcp;up=self._stock_tcp_up
+            pose=Pose(q.copy(),frames,tip,up)
             for array in [pose.q,pose.tip,pose.up,*frames.values()]:array.flags.writeable=False
             self._forward_cache[key]=pose
             if len(self._forward_cache)>128:self._forward_cache.popitem(last=False)
             return pose
-        local = {c.name: translation(c.origin) for c in self.machine.components}
-        for index, (value, axis) in enumerate(zip(q, self.machine.axes)):
-            matrix = local[axis.component]
-            for piece in self.operations_at(index, value):
-                matrix = matrix @ piece
-            local[axis.component] = matrix
-        frames = {"world": np.eye(4)}
-        def resolve(name):
-            if name not in frames:
-                frames[name] = resolve(self.components[name].parent) @ local[name]
-            return frames[name]
-        for name in local:
-            resolve(name)
+        frames = {"world": self._world}
+        for name,parent,origin,axes,zero_origin in self._frame_plan:
+            matrix = frames[parent]
+            if axes and matrix is self._world:
+                matrix = self._cached_local_frame(name, tuple(pack('=d',q[i]) for i in axes))
+            elif axes:
+                if not zero_origin: matrix=matrix@origin
+                for index in axes:
+                    column=self._coordinate_translation.get(index);value=q[index]
+                    if column is not None and abs(value)<=1e9:
+                        # T'=T+[R e_j] q, R'=R. No translation matrix
+                        # allocation or 4x4 matrix multiplication is needed.
+                        next_matrix=matrix.copy()
+                        next_matrix[:3,3]+=matrix[:3,column]*value
+                        matrix=next_matrix
+                    else:matrix=matrix@self._cached_axis_product(index,pack('=d',value))
+            elif not zero_origin:
+                matrix = origin if matrix is self._world else matrix @ origin
+            frames[name] = matrix
         tool = frames[self.machine.tool]
-        pose = Pose(q.copy(), frames, transform_points(tool, self.machine.tcp), unit(tool[:3, :3] @ self.machine.tool_up))
+        pose = Pose(q.copy(), frames, transform_points(tool, self._tcp), unit(tool[:3, :3] @ self._tool_up))
         # Poses are immutable snapshots inside the planner. Reuse endpoints
         # between IK, interpolation and sweeps instead of recomputing frames.
         for array in [pose.q, pose.tip, pose.up, *frames.values()]: array.flags.writeable = False
         self._forward_cache[key] = pose
         if len(self._forward_cache) > 128: self._forward_cache.popitem(last=False)
         return pose
+
+    def _bed_frame(self, bits):
+        a,b,c=map(math.radians,unpack('=3d',bits))
+        ca,cb,cc=math.cos(a),math.cos(b),math.cos(c)
+        sa,sb,sc=math.sin(a),math.sin(b),math.sin(c)
+        bed=self._world.copy()
+        bed[:3,:3]=[[cb*cc,-cb*sc,sb],
+                    [ca*sc+sa*sb*cc,ca*cc-sa*sb*sc,-sa*cb],
+                    [sa*sc-ca*sb*cc,sa*cc+ca*sb*sc,ca*cb]]
+        bed.flags.writeable=False
+        return bed
+
+    def _head_rotation(self,bits):
+        result=Rotation.from_euler(self.wrist_sequence,unpack('=3d',bits),degrees=True).as_matrix()
+        result.flags.writeable=False
+        return result
+
+    def _local_frame(self,name,bits):
+        local=self._world if not any(self.components[name].origin) else self._origins[name]
+        for index,value in zip(self._component_axes[name],bits):
+            piece=self._cached_axis_product(index,value)
+            local=piece if local is self._world else local@piece
+        local.flags.writeable=False
+        return local
+
+    def _axis_product(self, index, bits):
+        spec=self._direct_translation.get(index)
+        if spec is not None:
+            value,=unpack('=d',bits)
+            if math.isfinite(value) and abs(value)<=1e9:
+                result=translation([value if x is None else x for x in spec]);result.flags.writeable=False;return result
+        spec=self._single_rotation.get(index)
+        if spec is not None:
+            direction,amount,origin=spec;value,=unpack('=d',bits)
+            try:
+                result=rotation(direction,amount(value),origin)
+            except (ValueError,OverflowError,ZeroDivisionError):
+                # Use the full evaluator to retain domain error diagnostics.
+                pass
+            else:result.flags.writeable=False;return result
+        spec=self._fused_pairs.get(index)
+        if spec is not None:
+            direction,amount,origin,vector,translation_first=spec;value,=unpack('=d',bits)
+            try:
+                if translation_first:
+                    displacement=np.array([f(value) for f in vector]);result=rotation(direction,amount(value),origin)
+                    result[:3,3]+=displacement
+                else:
+                    result=rotation(direction,amount(value),origin);displacement=np.array([f(value) for f in vector])
+                    result[:3,3]+=result[:3,:3]@displacement
+            except (ValueError,OverflowError,ZeroDivisionError):pass
+            else:result.flags.writeable=False;return result
+        pieces = self._cached_operations(index, bits)
+        if not pieces:
+            return self._world
+        result = pieces[0]
+        for piece in pieces[1:]:
+            result = result @ piece
+        result.flags.writeable = False
+        return result
 
     def operations_at(self, index, value):
         return self._cached_operations(index, pack('=d', value))
@@ -315,27 +457,68 @@ class Kinematics:
 
     def seed_states(self, current, count):
         seeds = [np.clip(current, self.minimum+1e-8, self.maximum-1e-8)]
+        if count <= 1: return seeds[:count]
         # Unwinding alternatives must be considered before spending the seed
         # budget on the first rotary axis. This matters on successive loops.
-        for i in np.flatnonzero(self.rotary):
+        rotary_indices = np.flatnonzero(self.rotary)
+        for i in rotary_indices:
             for target in (current[i]-360, current[i]+360):
                 if self.minimum[i]+1e-6 < target < self.maximum[i]-1e-6:
                     q = np.array(current, copy=True); q[i] = target; seeds.append(q)
+                    if len(seeds) >= count: return seeds
         seeds.append(self.home.copy())
+        if len(seeds) >= count: return seeds
         # Put the head translation seed near its current state, varying rotary
         # alternatives first. This covers ±90° side-build routes explicitly.
         for target in (0, -90, 90, -180, 180):
-            for i in np.flatnonzero(self.rotary):
+            for i in rotary_indices:
                 if self.minimum[i] < target < self.maximum[i] and abs(target-current[i]) > 1:
                     q = np.array(current, copy=True); q[i] = target
                     seeds.append(q)
+                    if len(seeds) >= count: return seeds
         # Fixed seed guarantees reproducible bounded multistart search.
         random = np.random.default_rng(307)
+        lower, upper = self.minimum[self.rotary], self.maximum[self.rotary]
         while len(seeds) < count:
             q = np.array(current, copy=True)
-            q[self.rotary] = random.uniform(self.minimum[self.rotary], self.maximum[self.rotary])
+            q[self.rotary] = random.uniform(lower, upper)
             seeds.append(q)
         return seeds[:count]
+
+    def _distinct_numeric_seeds(self, seeds, influencing):
+        """Partition the multistart budget by actual optimizer initial state.
+
+        Active coordinates are clipped exactly as in _solve_seed; inactive
+        coordinates remain part of the key because attachments may collide.
+        Preserve original seed index/order and never merge periodic windings.
+        """
+        seen=set()
+        for index, seed in seeds:
+            start=np.asarray(seed,dtype=float).copy()
+            start[influencing]=np.clip(start[influencing],self.minimum[influencing]+1e-8,
+                                      self.maximum[influencing]-1e-8)
+            key=start.tobytes()
+            if key in seen:continue
+            seen.add(key)
+            yield index,seed
+
+    @timed('kinematics.search_sector_bound')
+    def _orientation_sector_impossible(self, normal, tangent, current, settings, rotary, world):
+        """Conservative angular reach bound over the full joint-limit box.
+
+        Each certified constant-axis rotation can change a unit direction by
+        at most its absolute angular travel. Triangle inequality across the
+        declared chains supplies an upper bound; unproved expressions disable
+        this test. No sector is discarded based on a sampled Jacobian.
+        """
+        reach=self.generic_ik.orientation_reach_bound(current,world)
+        if reach>=180.:return False
+        pose=self.forward(current)
+        bed=np.eye(3) if world else pose.frames[self.machine.bed][:3,:3]
+        threshold=reach+settings.orientation_tolerance+1e-6
+        if angle(pose.up,bed@normal)>threshold:return True
+        return bool(rotary and angle(pose.frames[self.machine.tool][:3,:3]@self.tool_tangent,
+                                     bed@tangent)>threshold)
 
     def affine_seed_candidates(self, point, normal, tangent, current, settings, audit, rotary):
         """Propose nominal poses from declared axes before full nonlinear IK."""
@@ -344,7 +527,14 @@ class Kinematics:
         if np.linalg.norm(tangent) <= 1e-10:
             return
         tangent = unit(tangent)
+        if self._orientation_sector_impossible(normal,tangent,current,settings,rotary,False):
+            return
+        # Identical sector starting points produce identical proposals.
+        seen=set()
         for seed in self.seed_states(current, settings.ik_seeds):
+            key=np.asarray(seed,dtype=float).tobytes()
+            if key in seen:continue
+            seen.add(key)
             audit.checkpoint()
             candidate = self.generic_ik.rotary_orientation_continuation(
                 point, normal, tangent, seed, settings, rotary=rotary)
@@ -356,6 +546,62 @@ class Kinematics:
             candidate.score = pose_quality(self, candidate.pose, target, current)
             yield candidate
 
+    @timed('kinematics.adaptive_seed_frontier')
+    def prioritized_numeric_probes(self,point,normal,tangent,current,settings,audit,rotary=False,branch=None):
+        """Short, optional probes; never replace the complete fallback budget.
+
+        Allocate one modest tranche to each of a few structurally selected
+        seeds. Only exact geometric lower bounds can preempt the full pool,
+        and only the planner may accept the actual motion. Every failed or
+        partial probe leaves the original search available.
+        """
+        from .search_frontier import JointSectorFrontier,exact_nominal_lower_bound
+        normal=unit(normal);tangent=np.asarray(tangent)-normal*np.dot(tangent,normal)
+        if np.linalg.norm(tangent)<1e-10:return
+        tangent=unit(tangent)
+        if not settings.fast_slicing or settings.ik_seeds<3 or settings.ik_evaluations<20:return
+        active=self.generic_ik.active_indices(False)
+        # Progressive allocation: spend at most ten evaluations on the
+        # first numerical attempt; reserve the balance for the next sector.
+        # A successful exact affine or early checked candidate consumes no
+        # later sector budget. Full search retains its original allocation.
+        remaining=min(32,max(20,settings.ik_evaluations//2))
+        attempts=0
+        target=(np.asarray(point),normal,tangent,np.asarray(current),rotary,False,True)
+        def seeds():
+            if branch is not None:yield branch
+            frontier=JointSectorFrontier(self,current,normal,tangent,settings.orientation_tolerance,rotary)
+            if frontier.axes and np.isfinite(frontier.rates).all():
+                for _ in range(2-int(branch is not None)):
+                    seed=frontier.next_seed()
+                    if seed is not None:yield seed
+        for i,seed in self._distinct_numeric_seeds(enumerate(seeds(),settings.ik_seeds),active):
+            audit.checkpoint()
+            if np.array_equal(seed,current):continue
+            candidate=self.generic_ik.affine_continuation(point,normal,tangent,seed,settings,rotary=rotary)
+            if candidate is not None:
+                goal=transform_points(candidate.pose.frames[self.machine.bed],point)
+                candidate.score=pose_quality(self,candidate.pose,goal,current)
+            if candidate is None or not exact_nominal_lower_bound(candidate):
+                if remaining<10:break
+                allocation=min(10 if attempts==0 else 22,remaining,settings.ik_evaluations)
+                remaining-=allocation;attempts+=1
+                probe_settings=settings.model_copy(update={'ik_evaluations':allocation})
+                candidate=self._solve_seed(i,seed,active,target,probe_settings,audit)
+                # Regularization can leave a tiny TCP error after reaching an
+                # upright orientation. Exact affine projection may resolve it
+                # without spending the remaining full nonlinear budget.
+                if (candidate is not None and not exact_nominal_lower_bound(candidate)
+                        and candidate.score[0]<=1e-9 and candidate.score[1]<=1e-8):
+                    polished=self.generic_ik.affine_continuation(point,normal,tangent,candidate.pose.q,settings,rotary=rotary)
+                    if polished is not None:
+                        goal=transform_points(polished.pose.frames[self.machine.bed],point)
+                        polished.score=pose_quality(self,polished.pose,goal,current)
+                        if exact_nominal_lower_bound(polished):candidate=polished
+            if candidate is not None and exact_nominal_lower_bound(candidate):
+                if not rotary or np.any(np.abs(candidate.pose.q-current)[self.rotary]>1e-7):yield candidate
+
+    @timed('kinematics.inverse')
     def solve(self, point, normal, tangent, current, settings, audit, rotary=False, broad=False, world=False, force_numeric=False):
         point, normal = np.asarray(point), unit(normal)
         tangent = np.asarray(tangent)-normal*np.dot(tangent, normal)
@@ -435,6 +681,9 @@ class Kinematics:
                     point, normal, tangent, current, settings, world, rotary=False)
                 if aligned is not None:
                     return remember([aligned])
+        if self._orientation_sector_impossible(normal,tangent,current,settings,rotary,world):
+            audit.emit("ik_sector_rejected", "Joint-limit angular reach bound excludes the requested orientation", level="DEBUG", data={"rotary":bool(rotary),"world":bool(world)})
+            return remember([])
         candidates = []
         count = settings.ik_seeds if broad else 1
         # Derive variable influence from the actual tool/bed ancestry rather
@@ -442,7 +691,9 @@ class Kinematics:
         # retain their seed value (they can still affect collision clearance).
         influencing = self.generic_ik.active_indices(world)
         target = (point, normal, tangent, current, rotary, world, stop_at_geometric_solution)
-        seeds = list(enumerate(self.seed_states(current, count)))
+        seeds = list(self._distinct_numeric_seeds(enumerate(self.seed_states(current, count)), influencing))
+        if len(seeds)<count:
+            audit.emit("ik_duplicate_seeds", "Skipped identical clipped multistart initial states", level="DEBUG", data={"requested":count,"distinct":len(seeds)})
         if broad and problem_key in self._narrow_seed_cache:
             prior = self._narrow_seed_cache[problem_key]
             self._narrow_seed_cache.move_to_end(problem_key)
@@ -453,10 +704,36 @@ class Kinematics:
             seeds = seeds[1:]
             audit.emit("ik_seed_reuse", "Reused the identical completed narrow numerical seed",
                        level="DEBUG", data={"seed": 0, "feasible": prior is not None})
-        solved = self._solve_parallel(seeds, influencing, target, settings, audit) if len(seeds) > 1 else None
+        # Nonrotary residuals and endpoint scoring are independent of tangent.
+        # Different requested headings therefore share exactly the same seed
+        # problem, but rotary solves must preserve their separate constraints.
+        # Include full seed, original index, target, current, budget and mode;
+        # do not merge periodic joint windings or distinct inactive attachments.
+        numeric_key=(*problem_key[:2], problem_key[2] if rotary else None, *problem_key[3:])
+        keys=[(numeric_key,i,np.asarray(q,dtype=float).tobytes()) for i,q in seeds]
+        remaining=[];reused={}
+        self.numeric_search_counts['requested_seeds']+=len(seeds)
+        for (i,q),key in zip(seeds,keys):
+            if not rotary and key in self._numeric_seed_cache:
+                prior=self._numeric_seed_cache[key]
+                reused[i]=replace(prior) if prior is not None else None
+                self._numeric_seed_cache.move_to_end(key)
+            else:remaining.append((i,q))
+        self.numeric_search_counts['reused_seeds']+=len(reused)
+        if reused:
+            audit.emit('ik_exact_seed_reuse','Reused identical completed numerical seed problems',level='DEBUG',data={'seeds':len(reused)})
+        solved = self._solve_parallel(remaining, influencing, target, settings, audit) if len(remaining)>1 else None
         if solved is None:
-            solved = (self._solve_seed(i, q, influencing, target, settings, audit) for i, q in seeds)
-        for candidate in solved:
+            self.numeric_search_counts['owner_seeds']+=len(remaining)
+            solved = (self._solve_seed(i, q, influencing, target, settings, audit) for i, q in remaining)
+        results=dict(reused)
+        results.update((i,candidate) for (i,_),candidate in zip(remaining,solved))
+        for (i,_),key in zip(seeds,keys):
+            candidate=results[i]
+            if not rotary:
+                self._numeric_seed_cache[key]=replace(candidate) if candidate is not None else None
+                self._numeric_seed_cache.move_to_end(key)
+                if len(self._numeric_seed_cache)>512:self._numeric_seed_cache.popitem(last=False)
             if not broad:
                 self._narrow_seed_cache[problem_key] = replace(candidate) if candidate is not None else None
                 self._narrow_seed_cache.move_to_end(problem_key)
@@ -484,7 +761,10 @@ class Kinematics:
             # Warm the spawn workers without charging this solve's deadline
             # for their imports. The first request takes the serial path.
             return None
-        candidates = self._numeric_pool.solve(seeds, influencing, target, settings, audit)
+        candidates = self._numeric_pool.solve(seeds, influencing, target, settings, audit, max_inflight=workers, owner_solve=self._solve_seed)
+        if candidates is not None:
+            self.numeric_search_counts['worker_seeds']+=len(seeds)-1
+            self.numeric_search_counts['owner_seeds']+=1
         if candidates is not None:
             for candidate in candidates:
                 if candidate is not None:
@@ -497,11 +777,13 @@ class Kinematics:
             self._numeric_pool = None
         self.numeric_worker_capacity = None
 
+    @timed('kinematics.numeric_seed')
     def _solve_seed(self, seed_index, seed, influencing, target, settings, audit):
         point, normal, tangent, current, rotary, world, stop_at_geometric_solution = target
         audit.checkpoint()
         evaluations = 0
         last_numeric = {"x": None, "result": None}
+        endpoint_vectors=self.generic_ik.endpoint_vectors(point,normal,tangent,rotary)
 
         def full_joints(x):
             q = np.array(seed, copy=True)
@@ -514,52 +796,56 @@ class Kinematics:
                 last_numeric["x"] = key
                 last_numeric["result"] = self.generic_ik.calculate(
                     full_joints(x), point, normal, tangent, current,
-                    rotary=rotary, world=world, derivatives=True)
+                    rotary=rotary, world=world, derivatives=True, endpoint_vectors=endpoint_vectors)
             return last_numeric["result"]
 
         def jacobian(x):
             return fast_evaluation(x)[1][:, influencing]
 
+        record_evaluation = getattr(audit, 'record_solver_evaluation', None)
+        detailed = settings.log_solver_iterations or (settings.record_state and settings.state_solver_iterations)
         def residual(x):
-            q = full_joints(x)
             nonlocal evaluations
             if evaluations % 10 == 0:
                 audit.checkpoint()
             result, _, geometry = fast_evaluation(x)
-            target = geometry["target_world"]
-            up = geometry["normal_world"]
-            tip = geometry["tcp_world"]
-            actual_up = geometry["tool_up_world"]
-            bed = geometry["bed_part_to_world"]
             evaluations += 1
-            diagnostic = {"q": q, "residual": result, "target_world": target,
-                          "tcp_world": tip, "tool_up_world": actual_up,
-                          "normal_world": up, "position_error_world": tip-target,
-                          "point_part": point if not world else None,
-                          "normal_part": normal if not world else None,
-                          "tangent_part": tangent if not world else None,
-                          "bed_part_to_world": bed if not world else None,
-                          "seed_index": seed_index, "iteration": evaluations,
-                          "rotary": bool(rotary),
-                          "axis_names": self._axis_names,
-                          "current_q": current,
-                          "axis_limits": self._axis_limits,
-                          "tangent_world": geometry["tangent_world"],
-                          "tool_tangent_world": geometry["tool_tangent_world"],
-                          "weighted_position_residual": result[:3],
-                          "weighted_normal_residual": result[3:6],
-                          "weighted_tangent_residual": result[6:9] if rotary else None,
-                          "weighted_joint_regularizer": result[9:] if rotary else result[6:],
-                          "sum_of_squared_residuals": float(np.dot(result,result)),
-                          "scipy_half_squared_cost": float(np.dot(result,result))*.5}
-            if hasattr(audit, 'record_solver_evaluation'):
-                audit.record_solver_evaluation(diagnostic)
-            if settings.log_solver_iterations or (settings.record_state and settings.state_solver_iterations):
-                values = {**diagnostic, "target": target, "TCP": tip,
-                          "tool_up": actual_up, "target_up": up}
-                if settings.log_solver_iterations:
-                    values["frames"] = self.forward(q).frames
-                audit.emit("ik_iteration", "Inverse kinematics residual", level="DEBUG", math=values)
+            if record_evaluation is not None or detailed:
+                q = full_joints(x)
+                target = geometry["target_world"]
+                up = geometry["normal_world"]
+                tip = geometry["tcp_world"]
+                actual_up = geometry["tool_up_world"]
+                bed = geometry["bed_part_to_world"]
+                squared_residual = float(np.dot(result, result))
+                diagnostic = {"q": q, "residual": result, "target_world": target,
+                              "tcp_world": tip, "tool_up_world": actual_up,
+                              "normal_world": up, "position_error_world": tip-target,
+                              "point_part": point if not world else None,
+                              "normal_part": normal if not world else None,
+                              "tangent_part": tangent if not world else None,
+                              "bed_part_to_world": bed if not world else None,
+                              "seed_index": seed_index, "iteration": evaluations,
+                              "rotary": bool(rotary),
+                              "axis_names": self._axis_names,
+                              "current_q": current,
+                              "axis_limits": self._axis_limits,
+                              "tangent_world": geometry["tangent_world"],
+                              "tool_tangent_world": geometry["tool_tangent_world"],
+                              "weighted_position_residual": result[:3],
+                              "weighted_normal_residual": result[3:6],
+                              "weighted_tangent_residual": result[6:9] if rotary else None,
+                              "weighted_joint_regularizer": result[9:] if rotary else result[6:],
+                              "sum_of_squared_residuals": squared_residual,
+                              "scipy_half_squared_cost": squared_residual*.5}
+                if record_evaluation is not None:
+                    record_evaluation(diagnostic)
+                if detailed:
+                    values = {**diagnostic, "target": target, "TCP": tip,
+                              "tool_up": actual_up, "target_up": up}
+                    if settings.log_solver_iterations:
+                        values["frames"] = self.forward(q).frames
+                    audit.emit("ik_iteration", "Inverse kinematics residual", level="DEBUG", math=values)
             if (stop_at_geometric_solution and len(influencing)
                     and np.max(np.abs(result[:9 if rotary else 6])) <= 4e-8):
                 # Position residuals are scaled by 10, normal components
@@ -567,7 +853,7 @@ class Kinematics:
                 # already resolves the geometry to numerical precision.
                 # Let the full optimizer remain available if subsequent
                 # checks need a different point along the joint nullspace.
-                raise _GeometricConvergence(q)
+                raise _GeometricConvergence(full_joints(x))
             return result
         if len(influencing):
             initial = np.clip(seed[influencing], self.minimum[influencing]+1e-8,
@@ -619,5 +905,5 @@ class Kinematics:
         return None
 
     def check_limits(self, q):
-        if np.any(q < self.minimum-1e-7) or np.any(q > self.maximum+1e-7):
+        if np.any(q < self._lower_tol) or np.any(q > self._upper_tol):
             raise PlanningError("JOINT_LIMIT", "Motion violates configured joint limits", joints=q)

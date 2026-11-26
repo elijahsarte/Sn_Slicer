@@ -9,6 +9,7 @@ import numpy as np
 from shapely.geometry import MultiLineString, Polygon
 
 from .geometry import polygons, section
+from .performance import timed
 
 
 @dataclass
@@ -42,6 +43,7 @@ def _same_section(a, b, tolerance):
             and a.buffer(tolerance).covers(b) and b.buffer(tolerance).covers(a))
 
 
+@timed('contours.homogeneity')
 def homogeneous_regions(mesh, settings, audit):
     """Prove S(t) is the same polygon for all planes normal to local build Z.
 
@@ -55,10 +57,6 @@ def homogeneous_regions(mesh, settings, audit):
     tolerance = min(1e-6, settings.chord_tolerance*1e-3,
                     settings.line_width*1e-4)
     levels = np.unique(mesh.vertices[:, 2])
-    if len(levels) > 4096:
-        audit.emit("homogeneity", "Homogeneity analysis reached its vertex-plane budget",
-                   data={"regions": [], "vertex_planes": len(levels), "limit": 4096})
-        return []
     triangles = mesh.triangles
     low, high = triangles[:, :, 2].min(axis=1), triangles[:, :, 2].max(axis=1)
     xy = triangles[:, :, :2]
@@ -69,19 +67,38 @@ def homogeneous_regions(mesh, settings, audit):
     ends = np.roll(xy, -1, axis=1)[np.arange(len(xy)), longest]
     a, b = xy[:, 1]-xy[:, 0], xy[:, 2]-xy[:, 0]
     lateral = np.abs(a[:, 0]*b[:, 1]-a[:, 1]*b[:, 0])/np.maximum(lengths.max(axis=1), 1e-30)
+    widths = np.diff(levels)
+    middle = levels[:-1]+widths/2
+    significant = widths > 2*tolerance
+
+    def active_count(faces):
+        starts = np.searchsorted(np.sort(low[faces]), middle, side='left')
+        ends = np.searchsorted(np.sort(high[faces]), middle, side='right')
+        return starts-ends
+
+    # Strict starts minus inclusive ends implements the original
+    # low < z < high predicate, including tied vertex levels.
+    spans = high > low
+    eligible = significant & (active_count(spans) > 0) & (active_count(spans & (lateral > tolerance)) == 0)
+    if np.count_nonzero(eligible) > 4096:
+        audit.emit("homogeneity", "Homogeneity analysis reached its section proof budget",
+                   data={"regions": [], "vertex_planes": len(levels), "eligible_intervals": int(eligible.sum()),
+                         "limit": 4096})
+        return []
     regions, pending = [], None
-    for bottom, top in zip(levels[:-1], levels[1:]):
+    # A rejected significant interval breaks a region. Near-coincident vertex
+    # planes continue to be skipped without changing region continuity.
+    breaks = np.cumsum(significant & ~eligible)
+    prior_breaks = -1
+    for interval in np.flatnonzero(eligible):
         audit.checkpoint()
-        if top-bottom <= 2*tolerance:
-            continue
-        middle = bottom+(top-bottom)/2
-        active = (low < middle) & (high > middle)
-        if not active.any() or np.any(lateral[active] > tolerance):
-            if pending is not None:
-                regions.append(pending)
-                pending = None
-            continue
-        geometry = section(mesh, middle)
+        if pending is not None and breaks[interval] != prior_breaks:
+            regions.append(pending)
+            pending = None
+        prior_breaks = breaks[interval]
+        bottom, top = levels[interval:interval+2]
+        height = middle[interval]
+        geometry = section(mesh, height)
         if geometry.is_empty:
             if pending is not None:
                 regions.append(pending)
@@ -92,7 +109,7 @@ def homogeneous_regions(mesh, settings, audit):
         else:
             if pending is not None:
                 regions.append(pending)
-            pending = HomogeneousRegion(float(bottom), float(top), float(middle),
+            pending = HomogeneousRegion(float(bottom), float(top), float(height),
                                         geometry, 4*tolerance, -1, -1)
     if pending is not None:
         regions.append(pending)

@@ -47,6 +47,22 @@ def test_isolated_native_tetrahedra_conserve_cube_volume(tmp_path):
     assert not list(audit.directory.glob('tetgen-*/input.npz'))
 
 
+def test_native_tetrahedra_preserve_enclosed_void(tmp_path):
+    outer = trimesh.creation.box([10., 10., 10.])
+    inner = trimesh.creation.box([4., 4., 4.])
+    inner.invert()
+    shell = trimesh.util.concatenate((outer, inner))
+    audit = Audit(Settings(record_state=False), tmp_path)
+    try:
+        points, cells = tetrahedralize(shell, audit.settings, audit)
+        edges = points[cells[:, 1:]]-points[cells[:, 0, None]]
+        volume = np.abs(np.linalg.det(edges)).sum()/6
+        assert volume == pytest.approx(936.)
+        assert not np.any(np.all(np.abs(points[cells].mean(axis=1)) < 2., axis=1))
+    finally:
+        audit.close()
+
+
 @pytest.mark.parametrize('rejected',['cell_limit','volume'])
 def test_rejected_domain_retries_same_boundary_without_raising_limits(tmp_path,monkeypatch,rejected):
     import json
@@ -73,6 +89,44 @@ def test_rejected_domain_retries_same_boundary_without_raising_limits(tmp_path,m
         np.testing.assert_array_equal(inputs[0][0],inputs[1][0]);np.testing.assert_array_equal(inputs[0][1],inputs[1][1])
         assert np.abs(np.linalg.det(points[cells[:,1:]]-points[cells[:,0,None]])).sum()/6==pytest.approx(1.)
     finally:audit.close()
+
+
+def test_measured_refinement_overflow_changes_later_variant_order_with_fallback(tmp_path, monkeypatch):
+    import json
+    from sn_slicer.meshing import MeshingAllowance, tetrahedralize_variant
+
+    real = subprocess.Popen
+    modes = []
+
+    class Reported:
+        returncode = 0
+
+        def poll(self):
+            return 0
+
+    def start(command, **kwargs):
+        modes.append(command[-1] if len(command) == 7 else 'quality')
+        if len(modes) in {1, 3}:
+            folder = Path(command[3])
+            result = {'status': 'cell_limit', 'count': 101, 'limit': 100}
+            (folder/'response.json').write_text(json.dumps(result), encoding='utf-8')
+            return Reported()
+        return real(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, 'Popen', start)
+    settings = Settings(record_state=False, field_max_cells=100)
+    audit = Audit(settings, tmp_path)
+    allowance = MeshingAllowance(settings.field_meshing_time_limit)
+    try:
+        mesh = trimesh.creation.box()
+        for permutation in ((0, 1, 2), (1, 2, 0)):
+            points, cells = tetrahedralize_variant(mesh, settings, audit, permutation, allowance)
+            volume = np.abs(np.linalg.det(points[cells[:, 1:]]-points[cells[:, 0, None]])).sum()/6
+            assert volume == pytest.approx(mesh.volume)
+        assert modes == ['quality', 'unrefined', 'unrefined', 'quality']
+        assert allowance.quality_overflowed and 0. < allowance[0] < settings.field_meshing_time_limit
+    finally:
+        audit.close()
 
 
 def test_native_exit_is_structured_and_parent_survives(tmp_path,monkeypatch):

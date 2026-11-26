@@ -4,9 +4,12 @@ This classifier is new code, not a notebook extraction. The volumetric
 neighbour regularization adapted from main.ipynb cell 4, lines 111-216 lives
 in field.py; the notebook does not infer CAD intent from polygonal contours.
 """
+
+from .performance import timed
 from dataclasses import dataclass, field
 
 import numpy as np
+from shapely import line_locate_point, points as geometry_points
 from shapely.geometry import LineString
 
 
@@ -22,12 +25,19 @@ class ContourIntent:
 
 
 def _runs(mask, closed):
-    groups = np.split(np.arange(len(mask)), np.flatnonzero(np.diff(mask.astype(int)))+1)
+    if not len(mask):
+        return []
+    indices = np.arange(len(mask))
+    cuts = np.flatnonzero(mask[1:] != mask[:-1])+1
+    if not len(cuts):
+        return [indices]
+    groups = [indices[a:b] for a,b in zip(np.r_[0,cuts],np.r_[cuts,len(mask)])]
     if closed and len(groups) > 1 and mask[0] == mask[-1]:
         groups = [np.r_[groups[-1], groups[0]], *groups[1:-1]]
     return [g for g in groups if len(g)]
 
 
+@timed('contours.classify')
 def classify_contour(points, intent="auto", tolerance=0.04, smoothing=True, smoothing_length=1.5):
     """Infer strategy without moving mesh or path vertices.
 
@@ -87,11 +97,22 @@ def classify_contour(points, intent="auto", tolerance=0.04, smoothing=True, smoo
                     prior, following = (run[0]-1) % len(raw_modes), (run[-1]+1) % len(raw_modes)
                     if raw_modes[prior] == raw_modes[following]:
                         edge_modes[run] = raw_modes[prior]
-    evidence_line = LineString(np.vstack((simple, simple[0])) if closed else simple)
-    from shapely.geometry import Point
-    distances = np.array([evidence_line.project(Point(p)) for p in (xy[:-1]+xy[1:])/2])
-    indices = np.minimum(np.searchsorted(np.cumsum(lengths), distances, side="right"), len(edge_modes)-1)
-    modes = edge_modes[indices]
+    # Every projected edge receives the same result in a homogeneous mode
+    # contour. No GEOS nearest-point traversal is needed in that case.
+    if np.all(edge_modes == edge_modes[0]):
+        modes = np.full(count, edge_modes[0], dtype=bool)
+    else:
+        evidence_line = LineString(np.vstack((simple, simple[0])) if closed else simple)
+        cumulative = np.cumsum(lengths)
+        modes = np.empty(count, dtype=bool)
+        # The Shapely 2 ufunc invokes the same GEOS projection as .project,
+        # but avoids per-vertex Python geometry construction/dispatch.
+        for start in range(0, count, 4096):
+            stop = min(start+4096, count)
+            midpoints = (xy[start:stop]+xy[start+1:stop+1])/2
+            distances = line_locate_point(evidence_line, geometry_points(midpoints))
+            indices = np.minimum(np.searchsorted(cumulative, distances, side="right"), len(edge_modes)-1)
+            modes[start:stop] = edge_modes[indices]
     curved = bool(np.any(modes) and np.count_nonzero(coherent) >= 4)
     result.curved = curved
     result.confidence = fraction if curved else 1-float(np.mean(gentle))

@@ -1,6 +1,8 @@
 """Select a saved slicing boundary without changing the original job."""
 from dataclasses import dataclass, field
 from pathlib import Path
+from bisect import bisect_right
+from functools import cached_property
 
 import numpy as np
 import trimesh
@@ -25,6 +27,8 @@ class ResumePoint:
     verification_prefix: list | None = None
     requested_instruction_count: int | None = None
     shortcut_adoptions: list = field(default_factory=list)
+    material_pages: list = field(default_factory=list)
+    path_state: dict | None = None
 
 
 @dataclass
@@ -40,37 +44,44 @@ class SavedSlice:
     selection_history: list = field(default_factory=list)
     shortcut_adoptions: list = field(default_factory=list)
 
+    path_states: dict = field(default_factory=dict)
+
+    @cached_property
+    def _checkpoint_index(self):
+        from .resume_index import checkpoint_index
+        rows, beads, pages = checkpoint_index(self.instructions, self.checkpoints, self.path_states)
+        return [row[0] for row in rows], rows, beads, pages
+
     def at(self, instruction_count=None):
         count = len(self.instructions) if instruction_count is None else instruction_count
         if not 0 <= count <= len(self.instructions):
             raise ValueError("The requested instruction is outside the saved job")
-        # Use the latest *complete* path checkpoint <= the selected command,
-        # restoring its actual deposited material directly. Verify only the
-        # remaining few commands inside the current path before proceeding.
-        # Never advance past a user-selected count or mistake an approximate
-        # boundary for the exact requested state.
+        counts, rows, bead_events, pages = self._checkpoint_index
+        index = bisect_right(counts, count)-1
         checkpoint = None
-        beads = {}
-        for candidate in reversed(self.checkpoints):
-            boundary = candidate.get('instructions',-1)
-            if not (0 < boundary <= count):
-                continue
-            candidate_beads = {index:(height,width) for c in self.checkpoints
-                 if c.get('instructions',0)<=boundary
-                 for index,height,width in c.get('beads',[])}
-            if all(i.kind != 'extrude' or index in candidate_beads
-                   for index,i in enumerate(self.instructions[:boundary])):
-                checkpoint = candidate
-                beads = candidate_beads
-                break
-        boundary = checkpoint['instructions'] if checkpoint else 0
+        beads = {}; material_pages = []; path_state = None
+        if index >= 0:
+            boundary, checkpoint, page_range = rows[index]
+            # Only earlier material can participate in a recovered prefix.
+            for n, records in bead_events:
+                if n>boundary:break
+                beads.update((i,(h,w)) for i,h,w in records if i<boundary)
+            if page_range is not None:
+                material_pages = pages[slice(*page_range)]
+            path_state = self.path_states.get(checkpoint.get("path_state_id"))
+        else:
+            boundary = 0
         verify = self.instructions[:count] if boundary < count else None
+        if checkpoint is not None:
+            history = self.selection_history[:checkpoint.get('schedule_count',0)]
+        else:
+            history = [choice for choice in self.selection_history
+                       if choice.get('start_instruction',count) < count]
         return ResumePoint(self.source, self.instructions[:boundary],checkpoint,
-                           self.component_meshes,beads,self.selected_chunks,
-                           self.selection_history[:checkpoint.get('schedule_count',0)] if checkpoint else [],
+                           self.component_meshes,beads,self.selected_chunks,history,
                            verification_prefix=verify,requested_instruction_count=count,
-                           shortcut_adoptions=self.shortcut_adoptions)
-
+                           shortcut_adoptions=self.shortcut_adoptions,
+                           material_pages=material_pages,path_state=path_state)
 
 
 def _schedule_positions(history,instructions):
@@ -94,6 +105,7 @@ def load_saved_slice(path, *, allow_preview=False):
 
     path = allowed_path(path)
     checkpoints, records = [], []
+    path_states = {}
     selection_history=[]
     shortcut_adoptions = []
     last_contour = {}
@@ -101,9 +113,11 @@ def load_saved_slice(path, *, allow_preview=False):
     selected_chunks = None
 
     def record_geometry_event(stage, data):
-        if stage == 'resume_checkpoint':
+        if stage == 'resume_path_state':
+            path_states[data['id']]=data
+        elif stage in ('resume_checkpoint','resume_edge_checkpoint'):
             checkpoints.append(data)
-            if 'chunk' in data and 'contour' in data:
+            if stage=='resume_checkpoint' and 'chunk' in data and 'contour' in data:
                 last_contour[data['chunk']] = data['contour']
         elif stage == 'shortcut_adoption':
             chunk = data['chunk']
@@ -129,7 +143,7 @@ def load_saved_slice(path, *, allow_preview=False):
                 from .instruction_blocks import records as block_records
                 records.extend(enumerate((Instruction(**c) for c in block_records(event['data']['block'])),
                                          event['data']['start_index']))
-            elif stage in ('resume_checkpoint', 'shortcut_adoption'):
+            elif stage in ('resume_checkpoint','resume_edge_checkpoint','resume_path_state','shortcut_adoption'):
                 record_geometry_event(stage, event['data'])
             elif stage=='schedule_batch':selection_history.append(event['data'])
             elif stage == "chunk_test":
@@ -163,15 +177,21 @@ def load_saved_slice(path, *, allow_preview=False):
                 (i for i, in reader.db.execute("SELECT idx FROM instructions ORDER BY idx")), reader.instructions())]
             for seq, stage in reader.db.execute(
                     "SELECT sequence,stage FROM events WHERE stage IN "
-                    "('resume_checkpoint','shortcut_adoption') ORDER BY sequence"):
+                    "('resume_checkpoint','resume_edge_checkpoint','resume_path_state','shortcut_adoption') ORDER BY sequence"):
                 record_geometry_event(stage, reader.event_data(seq)[1])
             selection_history=[reader.event_data(seq)[1] for seq, in reader.db.execute(
                 "SELECT sequence FROM events WHERE stage='schedule_batch' ORDER BY sequence")]
             inherited=reader.state('inherited_resume',{})
-            if len(records)<len(inherited.get('instructions',[])):
+            inherited_count=len(inherited.get('instructions',[]))
+            if (len(records)<inherited_count or (inherited_count and len(records)==inherited_count
+                    and not any(c.get('instructions')==inherited_count for c in checkpoints))):
                 records=list(enumerate(Instruction(**record) for record in inherited['instructions']))
                 checkpoint=inherited.get('checkpoint')
                 checkpoints=[{**checkpoint,'beads':inherited.get('beads',[])}] if checkpoint else []
+                if checkpoints and inherited.get('material_page') is not None:
+                    checkpoints[0]['material_page']=inherited['material_page']
+                if inherited.get('path_state') is not None:
+                    state=inherited['path_state'];path_states[state['id']]=state
                 selection_history=inherited.get('selection_history',[])
             chunk_test=reader.state('chunk_test',{})
             if not chunk_test and inherited.get('selected_chunks'):
@@ -197,4 +217,4 @@ def load_saved_slice(path, *, allow_preview=False):
     })
     selection_history=_schedule_positions(selection_history,instructions)
     return SavedSlice(path, document, machine, settings, instructions, checkpoints,
-                      component_meshes, selected_chunks, selection_history, shortcut_adoptions)
+                      component_meshes, selected_chunks, selection_history, shortcut_adoptions,path_states)

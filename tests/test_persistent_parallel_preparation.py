@@ -19,14 +19,8 @@ import pytest
 
 # The build container doesn't have the optional Manifold native wheel. These
 # tests exercise only the preparation coordinator, never boolean geometry.
-if importlib.util.find_spec('manifold3d') is None:
-    import importlib.machinery
-    stub = types.ModuleType('manifold3d')
-    stub.__spec__ = importlib.machinery.ModuleSpec('manifold3d', loader=None)
-    stub.Error = type('Error', (), {'NoError': 0})
-    stub.Manifold = object
-    stub.Mesh64 = object
-    sys.modules['manifold3d'] = stub
+import pytest
+pytest.importorskip("manifold3d", reason="Native dependency required; do not install process-wide test doubles")
 
 from sn_slicer import preparation
 
@@ -74,6 +68,39 @@ def test_audit_queue_never_blocks_lifecycle_when_full(tmp_path):
     assert producer._dropped_diagnostics >= 5950
     kinds = [producer._messages.get_nowait()[0] for _ in range(producer._messages.qsize())]
     assert kinds[-2:] == ['layer', 'done']
+
+
+def test_scoped_geometry_failure_preserves_ready_earlier_chunk(tmp_path, monkeypatch):
+    from queue import Queue
+    from sn_slicer.audit import PlanningError
+
+    audit, events = _audit(tmp_path)
+    producer = preparation.ParallelPreparation.__new__(preparation.ParallelPreparation)
+    producer.audit = audit
+    producer.selected = {"earlier", "later"}
+    producer._messages = Queue()
+    producer._failure = None
+    producer._recovered = {}
+    producer._published = set()
+    producer._layers = {"earlier": [], "later": []}
+    producer._chunk_failures = {}
+    producer.results = {"earlier": tmp_path/"earlier.snpaths"}
+    earlier_layer = tmp_path/"earlier-layer.snpaths"
+    failure = PlanningError("FIELD_CHART_SEARCH", "Rejected local chart", chunk="later")
+    producer._messages.put(("chunk_failure", "later", 1, failure))
+    producer._messages.put(("layer", "earlier", 0, 0, earlier_layer))
+    producer._messages.put(("geometry_done", "earlier", 0, producer.results["earlier"]))
+    monkeypatch.setattr(preparation, "read_paths", lambda path: iter([path]))
+
+    assert list(producer.iter_paths("earlier")) == [earlier_layer]
+    assert producer.wait_for("earlier") == producer.results["earlier"]
+    with pytest.raises(PlanningError) as caught:
+        list(producer.iter_paths("later"))
+    assert caught.value is failure
+    with pytest.raises(PlanningError) as caught:
+        producer.wait_for("later")
+    assert caught.value is failure
+    assert any(stage == "parallel_chunk_failed" for stage, _, _ in events)
 
 
 def test_worker_mesh_copy_keeps_geometry_without_native_index():

@@ -1,0 +1,49 @@
+# Sn Slicer Test Lab (v92)
+
+This is an additive development-tools patch following the v91 performance/model fixture patch. It does not modify production planning, geometry, golden-rule ranking, `main.ipynb`, or `Old/`. Apply v91 first if not already applied.
+
+## Launch on Windows
+
+Double-click `launch_test_suite.cmd` in the project root. It uses `.venv\Scripts\python.exe` when present, otherwise `python` on PATH. Alternatively, run `python launch_test_suite.py` using the same environment as Sn Slicer. The GUI uses the standard Python Tk interface (no plotting library required). If pytest or GUI test dependencies are missing, install them in that environment, e.g. `python -m pip install -e ".[test]"` from the root. For an official python.org Windows installer, enable Tcl/Tk if the Python installation lacks it.
+
+## Workflow
+
+1. Discover all collects the actual pytest node IDs, including parametrized cases. Run ALL does not require prior discovery and dynamically invokes `tests/`. Run selected rows or filtered tests executes just their source files and exact collected node IDs. Collection errors are reported, not treated as passing tests. All available tests continue after collection errors; exit code and errors remain visible.
+2. Leave profiling off for ordinary timings. Enable Profile functions to record Python calls, self time, and cumulative time for each production slicer function during the pytest call phase. Total test time includes setup, call and teardown; collection and process startup are separate. For reliable benchmarking, avoid concurrent work, run several repeats, and compare identical tests using the same Python/dependency/hardware configuration. Repeats are distinct saved runs. Stop terminates the worker process tree; interrupted runs retain finished cases and are labeled incomplete.
+3. Results & comparison shows current and baseline per-test status, total/call time, time delta, and speedup (only if both passed). The chart plots every filtered case, or selected rows. Sort by clicking column headers. Details includes failure text, stage timing and function statistics. Export CSV exports the current filtered table. Baseline run may be any saved compatible run.
+4. Operation profiler groups function measurements by skill (algorithm family), module, or individual function. Choose self time, call count, cumulative time, or seconds per call; select rows to plot just those. Filter by test ID or source model. With a baseline, group aggregates use matching passing tests only. Self time is additive across Python functions; cumulative time includes callees and must **not** be summed as elapsed time. Counts include helpers and callbacks. Native NumPy/SciPy/GEOS calls and GPU/child-process/thread work are not independently instrumented; cumulative times for individual wrappers include synchronous work they invoke. The profile runs on the executing thread and is not an instruction-level or hardware profiler. Profiled durations include profiling overhead, so timing-only and profiled runs cannot serve as one another's baselines. Function identifiers use qualified names where available; anonymous functions still use source line numbers.
+5. Model workload displays source triangle counts, nominal layer counts, exact strict midpoint triangle-plane intersections, estimated perimeter samples, and explicit nominal IK/sweep scenarios for all 25 original models. Select a metric to chart it and export the table. Profile a full model selects STL/model, optional machine JSON, and optional settings JSON. Cancel either optional picker to use current/default settings. It runs the normal headless entry point with `--fresh --no-parallel`, saves exact settings/machine snapshots and source hash in the isolated artifact directory, and profiles the main Python thread. This is a real slicing run (may be long or fail); it does not replace production runs. Some internal native or child workers may still execute. Full-model call profiles are written at exit; abrupt stop may not produce the profile. Compare model runs only with matching source hash, machine and settings fingerprints. The program does not claim full native worker coverage.
+6. History trends compares all complete saved runs containing every passing reference test (filter by ID or operation name). Select a reference run under Results, choose a metric, click Plot saved runs; see median/min/max and chart. Operation trends use self seconds, calls, cumulative seconds or self seconds/call. No averaging across unlike workload or modes. Timing comparisons across machines/dependency versions are possible but not equivalent; metadata includes Python and OS and source fingerprint.
+7. Diagnostics shows subprocess output, collection and dependency errors. Full JSONL, logs, and optional model profiles are stored under `artifacts/test_lab/` (ignored by Git); no old history is removed. Current and baseline choices do not modify test sources.
+
+## Source-model workload methodology
+
+The included JSON was generated from all 25 original STLs (binary and ASCII), with SHA-256 checked against the v91 fixture manifest. Rebuild using `python tools/build_model_workload_v92.py "Sn Slicer 3D testing models.zip" tests/fixtures/model_workload_v92.json`.
+
+Reference grid: unrotated original model, 0.4 mm layers, centered planes including partial final layer, 2 mm path sample spacing, two walls. For each triangle with vertical interval `(lo, hi)`, count midpoint planes strictly inside that interval using sorted-plane binary search. This counts candidate true crossings, not coplanar/tangent touches, and is independent of facet tessellation ordering. Sum per model. Intersect all active triangles with up to 31 evenly distributed layer planes, add raw section-edge lengths, interpolate those lengths over the layer grid; `perimeter_samples_proxy = round(2 * total_source_contour_mm / 2 mm)`. This is a scale proxy, not a predicted instruction count: no wall offsets, shells, infill, caps, supports, chunks, rotations, caching, path simplifications or shortcuts. For nominal uncached one-candidate-per-sample straight motion, use one IK request and one sweep per perimeter sample and three sweep poses per 2 mm move (1.5 mm collision step: ceil(2/1.5)+1). These are illustrative scenarios, neither lower nor upper bounds. Actual IK retries, Jacobian evaluations, components, rotary steps, support queries, field mesh counts and collision broad-phase candidate counts require the machine and toolpaths; they are deliberately not invented.
+
+Across all models: 1,154,422 raw triangles; 2,823 nominal layers; 1,823,486 strict plane/triangle crossings; ~486,971 perimeter samples, giving ~486,971 nominal IK requests and ~1,460,913 nominal sweep pose evaluations in the simplified scenario. Stress 15, 09, 12 dominate plane/triangle crossings. Stress 12 is particularly useful because 8,664 triangles intersect 341,230 times due to long vertical spans. Stress 09 has the largest raw triangle count (424,406), while stress 15 has the largest plane crossing/path workload.
+
+## Optimization priorities and measurements
+
+Profiled 621 v91 tests (all passed); a separate unprofiled pass also passed. This is a targeted suite, not a representative distribution of complete slicing calls. Self/cumulative seconds are measured in this Linux environment; do not treat them as Windows expectations.
+
+| Production function | Calls | Self seconds | Inclusive seconds |
+| --- | ---: | ---: | ---: |
+| proximity.surface_contacts | 78 | 0.102459 | 0.785008 |
+| contours.classify_contour | 424 | 0.046369 | 0.691156 |
+| contours._runs | 1,012 | 0.008660 | 0.051016 |
+| math3d.unit | 304 | 0.005599 | 0.014910 |
+| math3d.build_alignment_vectors | 100 | 0.002310 | 0.010665 |
+| quality.deposition_height | 952 | 0.001787 | 0.002061 |
+
+The proximity default checkpoint callback ran 6,854 times but used <1 ms self time: high frequency alone does not imply a useful optimization. In a separate profile of 87 existing kinematics/field/routing tests, 74 passed and 13 failed (missing manifold3d and/or other environment limitations; see diagnostics). Restricting aggregation to the 74 passing tests, kinematics/transforms produced 78,785 Python calls and 0.268 s self time, logging/checkpoints 53,206 calls and 0.070 s self, collision/proximity 1,381 calls and 0.027 s self. This evidence supports prioritizing transform evaluation/IK and redundant validation work over tiny helpers, but is still not full-model profiling.
+
+Suggested order, subject to actual model profiler: (1) motion IK/FK, candidate search and collision sweeps, including spatial indexing and exact reuse; (2) section geometry/contour construction and layer-template reuse; (3) bead support/contact spatial queries; (4) tetrahedral meshing, sparse deformation and inverse field mapping on rotary-heavy models; (5) audit serialization/checkpoints in heavily logged runs. Preserve golden priorities and physical checks; optimize the algorithms, never remove validation or add model-specific hacks.
+
+## Validation
+
+- Six new reporting regression tests passed.
+- All 621 v91 tests passed in both profile and timing modes. Profiled pytest session 5.43 s; unprofiled 3.86 s (sequential, not performance claims for the slicer).
+- Xvfb graphical startup, table population (25 models), GUI-launched subprocess test, baseline comparison and history trend smoke checks passed.
+- Full discovery on this environment found 939 cases before the six added tests, with 40 collection errors due to missing native dependencies. The actual installed Windows environment is required for a complete test suite and full-model profile. No full model was sliced for this patch. GUI smoke test used Linux Tk, not Windows; Windows process-tree stop and native pytest-qt tests require local confirmation.

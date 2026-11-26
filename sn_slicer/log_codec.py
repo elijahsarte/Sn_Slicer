@@ -5,8 +5,16 @@ use MessagePack integers and IEEE float64, without decimal rounding. This is
 encoding of the log language, independent of optional array compression.
 """
 from collections import OrderedDict
+from math import isfinite
 
 import msgpack
+
+
+class PlainNumeric:
+    """Internal marker: exact native numeric values need no symbol encoding."""
+    __slots__ = ('value',)
+    def __init__(self, value):
+        self.value = value
 
 
 class RecordCodec:
@@ -14,33 +22,56 @@ class RecordCodec:
         self.db, self.writing = db, writing
         self.structures, self.symbols = {}, {}
         self.read_structures, self.read_symbols = {}, OrderedDict()
+        self._symbol_payloads = {}
         if writing:
             self.structures = {tuple(msgpack.unpackb(payload, raw=False)): i for i, payload in db.execute("SELECT id,fields FROM record_structures")}
             self.symbols = {value: i for i, value in db.execute("SELECT id,value FROM record_symbols")}
 
-    def encode(self, value):
+    def encode(self, value, normalize=None):
+        kind = type(value)
+        if kind is float:
+            if normalize is None or isfinite(value):
+                return value
+            value = str(value)
+        if kind is int or kind is bool or value is None or kind is bytes:
+            return value
         if isinstance(value, dict):
             fields = tuple(value)
+            if normalize is not None and not all(type(k) is str for k in fields):
+                # StateLog historically stringifies keys, including collisions.
+                value = {str(k): v for k, v in value.items()}
+                fields = tuple(value)
             index = self.structures.get(fields)
             if index is None:
                 index = len(self.structures)+1
                 self.db.execute("INSERT INTO record_structures VALUES(?,?)", (index, msgpack.packb(fields, use_bin_type=True)))
                 self.structures[fields] = index
-            return msgpack.ExtType(10, msgpack.packb([index, *[self.encode(v) for v in value.values()]], use_bin_type=True))
+            return msgpack.ExtType(10, msgpack.packb([index, *[self.encode(v, normalize) for v in value.values()]], use_bin_type=True))
         if isinstance(value, str) and len(value) <= 160:
+            cached = self._symbol_payloads.get(value)
+            if cached is not None:
+                return cached
             index = self.symbols.get(value)
             if index is None and len(self.symbols) < 16384:
                 index = len(self.symbols)+1
                 self.db.execute("INSERT INTO record_symbols VALUES(?,?)", (index, value))
                 self.symbols[value] = index
             if index is not None:
-                return msgpack.ExtType(11, msgpack.packb(index))
+                payload = msgpack.ExtType(11, msgpack.packb(index))
+                self._symbol_payloads[value] = payload
+                return payload
         if isinstance(value, (list, tuple)):
-            return [self.encode(v) for v in value]
+            return [self.encode(v, normalize) for v in value]
+        if normalize is not None:
+            converted = normalize(value)
+            if type(converted) is PlainNumeric:
+                return converted.value
+            if converted is not value:
+                return self.encode(converted, normalize)
         return value
 
-    def pack(self, value):
-        return msgpack.packb(self.encode(value), use_bin_type=True)
+    def pack(self, value, normalize=None):
+        return msgpack.packb(self.encode(value, normalize), use_bin_type=True)
 
     def extension(self, code, data):
         if code == 10:

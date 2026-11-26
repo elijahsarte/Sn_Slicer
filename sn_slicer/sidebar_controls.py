@@ -1,10 +1,7 @@
-import json
-
 from pydantic import ValidationError
-from PySide6 import QtCore, QtWidgets as W
+from PySide6 import QtWidgets as W
 from .config import Settings
 from .runtime_options import LIVE_SLICING_OPTIONS, validate_live_change
-from .machine_profile import active_machine_path
 from .windowing import show_error
 
 
@@ -13,19 +10,6 @@ SLICING_FIELDS = (
     "print_speed", "travel_speed", "backend", "intent", "smoothing",
     "parallel_slicing", "fast_slicing",
 )
-PERSISTED_SLICING_FIELDS = (*SLICING_FIELDS, "hollow_thickness")
-
-
-def sidebar_preferences():
-    path = active_machine_path().with_name("sidebar.ini")
-    return QtCore.QSettings(str(path), QtCore.QSettings.Format.IniFormat)
-
-
-def load_sidebar_settings(preferences):
-    saved = json.loads(preferences.value("slicing", "{}", type=str))
-    if not isinstance(saved, dict):
-        raise ValueError("Expected saved slicing settings")
-    return Settings.model_validate({key: saved[key] for key in PERSISTED_SLICING_FIELDS if key in saved})
 
 
 class SidebarControls(W.QWidget):
@@ -120,5 +104,4 @@ class SidebarControls(W.QWidget):
             self.save()
 
     def save(self):
-        values = self.window.settings.model_dump(include=set(PERSISTED_SLICING_FIELDS))
-        self.window.save_sidebar_preference("slicing", values)
+        self.window.save_sidebar_preference("slicing", self.window.settings.model_dump(mode="json"))

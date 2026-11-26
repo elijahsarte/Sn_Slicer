@@ -2,11 +2,34 @@ import numpy as np
 import pytest
 import trimesh
 
-from sn_slicer.audit import Audit, PlanningError
+from sn_slicer.audit import Audit, PlanningError, json_value
 from sn_slicer.config import Settings, default_machine
 from sn_slicer.geometry import Document
 from sn_slicer.planner import Planner
 from sn_slicer.snapshot import StateReader
+
+
+@pytest.mark.parametrize("log_math,instruction_math", [(False, False), (False, True), (True, False)])
+def test_streamed_replay_matches_full_event_projection(tmp_path, log_math, instruction_math):
+    audit = Audit(Settings(), tmp_path)
+    points = np.arange(900.).reshape(300, 3)
+    with audit.scope(chunk="test"):
+        audit.emit("prepared_path", "Prepared points", level="DEBUG",
+                   data={"points": points}, math={"details": points + 1})
+        audit.emit("irrelevant_debug", "Skipped for replay", level="DEBUG")
+        audit.emit("strategy", "Selected strategy", math={"array": points})
+    audit.close()
+    reader = StateReader(audit.state_path)
+    try:
+        expected = [reader.event(sequence) for sequence, in reader.db.execute(
+            "SELECT sequence FROM events WHERE level != 'DEBUG' OR stage='prepared_path' ORDER BY sequence")]
+        for event in expected:
+            if not log_math and not (instruction_math and event["stage"] == "instruction"):
+                event.pop("math", None)
+        actual = list(reader.replay_events(log_math=log_math, instruction_math=instruction_math))
+        assert json_value(actual) == json_value(expected)
+    finally:
+        reader.close()
 
 
 def test_single_file_contains_model_material_all_evaluations_and_pending_failure(tmp_path):

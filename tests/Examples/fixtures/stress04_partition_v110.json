@@ -1,0 +1,299 @@
+{
+  "run": "20261126T071414-99562a51",
+  "algorithm_revision": "2026-11-26.108",
+  "source_sha256": "835157b43e0dfaee44433b602481ed92c074418bae2494399ee06b46a9324a19",
+  "source_volume_mm3": 10743.141331699795,
+  "settings": {
+    "fast_slicing": true,
+    "layer_section_version": 3,
+    "instruction_shortcut_version": 6,
+    "allow_fatal_configurations": false,
+    "layer_height": 0.4,
+    "line_width": 0.45,
+    "walls": 2,
+    "hollow": false,
+    "hollow_thickness": null,
+    "infill": 1.0,
+    "solid_layers": 3,
+    "print_speed": 30.0,
+    "travel_speed": 100.0,
+    "segment_length": 2,
+    "chord_tolerance": 0.04,
+    "intent": "auto",
+    "intent_regions": [],
+    "smoothing": true,
+    "smoothing_length": 1.5,
+    "adaptive_gap_fill": true,
+    "gap_min_width_ratio": 0.5,
+    "parallel_slicing": true,
+    "geometry_preflight": false,
+    "interleave_siblings": true,
+    "schedule_version": 2,
+    "schedule_lookahead_layers": 2,
+    "schedule_pose_samples": 2,
+    "schedule_clearance_mm": 2.0,
+    "schedule_choice_seconds": 2.0,
+    "parallel_workers": 2,
+    "backend": "builtin",
+    "slicer_executable": "",
+    "slicer_profile": "",
+    "external_timeout": 300,
+    "field_enabled": true,
+    "prefer_geodesic_fields": false,
+    "field_smoothing": 20,
+    "field_multiplier": 2,
+    "field_initial_smoothing": 30,
+    "field_angle": 120,
+    "field_max_cells": 50000,
+    "field_meshing_time_limit": 120,
+    "field_max_steiner_points": 10000,
+    "max_overhang": 45,
+    "max_bridge_span": 5,
+    "support_spacing": 2,
+    "chunking": true,
+    "max_chunk_depth": 3,
+    "minimum_chunk_volume": 1,
+    "position_tolerance": 0.08,
+    "orientation_tolerance": 3,
+    "quality_fallback": true,
+    "normal_degradation_limit_deg": 12.0,
+    "override_quality_limit": false,
+    "override_normal_deviation_deg": 60.0,
+    "ik_evaluations": 80,
+    "ik_seeds": 8,
+    "route_samples": 160,
+    "segment_work_limit": 96,
+    "segment_time_limit": 30,
+    "arrival_time_limit": 60,
+    "allow_planar_fallback": true,
+    "collision_step_mm": 1.5,
+    "collision_step_deg": 3,
+    "retraction": 0.8,
+    "travel_lift": 3,
+    "gpu_mode": "auto",
+    "visual_enabled": true,
+    "record_replay": true,
+    "performance_profiling": true,
+    "background_logging": true,
+    "record_state": true,
+    "run_directory": "runs",
+    "output_directory": "sliced_models",
+    "fill_layout_version": 2,
+    "state_solver_iterations": true,
+    "visual_segment_limit": 50000,
+    "log_steps": true,
+    "text_log_detail": "summary",
+    "log_math": false,
+    "instruction_math": false,
+    "log_solver_iterations": false,
+    "log_level": "INFO"
+  },
+  "chunks": [
+    {
+      "id": "chunk-001",
+      "parent": null,
+      "after": [],
+      "source_id": "chunk-001",
+      "internal_bottom": false,
+      "internal_top": true,
+      "layer_offset": 0
+    },
+    {
+      "id": "chunk-002",
+      "parent": "chunk-001",
+      "after": [],
+      "source_id": "chunk-008",
+      "internal_bottom": false,
+      "internal_top": false,
+      "layer_offset": 0
+    },
+    {
+      "id": "chunk-003",
+      "parent": "chunk-002",
+      "after": [],
+      "source_id": "chunk-009",
+      "internal_bottom": false,
+      "internal_top": false,
+      "layer_offset": 0
+    },
+    {
+      "id": "chunk-004",
+      "parent": "chunk-001",
+      "after": [
+        "chunk-002",
+        "chunk-003"
+      ],
+      "source_id": "chunk-001",
+      "internal_bottom": true,
+      "internal_top": true,
+      "layer_offset": 62
+    },
+    {
+      "id": "chunk-005",
+      "parent": "chunk-004",
+      "after": [],
+      "source_id": "chunk-006",
+      "internal_bottom": false,
+      "internal_top": false,
+      "layer_offset": 0
+    },
+    {
+      "id": "chunk-006",
+      "parent": "chunk-005",
+      "after": [],
+      "source_id": "chunk-007",
+      "internal_bottom": false,
+      "internal_top": false,
+      "layer_offset": 0
+    },
+    {
+      "id": "chunk-007",
+      "parent": "chunk-004",
+      "after": [
+        "chunk-005",
+        "chunk-006"
+      ],
+      "source_id": "chunk-001",
+      "internal_bottom": true,
+      "internal_top": true,
+      "layer_offset": 79
+    },
+    {
+      "id": "chunk-008",
+      "parent": "chunk-007",
+      "after": [],
+      "source_id": "chunk-002",
+      "internal_bottom": false,
+      "internal_top": false,
+      "layer_offset": 0
+    },
+    {
+      "id": "chunk-009",
+      "parent": "chunk-008",
+      "after": [],
+      "source_id": "chunk-003",
+      "internal_bottom": false,
+      "internal_top": false,
+      "layer_offset": 0
+    },
+    {
+      "id": "chunk-010",
+      "parent": "chunk-007",
+      "after": [
+        "chunk-008",
+        "chunk-009"
+      ],
+      "source_id": "chunk-001",
+      "internal_bottom": true,
+      "internal_top": true,
+      "layer_offset": 97
+    },
+    {
+      "id": "chunk-011",
+      "parent": "chunk-010",
+      "after": [],
+      "source_id": "chunk-004",
+      "internal_bottom": false,
+      "internal_top": false,
+      "layer_offset": 0
+    },
+    {
+      "id": "chunk-012",
+      "parent": "chunk-011",
+      "after": [],
+      "source_id": "chunk-005",
+      "internal_bottom": false,
+      "internal_top": false,
+      "layer_offset": 0
+    },
+    {
+      "id": "chunk-013",
+      "parent": "chunk-010",
+      "after": [
+        "chunk-011",
+        "chunk-012"
+      ],
+      "source_id": "chunk-001",
+      "internal_bottom": true,
+      "internal_top": false,
+      "layer_offset": 114
+    }
+  ],
+  "recorded_overlap_mm3": 0.03203378730534845,
+  "recorded_overlap_tolerance_mm3": 0.010743141331699794,
+  "false_overlap_pair": [
+    "chunk-011",
+    "chunk-012"
+  ],
+  "stop_code": "CANCELLED",
+  "next_geometry": {
+    "evaluation": "geometry_preflight",
+    "chunk": "chunk-003"
+  },
+  "last_motion": {
+    "start": [
+      32.8,
+      -0.46001875285852684,
+      21.721799706397473
+    ],
+    "end": [
+      32.8,
+      -0.4752980418249069,
+      21.723853481998876
+    ],
+    "point": [
+      32.8,
+      -0.4752980418249069,
+      21.723853481998876
+    ],
+    "normal": [
+      1.0,
+      0.0,
+      0.0
+    ],
+    "tangent": [
+      0.0,
+      -0.9910868155825547,
+      0.13321758134131975
+    ],
+    "depth": 0,
+    "remaining_work": 96,
+    "midpoint": null,
+    "context": {
+      "evaluation": "pose_and_collision",
+      "chunk": "chunk-002",
+      "chunk_frame": [
+        [
+          0.0,
+          0.0,
+          1.0,
+          4.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          -3.175069969435287e-06
+        ],
+        [
+          -1.0,
+          0.0,
+          0.0,
+          21.736679566276326
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "shortcut_chunk": false,
+      "certified_shortcut_available": false,
+      "layer": 71,
+      "contour": 710,
+      "instruction": 26953,
+      "point": 9
+    }
+  }
+}

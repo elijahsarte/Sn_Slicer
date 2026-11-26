@@ -10,10 +10,8 @@ import types
 from dataclasses import dataclass
 from types import SimpleNamespace
 
-if importlib.util.find_spec('rtree') is None:
-    support_stub = types.ModuleType('sn_slicer.support')
-    support_stub.MaterialSupport = object
-    sys.modules.setdefault('sn_slicer.support', support_stub)
+import pytest
+pytest.importorskip("rtree", reason="Native dependency required; do not install process-wide test doubles")
 
 import numpy as np
 from sn_slicer.instruction_shortcuts import InstructionShortcuts, CycleCertificate

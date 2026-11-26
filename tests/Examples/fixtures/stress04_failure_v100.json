@@ -1,0 +1,1071 @@
+{
+  "revision": "2026-11-25.97",
+  "source_sha256": "835157b43e0dfaee44433b602481ed92c074418bae2494399ee06b46a9324a19",
+  "machine": {
+    "name": "Cartesian head / three-axis rotary bed",
+    "components": [
+      {
+        "name": "bed",
+        "parent": "world",
+        "attachments": [],
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "geometry": {
+          "kind": "box",
+          "size": [
+            220.0,
+            220.0,
+            8.0
+          ],
+          "radius": 5.0,
+          "height": 10.0,
+          "offset": [
+            0.0,
+            0.0,
+            -4.0
+          ],
+          "mesh_path": ""
+        },
+        "collision": true,
+        "color": "#dce5ee",
+        "ignore_collisions_with": []
+      },
+      {
+        "name": "carriage_x",
+        "parent": "world",
+        "attachments": [],
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "geometry": {
+          "kind": "none",
+          "size": [
+            20.0,
+            20.0,
+            20.0
+          ],
+          "radius": 5.0,
+          "height": 10.0,
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "mesh_path": ""
+        },
+        "collision": false,
+        "color": "#627586",
+        "ignore_collisions_with": []
+      },
+      {
+        "name": "carriage_y",
+        "parent": "carriage_x",
+        "attachments": [],
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "geometry": {
+          "kind": "none",
+          "size": [
+            20.0,
+            20.0,
+            20.0
+          ],
+          "radius": 5.0,
+          "height": 10.0,
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "mesh_path": ""
+        },
+        "collision": false,
+        "color": "#627586",
+        "ignore_collisions_with": []
+      },
+      {
+        "name": "carriage_z",
+        "parent": "carriage_y",
+        "attachments": [],
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "geometry": {
+          "kind": "none",
+          "size": [
+            20.0,
+            20.0,
+            20.0
+          ],
+          "radius": 5.0,
+          "height": 10.0,
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "mesh_path": ""
+        },
+        "collision": false,
+        "color": "#627586",
+        "ignore_collisions_with": []
+      },
+      {
+        "name": "nozzle",
+        "parent": "arm",
+        "attachments": [
+          "arm"
+        ],
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "geometry": {
+          "kind": "cone",
+          "size": [
+            20.0,
+            20.0,
+            20.0
+          ],
+          "radius": 3.0,
+          "height": 12.0,
+          "offset": [
+            0.0,
+            0.0,
+            12.0
+          ],
+          "mesh_path": ""
+        },
+        "collision": true,
+        "color": "#eab66d",
+        "ignore_collisions_with": [
+          "arm"
+        ]
+      },
+      {
+        "name": "arm",
+        "parent": "carriage_z",
+        "attachments": [],
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "geometry": {
+          "kind": "box",
+          "size": [
+            18.0,
+            18.0,
+            28.0
+          ],
+          "radius": 5.0,
+          "height": 10.0,
+          "offset": [
+            0.0,
+            0.0,
+            26.0
+          ],
+          "mesh_path": ""
+        },
+        "collision": true,
+        "color": "#7a94a8",
+        "ignore_collisions_with": [
+          "nozzle"
+        ]
+      }
+    ],
+    "axes": [
+      {
+        "name": "X",
+        "component": "carriage_x",
+        "letter": "X",
+        "unit": "mm",
+        "minimum": -180.0,
+        "maximum": 180.0,
+        "home": 0.0,
+        "speed": 100.0,
+        "acceleration": null,
+        "setup_seconds": 0.0,
+        "transforms": [
+          {
+            "kind": "translate",
+            "vector": [
+              "q",
+              "0",
+              "0"
+            ],
+            "origin": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "amount": "q"
+          }
+        ]
+      },
+      {
+        "name": "Y",
+        "component": "carriage_y",
+        "letter": "Y",
+        "unit": "mm",
+        "minimum": -180.0,
+        "maximum": 180.0,
+        "home": 0.0,
+        "speed": 100.0,
+        "acceleration": null,
+        "setup_seconds": 0.0,
+        "transforms": [
+          {
+            "kind": "translate",
+            "vector": [
+              "0",
+              "q",
+              "0"
+            ],
+            "origin": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "amount": "q"
+          }
+        ]
+      },
+      {
+        "name": "Z",
+        "component": "carriage_z",
+        "letter": "Z",
+        "unit": "mm",
+        "minimum": -180.0,
+        "maximum": 350.0,
+        "home": 120.0,
+        "speed": 100.0,
+        "acceleration": null,
+        "setup_seconds": 0.0,
+        "transforms": [
+          {
+            "kind": "translate",
+            "vector": [
+              "0",
+              "0",
+              "q"
+            ],
+            "origin": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "amount": "q"
+          }
+        ]
+      },
+      {
+        "name": "A",
+        "component": "bed",
+        "letter": "A",
+        "unit": "deg",
+        "minimum": -110.0,
+        "maximum": 110.0,
+        "home": 0.0,
+        "speed": 40.0,
+        "acceleration": null,
+        "setup_seconds": 0.0,
+        "transforms": [
+          {
+            "kind": "rotate",
+            "vector": [
+              "1",
+              "0",
+              "0"
+            ],
+            "origin": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "amount": "q"
+          }
+        ]
+      },
+      {
+        "name": "B",
+        "component": "bed",
+        "letter": "B",
+        "unit": "deg",
+        "minimum": -110.0,
+        "maximum": 110.0,
+        "home": 0.0,
+        "speed": 40.0,
+        "acceleration": null,
+        "setup_seconds": 0.0,
+        "transforms": [
+          {
+            "kind": "rotate",
+            "vector": [
+              "0",
+              "1",
+              "0"
+            ],
+            "origin": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "amount": "q"
+          }
+        ]
+      },
+      {
+        "name": "C",
+        "component": "bed",
+        "letter": "C",
+        "unit": "deg",
+        "minimum": -360.0,
+        "maximum": 360.0,
+        "home": 0.0,
+        "speed": 40.0,
+        "acceleration": null,
+        "setup_seconds": 0.0,
+        "transforms": [
+          {
+            "kind": "rotate",
+            "vector": [
+              "0",
+              "0",
+              "1"
+            ],
+            "origin": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "amount": "q"
+          }
+        ]
+      },
+      {
+        "name": "arm_rotate_1",
+        "component": "arm",
+        "letter": "",
+        "unit": "deg",
+        "minimum": -180.0,
+        "maximum": 180.0,
+        "home": 0.0,
+        "speed": null,
+        "acceleration": null,
+        "setup_seconds": 0.0,
+        "transforms": [
+          {
+            "kind": "rotate",
+            "vector": [
+              "1",
+              "0",
+              "0"
+            ],
+            "origin": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "amount": "q"
+          }
+        ]
+      },
+      {
+        "name": "arm_rotate_2",
+        "component": "arm",
+        "letter": "",
+        "unit": "deg",
+        "minimum": -180.0,
+        "maximum": 180.0,
+        "home": 0.0,
+        "speed": null,
+        "acceleration": null,
+        "setup_seconds": 0.0,
+        "transforms": [
+          {
+            "kind": "rotate",
+            "vector": [
+              "0",
+              "1",
+              "0"
+            ],
+            "origin": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "amount": "q"
+          }
+        ]
+      }
+    ],
+    "bed": "bed",
+    "tool": "nozzle",
+    "tcp": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "tool_up": [
+      0.0,
+      0.0,
+      1.0
+    ],
+    "nozzle_diameter": 0.4,
+    "filament_diameter": 1.75,
+    "clearance": 0.15,
+    "contact_allowance": 0.6,
+    "start_gcode": "",
+    "end_gcode": ""
+  },
+  "settings": {
+    "fast_slicing": true,
+    "layer_section_version": 3,
+    "instruction_shortcut_version": 6,
+    "allow_fatal_configurations": false,
+    "layer_height": 0.4,
+    "line_width": 0.45,
+    "walls": 2,
+    "hollow": false,
+    "hollow_thickness": null,
+    "infill": 1.0,
+    "solid_layers": 3,
+    "print_speed": 30.0,
+    "travel_speed": 100.0,
+    "segment_length": 2,
+    "chord_tolerance": 0.04,
+    "intent": "auto",
+    "intent_regions": [],
+    "smoothing": true,
+    "smoothing_length": 1.5,
+    "adaptive_gap_fill": true,
+    "gap_min_width_ratio": 0.5,
+    "parallel_slicing": true,
+    "geometry_preflight": false,
+    "interleave_siblings": true,
+    "schedule_version": 2,
+    "schedule_lookahead_layers": 2,
+    "schedule_pose_samples": 2,
+    "schedule_clearance_mm": 2.0,
+    "schedule_choice_seconds": 2.0,
+    "parallel_workers": 2,
+    "backend": "builtin",
+    "slicer_executable": "",
+    "slicer_profile": "",
+    "external_timeout": 300,
+    "field_enabled": true,
+    "prefer_geodesic_fields": false,
+    "field_smoothing": 20,
+    "field_multiplier": 2,
+    "field_initial_smoothing": 30,
+    "field_angle": 120,
+    "field_max_cells": 50000,
+    "field_meshing_time_limit": 120,
+    "field_max_steiner_points": 10000,
+    "max_overhang": 45,
+    "max_bridge_span": 5,
+    "support_spacing": 2,
+    "chunking": true,
+    "max_chunk_depth": 3,
+    "minimum_chunk_volume": 1,
+    "position_tolerance": 0.08,
+    "orientation_tolerance": 3,
+    "quality_fallback": true,
+    "normal_degradation_limit_deg": 12.0,
+    "override_quality_limit": false,
+    "override_normal_deviation_deg": 60.0,
+    "ik_evaluations": 80,
+    "ik_seeds": 8,
+    "route_samples": 160,
+    "segment_work_limit": 96,
+    "segment_time_limit": 30,
+    "arrival_time_limit": 60,
+    "allow_planar_fallback": true,
+    "collision_step_mm": 1.5,
+    "collision_step_deg": 3,
+    "retraction": 0.8,
+    "travel_lift": 3,
+    "gpu_mode": "auto",
+    "visual_enabled": true,
+    "record_replay": true,
+    "performance_profiling": true,
+    "record_state": true,
+    "run_directory": "runs",
+    "output_directory": "sliced_models",
+    "fill_layout_version": 2,
+    "state_solver_iterations": true,
+    "visual_segment_limit": 50000,
+    "log_steps": true,
+    "text_log_detail": "summary",
+    "log_math": false,
+    "instruction_math": false,
+    "log_solver_iterations": false,
+    "log_level": "INFO"
+  },
+  "failure": {
+    "point": [
+      26.09499308481741,
+      1.5459737683260253,
+      21.79226140523093
+    ],
+    "normal": [
+      0.0018608672160605822,
+      0.011686557407266089,
+      -0.9999299783230677
+    ],
+    "chunk": "chunk-003",
+    "layer": 5,
+    "depth": 0
+  },
+  "segment": {
+    "start": [
+      24.19857797805075,
+      1.5446789778703836,
+      21.79143251845757
+    ],
+    "end": [
+      26.09499308481741,
+      1.5459737683260253,
+      21.79226140523093
+    ],
+    "point": [
+      26.09499308481741,
+      1.5459737683260253,
+      21.79226140523093
+    ],
+    "normal": [
+      0.0018608672160605822,
+      0.011686557407266089,
+      -0.9999299783230677
+    ],
+    "tangent": [
+      0.99999967140184,
+      0.0006827566525683078,
+      0.00043708073091926116
+    ],
+    "depth": 0,
+    "remaining_work": 95,
+    "midpoint": null,
+    "context": {
+      "evaluation": "pose_and_collision",
+      "chunk": "chunk-003",
+      "chunk_frame": [
+        [
+          -0.9999999726003265,
+          -1.5016342235784953e-10,
+          0.00023409260239567737,
+          27.058515062254592
+        ],
+        [
+          0.0,
+          0.9999999999997944,
+          6.414701738588193e-07,
+          1.3109209489532202e-06
+        ],
+        [
+          -0.00023409260239572554,
+          6.41470156282746e-07,
+          -0.9999999726001206,
+          22.14439568686672
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "shortcut_chunk": false,
+      "certified_shortcut_available": false,
+      "layer": 5,
+      "contour": 44,
+      "instruction": 21685,
+      "point": 26,
+      "height_piece": 0,
+      "height_pieces": 1
+    }
+  },
+  "last_instruction": {
+    "kind": "extrude",
+    "joints": [
+      21.350945114720467,
+      21.17480104444565,
+      -12.593199908970917,
+      -108.86087577039751,
+      88.94449283829216,
+      164.27409115135464,
+      137.5633737551221,
+      -162.27492017244194
+    ],
+    "point": [
+      24.19857797805075,
+      1.5446789778703836,
+      21.79143251845757
+    ],
+    "normal": [
+      0.0007275986879813807,
+      0.010928694454639879,
+      -0.9999400153197522
+    ],
+    "seconds": 0.0012086776316471129,
+    "extrusion": 0.0026818696742991316,
+    "chunk": "chunk-003",
+    "layer": 5,
+    "mode": "quality_fallback",
+    "role": "wall",
+    "bead_height": 1.1784883996375357
+  },
+  "last_solver_q": [
+    17.202001938665457,
+    25.23660653193119,
+    -15.014865174490968,
+    -106.63083825866737,
+    80.21366329520237,
+    160.70393538343768,
+    69.74476009363565,
+    -80.51695504353822
+  ],
+  "prefix_commands": 21685,
+  "prefix_extrusions": 12354,
+  "derived_widths": 28,
+  "worker_failures": [
+    {
+      "run": "20261125T235539-f4b0238e",
+      "code": "UNEXPECTED_ERROR",
+      "error": "The ordered planner already took this chunk",
+      "context": {
+        "evaluation": "pose_and_collision",
+        "chunk": "chunk-002",
+        "chunk_frame": [
+          [
+            0.0,
+            0.0,
+            1.0,
+            4.00000999867916
+          ],
+          [
+            0.0,
+            1.0,
+            0.0,
+            -5.857469420672376e-06
+          ],
+          [
+            -1.0,
+            0.0,
+            0.0,
+            21.736681974469505
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 1,
+        "contour": 11,
+        "instruction": 239,
+        "point": 34
+      },
+      "segment": {
+        "start": [
+          4.800009998679161,
+          1.4392239872925463,
+          19.834690335994217
+        ],
+        "end": [
+          4.800009998679161,
+          1.2315772579571453,
+          19.665640313341203
+        ],
+        "point": [
+          4.800009998679161,
+          1.2315772579571453,
+          19.665640313341203
+        ],
+        "normal": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "tangent": [
+          0.0,
+          -0.7754975589522272,
+          -0.6313505651055814
+        ],
+        "depth": 0,
+        "remaining_work": 96,
+        "midpoint": null,
+        "context": {
+          "evaluation": "pose_and_collision",
+          "chunk": "chunk-002",
+          "chunk_frame": [
+            [
+              0.0,
+              0.0,
+              1.0,
+              4.00000999867916
+            ],
+            [
+              0.0,
+              1.0,
+              0.0,
+              -5.857469420672376e-06
+            ],
+            [
+              -1.0,
+              0.0,
+              0.0,
+              21.736681974469505
+            ],
+            [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ]
+          ],
+          "shortcut_chunk": false,
+          "certified_shortcut_available": false,
+          "layer": 1,
+          "contour": 11,
+          "instruction": 239,
+          "point": 34
+        }
+      }
+    },
+    {
+      "run": "20261125T235641-d05108f1",
+      "code": "UNEXPECTED_ERROR",
+      "error": "Isolated machine-instruction search exhausted its 180-second speculative CPU/wall budget; mapped geometry remains usable",
+      "context": {
+        "evaluation": "toolpath",
+        "chunk": "chunk-005",
+        "chunk_frame": [
+          [
+            0.0,
+            1.0,
+            0.0,
+            -5.725263918420727e-07
+          ],
+          [
+            0.0,
+            0.0,
+            1.0,
+            4.00000999867916
+          ],
+          [
+            1.0,
+            0.0,
+            0.0,
+            28.68214208242557
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 5,
+        "contour": 62
+      },
+      "segment": {
+        "start": [
+          1.33251538781447e-08,
+          6.400009998679161,
+          30.20942779721557
+        ],
+        "end": [
+          1.613884016144088,
+          6.400009998679161,
+          30.20942779721557
+        ],
+        "point": [
+          1.613884016144088,
+          6.400009998679161,
+          30.20942779721557
+        ],
+        "normal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "tangent": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "depth": 0,
+        "remaining_work": 96,
+        "midpoint": null,
+        "context": {
+          "evaluation": "pose_and_collision",
+          "chunk": "chunk-005",
+          "chunk_frame": [
+            [
+              0.0,
+              1.0,
+              0.0,
+              -5.725263918420727e-07
+            ],
+            [
+              0.0,
+              0.0,
+              1.0,
+              4.00000999867916
+            ],
+            [
+              1.0,
+              0.0,
+              0.0,
+              28.68214208242557
+            ],
+            [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ]
+          ],
+          "shortcut_chunk": false,
+          "certified_shortcut_available": false,
+          "layer": 5,
+          "contour": 61,
+          "instruction": 1182,
+          "point": 2
+        }
+      }
+    },
+    {
+      "run": "20261126T000345-4ce5ab54",
+      "code": "UNEXPECTED_ERROR",
+      "error": "Isolated machine-instruction search exhausted its 180-second speculative CPU/wall budget; mapped geometry remains usable",
+      "context": {
+        "evaluation": "toolpath",
+        "chunk": "chunk-003",
+        "chunk_frame": [
+          [
+            -0.9999999726003265,
+            -1.5016342235784953e-10,
+            0.00023409260239567737,
+            27.058515062254592
+          ],
+          [
+            0.0,
+            0.9999999999997944,
+            6.414701738588193e-07,
+            1.3109209489532202e-06
+          ],
+          [
+            -0.00023409260239572554,
+            6.41470156282746e-07,
+            -0.9999999726001206,
+            22.14439568686672
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 3,
+        "contour": 6
+      },
+      "segment": {
+        "start": [
+          25.750832930454255,
+          2.4336677917818896,
+          22.592862508927208
+        ],
+        "end": [
+          25.701823324470155,
+          2.372928145313219,
+          22.59138249968648
+        ],
+        "point": [
+          25.701823324470155,
+          2.372928145313219,
+          22.59138249968648
+        ],
+        "normal": [
+          0.0007293025669293057,
+          0.012329925307908189,
+          -0.9999237176203328
+        ],
+        "tangent": [
+          -0.6278415651703211,
+          -0.7781102080100268,
+          -0.018959779404675865
+        ],
+        "depth": 0,
+        "remaining_work": 96,
+        "midpoint": null,
+        "context": {
+          "evaluation": "pose_and_collision",
+          "chunk": "chunk-003",
+          "chunk_frame": [
+            [
+              -0.9999999726003265,
+              -1.5016342235784953e-10,
+              0.00023409260239567737,
+              27.058515062254592
+            ],
+            [
+              0.0,
+              0.9999999999997944,
+              6.414701738588193e-07,
+              1.3109209489532202e-06
+            ],
+            [
+              -0.00023409260239572554,
+              6.41470156282746e-07,
+              -0.9999999726001206,
+              22.14439568686672
+            ],
+            [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ]
+          ],
+          "shortcut_chunk": false,
+          "certified_shortcut_available": false,
+          "layer": 3,
+          "contour": 5,
+          "instruction": 96,
+          "point": 1,
+          "height_piece": 0,
+          "height_pieces": 1
+        }
+      }
+    },
+    {
+      "run": "20261126T000706-9c23c284",
+      "code": "UNEXPECTED_ERROR",
+      "error": "Isolated machine-instruction search exhausted its 180-second speculative CPU/wall budget; mapped geometry remains usable",
+      "context": {
+        "evaluation": "pose_and_collision",
+        "chunk": "chunk-008",
+        "chunk_frame": [
+          [
+            0.0,
+            0.0,
+            -1.0,
+            -4.000009998679161
+          ],
+          [
+            0.0,
+            1.0,
+            0.0,
+            4.1187331788054175e-05
+          ],
+          [
+            1.0,
+            0.0,
+            0.0,
+            35.62757610607732
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 5,
+        "contour": 56,
+        "instruction": 1067,
+        "point": 10
+      },
+      "segment": {
+        "start": [
+          -6.400009998679161,
+          2.140351669663611,
+          37.52471195768649
+        ],
+        "end": [
+          -6.400009998679161,
+          1.9674807607729814,
+          37.757030670494984
+        ],
+        "point": [
+          -6.400009998679161,
+          1.9674807607729814,
+          37.757030670494984
+        ],
+        "normal": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "tangent": [
+          0.0,
+          -0.5969720189211266,
+          0.8022620573261795
+        ],
+        "depth": 0,
+        "remaining_work": 96,
+        "midpoint": null,
+        "context": {
+          "evaluation": "pose_and_collision",
+          "chunk": "chunk-008",
+          "chunk_frame": [
+            [
+              0.0,
+              0.0,
+              -1.0,
+              -4.000009998679161
+            ],
+            [
+              0.0,
+              1.0,
+              0.0,
+              4.1187331788054175e-05
+            ],
+            [
+              1.0,
+              0.0,
+              0.0,
+              35.62757610607732
+            ],
+            [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ]
+          ],
+          "shortcut_chunk": false,
+          "certified_shortcut_available": false,
+          "layer": 5,
+          "contour": 56,
+          "instruction": 1067,
+          "point": 10
+        }
+      }
+    }
+  ]
+}

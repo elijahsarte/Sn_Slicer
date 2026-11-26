@@ -2,7 +2,8 @@ import numpy as np
 
 from sn_slicer.config import Settings, default_machine
 from sn_slicer.dialogs import MachineDialog, SettingsDialog
-from sn_slicer.geometry import Document, demo_mesh
+from sn_slicer.geometry import Document
+from sn_slicer.examples import demo_mesh
 from sn_slicer.gui import MainWindow
 import trimesh
 from PySide6 import QtCore, QtWidgets

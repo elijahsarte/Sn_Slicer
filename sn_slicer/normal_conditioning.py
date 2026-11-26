@@ -8,14 +8,21 @@ from scipy.optimize import minimize
 from .math3d import unit
 
 
-def condition_forward_normals(vertices,cells,normals,averaged):
+def incident_cell_index(cells, vertex_count):
+    """Stable vertex-to-cell incidence; original cell order within each vertex."""
+    flat = cells.ravel()
+    order = np.argsort(flat, kind='stable') // cells.shape[1]
+    offsets = np.r_[0, np.cumsum(np.bincount(flat, minlength=vertex_count))]
+    return order, offsets
+
+
+def condition_forward_normals(vertices,cells,normals,averaged,incidence=None):
     dots=np.einsum('ij,ikj->ik',normals,averaged[cells])
     selected=np.unique(cells[dots<.5]);improved=0
     if not len(selected):return averaged,improved
-    order=np.argsort(cells.ravel(),kind='stable')
-    offsets=np.r_[0,np.cumsum(np.bincount(cells.ravel(),minlength=len(vertices)))]
+    order,offsets=incident_cell_index(cells,len(vertices)) if incidence is None else incidence
     for vertex in selected:
-        adjacent=np.unique(normals[order[offsets[vertex]:offsets[vertex+1]]//4],axis=0)
+        adjacent=np.unique(normals[order[offsets[vertex]:offsets[vertex+1]]],axis=0)
         value=averaged[vertex];old=float(np.min(adjacent@value))
         linear=np.column_stack((adjacent,-np.ones(len(adjacent))))
         # Maximize the minimum incident-cell forward cosine in the unit ball:

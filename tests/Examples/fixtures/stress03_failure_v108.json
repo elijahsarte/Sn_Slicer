@@ -1,0 +1,1863 @@
+{
+  "run": "20261126T055044-4472057e",
+  "algorithm_revision": "2026-11-26.106",
+  "failure": {
+    "type": "PlanningError",
+    "code": "FIELD_CHART_SEARCH",
+    "error": "chunk-002: No slicing chart passed all geometry checks in the bounded search. Different proposals failed domain preparation, normal coherence or layer ordering; see the recorded attempt codes. Machine printability remains undetermined.",
+    "details": {
+      "phase": "geometry_preparation",
+      "machine_printability": "undetermined",
+      "kinematics_evaluated": false,
+      "bounded_search": true,
+      "rigid_chart_attempts": [
+        {
+          "frame": "original",
+          "code": "FIELD_FOLD"
+        },
+        {
+          "frame": 0,
+          "code": "FIELD_REQUIRES_SUPPORT"
+        },
+        {
+          "frame": 1,
+          "code": "FIELD_REQUIRES_SUPPORT"
+        },
+        {
+          "frame": 2,
+          "code": "FIELD_REQUIRES_SUPPORT"
+        },
+        {
+          "frame": 3,
+          "code": "FIELD_SUBSTRATE_ORDER"
+        },
+        {
+          "frame": 4,
+          "code": "FIELD_SUBSTRATE_ORDER"
+        },
+        {
+          "frame": 5,
+          "code": "FIELD_SUBSTRATE_ORDER"
+        },
+        {
+          "frame": 6,
+          "code": "FIELD_SUBSTRATE_ORDER"
+        },
+        {
+          "frame": 7,
+          "code": "FIELD_SUBSTRATE_ORDER"
+        },
+        {
+          "frame": 8,
+          "code": "FIELD_SUBSTRATE_ORDER"
+        },
+        {
+          "frame": 9,
+          "code": "FIELD_SUBSTRATE_ORDER"
+        },
+        {
+          "frame": 10,
+          "code": "FIELD_SUBSTRATE_ORDER"
+        },
+        {
+          "frame": 11,
+          "code": "FIELD_SUBSTRATE_ORDER"
+        },
+        {
+          "frame": 12,
+          "code": "FIELD_SUBSTRATE_ORDER"
+        }
+      ],
+      "last_geometry_code": "FIELD_SUBSTRATE_ORDER",
+      "partition_failure": {
+        "piece": "chunk-002-chart-01",
+        "code": "OPEN_CONTOUR",
+        "message": "Cross section has an open contour",
+        "layout": 3,
+        "chart_attempts": null
+      },
+      "partition_trials": [
+        {
+          "piece": "chunk-002-chart-01",
+          "code": "FIELD_CHART_SEARCH",
+          "message": "No slicing chart passed all geometry checks in the bounded search. Different proposals failed domain preparation, normal coherence or layer ordering; see the recorded attempt codes. Machine printability remains undetermined.",
+          "layout": 1,
+          "chart_attempts": [
+            {
+              "frame": "original",
+              "code": "FIELD_DOMAIN_RECOVERY"
+            },
+            {
+              "frame": 0,
+              "code": "FIELD_DOMAIN_CONDITIONING"
+            },
+            {
+              "frame": 1,
+              "code": "FIELD_REQUIRES_SUPPORT"
+            },
+            {
+              "frame": 2,
+              "code": "FIELD_REQUIRES_SUPPORT"
+            },
+            {
+              "frame": 3,
+              "code": "FIELD_NORMAL_CHART"
+            },
+            {
+              "frame": 4,
+              "code": "FIELD_REQUIRES_SUPPORT"
+            },
+            {
+              "frame": 5,
+              "code": "FIELD_REQUIRES_SUPPORT"
+            },
+            {
+              "frame": 6,
+              "code": "FIELD_REQUIRES_SUPPORT"
+            },
+            {
+              "frame": 7,
+              "code": "FIELD_REQUIRES_SUPPORT"
+            },
+            {
+              "frame": 8,
+              "code": "FIELD_SUBSTRATE_ORDER"
+            },
+            {
+              "frame": 9,
+              "code": "FIELD_SUBSTRATE_ORDER"
+            },
+            {
+              "frame": 10,
+              "code": "FIELD_SUBSTRATE_ORDER"
+            },
+            {
+              "frame": 11,
+              "code": "FIELD_REQUIRES_SUPPORT"
+            },
+            {
+              "frame": 12,
+              "code": "FIELD_SUBSTRATE_ORDER"
+            },
+            {
+              "frame": 13,
+              "code": "FIELD_REQUIRES_SUPPORT"
+            }
+          ]
+        },
+        {
+          "piece": "chunk-002-chart-01",
+          "code": "FIELD_CHART_SEARCH",
+          "message": "No slicing chart passed all geometry checks in the bounded search. Different proposals failed domain preparation, normal coherence or layer ordering; see the recorded attempt codes. Machine printability remains undetermined.",
+          "layout": 2,
+          "chart_attempts": [
+            {
+              "frame": "original",
+              "code": "FIELD_FOLD"
+            },
+            {
+              "frame": 0,
+              "code": "FIELD_REQUIRES_SUPPORT"
+            },
+            {
+              "frame": 1,
+              "code": "FIELD_REQUIRES_SUPPORT"
+            },
+            {
+              "frame": 2,
+              "code": "FIELD_REQUIRES_SUPPORT"
+            },
+            {
+              "frame": 3,
+              "code": "FIELD_REQUIRES_SUPPORT"
+            },
+            {
+              "frame": 4,
+              "code": "FIELD_REQUIRES_SUPPORT"
+            },
+            {
+              "frame": 5,
+              "code": "FIELD_SUBSTRATE_ORDER"
+            },
+            {
+              "frame": 6,
+              "code": "FIELD_SUBSTRATE_ORDER"
+            },
+            {
+              "frame": 7,
+              "code": "FIELD_SUBSTRATE_ORDER"
+            },
+            {
+              "frame": 8,
+              "code": "FIELD_SUBSTRATE_ORDER"
+            },
+            {
+              "frame": 9,
+              "code": "FIELD_SUBSTRATE_ORDER"
+            },
+            {
+              "frame": 10,
+              "code": "FIELD_SUBSTRATE_ORDER"
+            },
+            {
+              "frame": 11,
+              "code": "FIELD_SUBSTRATE_ORDER"
+            },
+            {
+              "frame": 12,
+              "code": "FIELD_SUBSTRATE_ORDER"
+            },
+            {
+              "frame": 13,
+              "code": "FIELD_REQUIRES_SUPPORT"
+            },
+            {
+              "frame": 14,
+              "code": "FIELD_REQUIRES_SUPPORT"
+            }
+          ]
+        },
+        {
+          "piece": "chunk-002-chart-01",
+          "code": "OPEN_CONTOUR",
+          "message": "Cross section has an open contour",
+          "layout": 3,
+          "chart_attempts": null
+        }
+      ],
+      "chunk": "chunk-002",
+      "worker_traceback": "Traceback (most recent call last):\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\preparation.py\", line 290, in _partitioned_chunk_paths\n    archives = _prepare_chart_pieces(chunk, settings, audit, pieces, layout, preformed_shell)\n               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\preparation.py\", line 357, in _prepare_chart_pieces\n    _write_chunk(piece, settings, audit, pending, paths=paths, publish_layers=False)\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\performance.py\", line 187, in wrapped\n    try: return fn(*args, **kwargs)\n                ^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\preparation.py\", line 415, in _write_chunk\n    for index, (path, mapped) in enumerate(source):\n                                 ^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\preparation.py\", line 219, in _chunk_paths\n    deformation=prepare_field_chart(chunk,settings,audit)\n                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\field_charts.py\", line 212, in prepare_field_chart\n    field=RotationField(mesh,settings,audit,support,substrate=bed,\n          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\field.py\", line 175, in __init__\n    self._initialize(mesh,settings,audit,support_points,substrate,radial,fixed_region,\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\performance.py\", line 187, in wrapped\n    try: return fn(*args, **kwargs)\n                ^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\field.py\", line 697, in _initialize\n    accepted, new_edges, ratios, surface_mesh = inspect(warped, \"gradient_local_untangling\", fraction, repair_statistics)\n                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\field.py\", line 560, in inspect\n    transition = _support_transition(surface_mesh, settings, initial_bed=not curved_support,\n                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\chunks.py\", line 47, in _support_transition\n    previous = section(mesh, heights[0])\n               ^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\geometry.py\", line 126, in section\n    raise PlanningError(\"OPEN_CONTOUR\", \"Cross section has an open contour\", height=height)\nsn_slicer.audit.PlanningError: Cross section has an open contour\n\nThe above exception was the direct cause of the following exception:\n\nTraceback (most recent call last):\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\preparation.py\", line 600, in _pooled_worker\n    geometry_worker_call(lambda: _write_chunk(chunk, settings, audit, target), audit, chunk.id)\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\performance.py\", line 267, in geometry_worker_call\n    result=fn();p.status='complete';return result\n           ^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\preparation.py\", line 600, in <lambda>\n    geometry_worker_call(lambda: _write_chunk(chunk, settings, audit, target), audit, chunk.id)\n                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\performance.py\", line 187, in wrapped\n    try: return fn(*args, **kwargs)\n                ^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\preparation.py\", line 415, in _write_chunk\n    for index, (path, mapped) in enumerate(source):\n                                 ^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\preparation.py\", line 198, in __next__\n    return next(self.iterator)\n           ^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\preparation.py\", line 253, in _chunk_paths\n    yield from _partitioned_chunk_paths(chunk, settings, audit, error)\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\preparation.py\", line 301, in _partitioned_chunk_paths\n    raise original_error from error\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\preparation.py\", line 219, in _chunk_paths\n    deformation=prepare_field_chart(chunk,settings,audit)\n                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\field_charts.py\", line 230, in prepare_field_chart\n    raise PlanningError('FIELD_CHART_SEARCH',\nsn_slicer.audit.PlanningError: No slicing chart passed all geometry checks in the bounded search. Different proposals failed domain preparation, normal coherence or layer ordering; see the recorded attempt codes. Machine printability remains undetermined.\n"
+    },
+    "context": {
+      "evaluation": "chunk",
+      "chunk": "chunk-002",
+      "chunk_frame": [
+        [
+          0.0,
+          0.9999999999999998,
+          -2.3177085212000614e-08,
+          8.211052689014146e-07
+        ],
+        [
+          -0.999999999999998,
+          1.511552710417047e-15,
+          6.5217549859738e-08,
+          -1.2889635721934622e-06
+        ],
+        [
+          6.521754985973803e-08,
+          2.3177085212000568e-08,
+          0.9999999999999976,
+          23.678425564267727
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "shortcut_chunk": false,
+      "certified_shortcut_available": false
+    },
+    "previous_event": {
+      "schema": 1,
+      "run_id": "20261126T055044-4472057e",
+      "sequence": 44442,
+      "elapsed": 1411.4839999999385,
+      "utc": "2026-11-26T06:14:16.543754+00:00",
+      "stage": "parallel_chunk_failed",
+      "message": "Chunk geometry preparation stopped",
+      "level": "WARNING",
+      "context": {
+        "evaluation": "chunk",
+        "chunk": "chunk-002",
+        "chunk_frame": [
+          [
+            0.0,
+            0.9999999999999998,
+            -2.3177085212000614e-08,
+            8.211052689014146e-07
+          ],
+          [
+            -0.999999999999998,
+            1.511552710417047e-15,
+            6.5217549859738e-08,
+            -1.2889635721934622e-06
+          ],
+          [
+            6.521754985973803e-08,
+            2.3177085212000568e-08,
+            0.9999999999999976,
+            23.678425564267727
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false
+      },
+      "data": {
+        "chunk": "chunk-002",
+        "slot": 0,
+        "code": "FIELD_CHART_SEARCH",
+        "phase": "geometry_preparation"
+      }
+    },
+    "traceback": "Traceback (most recent call last):\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\audit.py\", line 446, in scope\n    yield\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\planner.py\", line 3467, in _run\n    for path_index, (path, mapped) in cursor:\n                                      ^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\instruction_shortcuts.py\", line 34, in __next__\n    path = next(self.source)\n           ^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\preparation.py\", line 994, in iter_paths\n    raise self._chunk_failures[chunk_id]\nsn_slicer.audit.PlanningError: chunk-002: No slicing chart passed all geometry checks in the bounded search. Different proposals failed domain preparation, normal coherence or layer ordering; see the recorded attempt codes. Machine printability remains undetermined.\n",
+    "settings": {
+      "fast_slicing": true,
+      "layer_section_version": 3,
+      "instruction_shortcut_version": 6,
+      "allow_fatal_configurations": false,
+      "layer_height": 0.4,
+      "line_width": 0.45,
+      "walls": 2,
+      "hollow": false,
+      "hollow_thickness": null,
+      "infill": 1.0,
+      "solid_layers": 3,
+      "print_speed": 30.0,
+      "travel_speed": 100.0,
+      "segment_length": 2,
+      "chord_tolerance": 0.04,
+      "intent": "auto",
+      "intent_regions": [],
+      "smoothing": true,
+      "smoothing_length": 1.5,
+      "adaptive_gap_fill": true,
+      "gap_min_width_ratio": 0.5,
+      "parallel_slicing": true,
+      "geometry_preflight": false,
+      "interleave_siblings": true,
+      "schedule_version": 2,
+      "schedule_lookahead_layers": 2,
+      "schedule_pose_samples": 2,
+      "schedule_clearance_mm": 2.0,
+      "schedule_choice_seconds": 2.0,
+      "parallel_workers": 2,
+      "backend": "builtin",
+      "slicer_executable": "",
+      "slicer_profile": "",
+      "external_timeout": 300,
+      "field_enabled": true,
+      "prefer_geodesic_fields": false,
+      "field_smoothing": 20,
+      "field_multiplier": 2,
+      "field_initial_smoothing": 30,
+      "field_angle": 120,
+      "field_max_cells": 50000,
+      "field_meshing_time_limit": 120,
+      "field_max_steiner_points": 10000,
+      "max_overhang": 45,
+      "max_bridge_span": 5,
+      "support_spacing": 2,
+      "chunking": true,
+      "max_chunk_depth": 3,
+      "minimum_chunk_volume": 1,
+      "position_tolerance": 0.08,
+      "orientation_tolerance": 3,
+      "quality_fallback": true,
+      "normal_degradation_limit_deg": 12.0,
+      "override_quality_limit": false,
+      "override_normal_deviation_deg": 60.0,
+      "ik_evaluations": 80,
+      "ik_seeds": 8,
+      "route_samples": 160,
+      "segment_work_limit": 96,
+      "segment_time_limit": 30,
+      "arrival_time_limit": 60,
+      "allow_planar_fallback": true,
+      "collision_step_mm": 1.5,
+      "collision_step_deg": 3,
+      "retraction": 0.8,
+      "travel_lift": 3,
+      "gpu_mode": "auto",
+      "visual_enabled": true,
+      "record_replay": true,
+      "performance_profiling": true,
+      "background_logging": true,
+      "record_state": true,
+      "run_directory": "runs",
+      "output_directory": "sliced_models",
+      "fill_layout_version": 2,
+      "state_solver_iterations": true,
+      "visual_segment_limit": 50000,
+      "log_steps": true,
+      "text_log_detail": "summary",
+      "log_math": false,
+      "instruction_math": false,
+      "log_solver_iterations": false,
+      "log_level": "INFO"
+    },
+    "geometry_debug": {
+      "schema": 1,
+      "coordinate_frames": {
+        "point_part/start/end/normal_part/tangent_part": "model / part-space millimeters (directions unitless)",
+        "target_world/tcp_world/position_error_world/normal_world/tool_up_world": "world-space millimeters (directions unitless)",
+        "q": "machine joint units; not a 3D spatial vector",
+        "residual": "weighted, unitless least-squares residual vector",
+        "bed_part_to_world": "4x4 homogeneous transform; when recorded",
+        "jacobian": "residual derivatives with respect to joint coordinates"
+      },
+      "current_segment": {
+        "start": [
+          3.4094117647058826,
+          1.8112499999999998,
+          27.199999000000002
+        ],
+        "end": [
+          3.4094117647058826,
+          3.6225,
+          27.199999000000002
+        ],
+        "point": [
+          3.4094117647058826,
+          3.6225,
+          27.199999000000002
+        ],
+        "normal": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "tangent": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "depth": 0,
+        "remaining_work": 96,
+        "midpoint": null,
+        "context": {
+          "evaluation": "pose_and_collision",
+          "chunk": "chunk-001",
+          "chunk_frame": [
+            [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              1.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ]
+          ],
+          "shortcut_chunk": false,
+          "certified_shortcut_available": false,
+          "layer": 67,
+          "contour": 1711,
+          "instruction": 16888,
+          "point": 4
+        }
+      },
+      "recent_segments": [
+        {
+          "start": [
+            2.5570588235294114,
+            -3.6225,
+            27.199999000000005
+          ],
+          "end": [
+            2.557058823529412,
+            -1.81125,
+            27.199999000000002
+          ],
+          "point": [
+            2.557058823529412,
+            -1.81125,
+            27.199999000000002
+          ],
+          "normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "tangent": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "depth": 0,
+          "remaining_work": 96,
+          "midpoint": null,
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-001",
+            "chunk_frame": [
+              [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                1.0,
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.0,
+                1.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            ],
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 67,
+            "contour": 1709,
+            "instruction": 16871,
+            "point": 1
+          }
+        },
+        {
+          "start": [
+            2.557058823529412,
+            -1.81125,
+            27.199999000000002
+          ],
+          "end": [
+            2.557058823529412,
+            0.0,
+            27.199999000000002
+          ],
+          "point": [
+            2.557058823529412,
+            0.0,
+            27.199999000000002
+          ],
+          "normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "tangent": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "depth": 0,
+          "remaining_work": 96,
+          "midpoint": null,
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-001",
+            "chunk_frame": [
+              [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                1.0,
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.0,
+                1.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            ],
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 67,
+            "contour": 1709,
+            "instruction": 16872,
+            "point": 2
+          }
+        },
+        {
+          "start": [
+            2.557058823529412,
+            0.0,
+            27.199999000000002
+          ],
+          "end": [
+            2.557058823529412,
+            1.8112499999999998,
+            27.199999000000002
+          ],
+          "point": [
+            2.557058823529412,
+            1.8112499999999998,
+            27.199999000000002
+          ],
+          "normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "tangent": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "depth": 0,
+          "remaining_work": 96,
+          "midpoint": null,
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-001",
+            "chunk_frame": [
+              [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                1.0,
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.0,
+                1.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            ],
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 67,
+            "contour": 1709,
+            "instruction": 16873,
+            "point": 3
+          }
+        },
+        {
+          "start": [
+            2.557058823529412,
+            1.8112499999999998,
+            27.199999000000002
+          ],
+          "end": [
+            2.557058823529412,
+            3.6225,
+            27.199999000000002
+          ],
+          "point": [
+            2.557058823529412,
+            3.6225,
+            27.199999000000002
+          ],
+          "normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "tangent": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "depth": 0,
+          "remaining_work": 96,
+          "midpoint": null,
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-001",
+            "chunk_frame": [
+              [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                1.0,
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.0,
+                1.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            ],
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 67,
+            "contour": 1709,
+            "instruction": 16874,
+            "point": 4
+          }
+        },
+        {
+          "start": [
+            2.983235294117647,
+            3.6225,
+            27.199999000000005
+          ],
+          "end": [
+            2.9832352941176477,
+            1.81125,
+            27.199999000000002
+          ],
+          "point": [
+            2.9832352941176477,
+            1.81125,
+            27.199999000000002
+          ],
+          "normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "tangent": [
+            0.0,
+            -1.0,
+            0.0
+          ],
+          "depth": 0,
+          "remaining_work": 96,
+          "midpoint": null,
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-001",
+            "chunk_frame": [
+              [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                1.0,
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.0,
+                1.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            ],
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 67,
+            "contour": 1710,
+            "instruction": 16878,
+            "point": 1
+          }
+        },
+        {
+          "start": [
+            2.9832352941176477,
+            1.81125,
+            27.199999000000002
+          ],
+          "end": [
+            2.9832352941176477,
+            0.0,
+            27.199999000000002
+          ],
+          "point": [
+            2.9832352941176477,
+            0.0,
+            27.199999000000002
+          ],
+          "normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "tangent": [
+            0.0,
+            -1.0,
+            0.0
+          ],
+          "depth": 0,
+          "remaining_work": 96,
+          "midpoint": null,
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-001",
+            "chunk_frame": [
+              [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                1.0,
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.0,
+                1.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            ],
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 67,
+            "contour": 1710,
+            "instruction": 16879,
+            "point": 2
+          }
+        },
+        {
+          "start": [
+            2.9832352941176477,
+            0.0,
+            27.199999000000002
+          ],
+          "end": [
+            2.9832352941176477,
+            -1.8112499999999998,
+            27.199999000000002
+          ],
+          "point": [
+            2.9832352941176477,
+            -1.8112499999999998,
+            27.199999000000002
+          ],
+          "normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "tangent": [
+            0.0,
+            -1.0,
+            0.0
+          ],
+          "depth": 0,
+          "remaining_work": 96,
+          "midpoint": null,
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-001",
+            "chunk_frame": [
+              [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                1.0,
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.0,
+                1.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            ],
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 67,
+            "contour": 1710,
+            "instruction": 16880,
+            "point": 3
+          }
+        },
+        {
+          "start": [
+            2.9832352941176477,
+            -1.8112499999999998,
+            27.199999000000002
+          ],
+          "end": [
+            2.9832352941176477,
+            -3.6225,
+            27.199999000000002
+          ],
+          "point": [
+            2.9832352941176477,
+            -3.6225,
+            27.199999000000002
+          ],
+          "normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "tangent": [
+            0.0,
+            -1.0,
+            0.0
+          ],
+          "depth": 0,
+          "remaining_work": 96,
+          "midpoint": null,
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-001",
+            "chunk_frame": [
+              [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                1.0,
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.0,
+                1.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            ],
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 67,
+            "contour": 1710,
+            "instruction": 16881,
+            "point": 4
+          }
+        },
+        {
+          "start": [
+            3.4094117647058826,
+            -3.6225,
+            27.199999000000005
+          ],
+          "end": [
+            3.4094117647058826,
+            -1.81125,
+            27.199999000000002
+          ],
+          "point": [
+            3.4094117647058826,
+            -1.81125,
+            27.199999000000002
+          ],
+          "normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "tangent": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "depth": 0,
+          "remaining_work": 96,
+          "midpoint": null,
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-001",
+            "chunk_frame": [
+              [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                1.0,
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.0,
+                1.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            ],
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 67,
+            "contour": 1711,
+            "instruction": 16885,
+            "point": 1
+          }
+        },
+        {
+          "start": [
+            3.4094117647058826,
+            -1.81125,
+            27.199999000000002
+          ],
+          "end": [
+            3.4094117647058826,
+            0.0,
+            27.199999000000002
+          ],
+          "point": [
+            3.4094117647058826,
+            0.0,
+            27.199999000000002
+          ],
+          "normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "tangent": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "depth": 0,
+          "remaining_work": 96,
+          "midpoint": null,
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-001",
+            "chunk_frame": [
+              [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                1.0,
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.0,
+                1.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            ],
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 67,
+            "contour": 1711,
+            "instruction": 16886,
+            "point": 2
+          }
+        },
+        {
+          "start": [
+            3.4094117647058826,
+            0.0,
+            27.199999000000002
+          ],
+          "end": [
+            3.4094117647058826,
+            1.8112499999999998,
+            27.199999000000002
+          ],
+          "point": [
+            3.4094117647058826,
+            1.8112499999999998,
+            27.199999000000002
+          ],
+          "normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "tangent": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "depth": 0,
+          "remaining_work": 96,
+          "midpoint": null,
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-001",
+            "chunk_frame": [
+              [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                1.0,
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.0,
+                1.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            ],
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 67,
+            "contour": 1711,
+            "instruction": 16887,
+            "point": 3
+          }
+        },
+        {
+          "start": [
+            3.4094117647058826,
+            1.8112499999999998,
+            27.199999000000002
+          ],
+          "end": [
+            3.4094117647058826,
+            3.6225,
+            27.199999000000002
+          ],
+          "point": [
+            3.4094117647058826,
+            3.6225,
+            27.199999000000002
+          ],
+          "normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "tangent": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "depth": 0,
+          "remaining_work": 96,
+          "midpoint": null,
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-001",
+            "chunk_frame": [
+              [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                1.0,
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.0,
+                1.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            ],
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 67,
+            "contour": 1711,
+            "instruction": 16888,
+            "point": 4
+          }
+        }
+      ],
+      "recent_planning_events": [
+        {
+          "sequence": 44395,
+          "elapsed": 1401.3589999999385,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44396,
+          "elapsed": 1401.8900000001304,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44397,
+          "elapsed": 1401.9529999999795,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44398,
+          "elapsed": 1402.5150000001304,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44399,
+          "elapsed": 1402.530999999959,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44400,
+          "elapsed": 1403.094000000041,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44401,
+          "elapsed": 1403.155999999959,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44402,
+          "elapsed": 1403.1870000001509,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44403,
+          "elapsed": 1403.219000000041,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44404,
+          "elapsed": 1403.25,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44405,
+          "elapsed": 1403.5470000000205,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44406,
+          "elapsed": 1403.5779999999795,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44407,
+          "elapsed": 1403.6089999999385,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44408,
+          "elapsed": 1403.6089999999385,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44409,
+          "elapsed": 1403.7339999999385,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44410,
+          "elapsed": 1403.7650000001304,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44411,
+          "elapsed": 1403.7970000000205,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44412,
+          "elapsed": 1403.8279999999795,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44413,
+          "elapsed": 1403.9529999999795,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44414,
+          "elapsed": 1403.9529999999795,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44415,
+          "elapsed": 1403.9839999999385,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44416,
+          "elapsed": 1404.0150000001304,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44417,
+          "elapsed": 1404.125,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44418,
+          "elapsed": 1404.155999999959,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44419,
+          "elapsed": 1404.155999999959,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44420,
+          "elapsed": 1404.1870000001509,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44421,
+          "elapsed": 1404.7029999999795,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44422,
+          "elapsed": 1405.2339999999385,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44423,
+          "elapsed": 1405.75,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44424,
+          "elapsed": 1405.8120000001509,
+          "stage": "field_chart_proposal",
+          "level": "INFO",
+          "message": "Testing a rigid slicing chart with the real curved attachment retained",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44425,
+          "elapsed": 1405.875,
+          "stage": "field_domain_reuse",
+          "level": "INFO",
+          "message": "Reused a validated tetrahedral domain in a different rigid chart",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44426,
+          "elapsed": 1406.6720000000205,
+          "stage": "field_nearest_faces_reused",
+          "level": "DEBUG",
+          "message": "Reused nearest boundary faces in a rigid chart",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44427,
+          "elapsed": 1409.2339999999385,
+          "stage": "rotation_field",
+          "level": "INFO",
+          "message": "Solved support-aware smooth rotation field",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44428,
+          "elapsed": 1409.9370000001509,
+          "stage": "field_domain_check",
+          "level": "INFO",
+          "message": "Preparing geometry candidates; machine reachability has not been tested",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44429,
+          "elapsed": 1409.9370000001509,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44430,
+          "elapsed": 1410.0,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44431,
+          "elapsed": 1410.7029999999795,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44432,
+          "elapsed": 1410.7650000001304,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44433,
+          "elapsed": 1410.7650000001304,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44434,
+          "elapsed": 1410.7970000000205,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44435,
+          "elapsed": 1410.8279999999795,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44436,
+          "elapsed": 1410.8900000001304,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44437,
+          "elapsed": 1410.9220000000205,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44438,
+          "elapsed": 1410.9529999999795,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44439,
+          "elapsed": 1410.9839999999385,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44440,
+          "elapsed": 1411.0470000000205,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44441,
+          "elapsed": 1411.0779999999795,
+          "stage": "deformation_candidate",
+          "level": "WARNING",
+          "message": "Rejected field candidate",
+          "context": {
+            "chunk": "chunk-002",
+            "evaluation": "parallel_preparation"
+          },
+          "data": {}
+        },
+        {
+          "sequence": 44442,
+          "elapsed": 1411.4839999999385,
+          "stage": "parallel_chunk_failed",
+          "level": "WARNING",
+          "message": "Chunk geometry preparation stopped",
+          "context": {
+            "evaluation": "chunk",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false
+          },
+          "data": {}
+        }
+      ],
+      "recent_solver_evaluations": [],
+      "finite_difference_jacobian": null,
+      "last_completed_solver_result": null,
+      "equations": {
+        "target_world": "T_bed(q) @ [point_part, 1] (or point directly for world-space solve)",
+        "position_error_world": "TCP(q) - target_world [millimeters]",
+        "weighted_position_residual": "10 * (TCP(q) - target_world)",
+        "weighted_normal_residual": "10 * (tool_up_world(q) - normal_world)",
+        "weighted_tangent_residual": "4 * (tangent_world - tool_tangent_world(q)) when rotary=True",
+        "weighted_joint_regularizer": "1e-5 * (q-current_q)/(joint_max-joint_min)",
+        "scipy_half_squared_cost": "0.5 * sum(weighted_residual_i**2)",
+        "finite_difference_jacobian": "J_ij estimated from recorded pairs differing only in q_j: (r_i(q+h e_j)-r_i(q))/h. Unobserved columns are not assumed."
+      },
+      "limitations": "Observed finite differences are NOT the solver internal Jacobian. Joint/pose history prior to these samples may require session.snlog. No unrecorded values are invented."
+    }
+  }
+}

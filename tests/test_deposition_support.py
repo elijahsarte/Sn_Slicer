@@ -420,3 +420,22 @@ def test_contact_witness_order_is_independent_of_spatial_index_tie_order():
         np.testing.assert_array_equal(sequences[0],sequences[1])
     finally:material.index=original;original.close()
 
+def test_capsule_projection_keeps_all_clipped_support_witnesses():
+    from scipy.spatial.transform import Rotation
+    from sn_slicer.support import _capsule_projection, _possible_slab_contacts, _slab_lateral_distances
+
+    random = np.random.default_rng(9429)
+    centers = random.uniform(-1., 1., (128, 3))
+    axes = Rotation.from_rotvec(random.normal(size=(len(centers), 3))).as_matrix()
+    halves = random.uniform(.08, .35, (len(centers), 3))
+    point = np.array([.05, .03, .1])
+    tolerance, radius = .03, .21
+    for normal in (np.array([0., 0., 1.]), np.array([2., 1., 3.])/np.sqrt(14.)):
+        extent = _capsule_projection(np.einsum('nji,j->ni', axes, normal), halves)
+        possible = _possible_slab_contacts(centers, axes, halves, point, normal,
+                                           (centers-point)@normal, extent, radius, tolerance)
+        box = _slab_lateral_distances(centers, axes, halves, point, normal, tolerance)
+        cap = _slab_lateral_distances(centers, axes, halves, point, normal, tolerance, capsule=True)
+        witnesses = (box <= radius) | (cap <= radius)
+        assert witnesses.any() and not possible.all()
+        assert possible[witnesses].all()

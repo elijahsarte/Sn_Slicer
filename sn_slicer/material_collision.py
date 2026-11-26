@@ -1,4 +1,6 @@
 """Conservative separating-plane certificates for deposited capsule prisms."""
+
+from .performance import timed
 import numpy as np
 from itertools import islice
 from .math3d import transform_points
@@ -19,7 +21,8 @@ def _cone_envelope_projection(local,projected,radius,height):
     return np.minimum(first-ext0,last-ext1),np.maximum(first+ext0,last+ext1)
 
 
-def bead_separated(world,component,pose,material):
+@timed('collision.material_bead')
+def bead_separated(world,component,pose,material, *, matrix=None):
     """Prove disjointness with EVERY nearby actual capsule prism.
 
     An unresolved projection retains the collision rejection. Candidate axes
@@ -27,14 +30,22 @@ def bead_separated(world,component,pose,material):
     find one never establishes intersection or clearance. Rtree AABBs and
     fixed-size batches keep the certificate conservative and memory bounded.
     """
-    matrix=np.linalg.inv(pose.frames[world.machine.bed])@pose.frames[component.name]
+    if matrix is None:
+        frames=pose.frames
+        matrix=np.linalg.inv(frames[world.machine.bed])@frames[component.name]
     bounds=world.bounds[component.name];rotation=matrix[:3,:3]
     middle=transform_points(matrix,bounds.mean(axis=0));extent=abs(rotation)@((bounds[1]-bounds[0])*.5)
     margin=world.machine.clearance+1e-8
     candidates=iter(material.index.intersection(tuple(middle-extent-margin)+tuple(middle+extent+margin)))
-    while ids:=list(islice(candidates,256)):
+    # Most rejected poses need only one unresolved separating-plane witness.
+    # Probe a small prefix first; only clear prefixes pay for a larger batch.
+    # Candidate order and the complete certificate for accepted poses remain
+    # unchanged. No early success is possible until every candidate is checked.
+    batch=16
+    while ids:=list(islice(candidates,batch)):
         world.audit.checkpoint()
         if not _batch_separated(component,matrix,bounds,middle,margin,material,ids):return False
+        batch=256
     return True
 
 
@@ -50,9 +61,13 @@ def _batch_separated(component,matrix,bounds,middle,margin,material,ids):
     extent=half[:,0]*abs(local[:,0])+half[:,1]*np.linalg.norm(local[:,:2],axis=1)+half[:,2]*abs(local[:,2])
     remaining=np.maximum(lo-(projected+extent),(projected-extent)-hi)<=margin
     if not remaining.any():return True
-    centers,axes,half=centers[remaining],axes[remaining],half[remaining]
+    if not remaining.all():
+        centers,axes,half=centers[remaining],axes[remaining],half[remaining]
     delta=centers-middle;delta/=np.maximum(np.linalg.norm(delta,axis=1)[:,None],1e-20)
-    directions=np.concatenate((axes.transpose(0,2,1),np.broadcast_to(rotation.T,axes.shape),delta[:,None,:]),axis=1)
+    directions=np.empty((len(centers),7,3))
+    directions[:,:3]=axes.transpose(0,2,1)
+    directions[:,3:6]=rotation.T
+    directions[:,6]=delta
     lo,hi=_component_projection(component,matrix,bounds,middle,directions)
     local_bead=np.einsum('bki,bij->bkj',directions,axes)
     ext=half[:,0,None]*abs(local_bead[:,:,0])+half[:,1,None]*np.linalg.norm(local_bead[:,:,:2],axis=2)+half[:,2,None]*abs(local_bead[:,:,2])

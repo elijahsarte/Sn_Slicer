@@ -4,6 +4,8 @@ import warnings
 import numpy as np
 from scipy.optimize import OptimizeWarning, linprog, minimize
 from .math3d import unit
+from .normal_conditioning import condition_forward_normals, incident_cell_index
+from .performance import timed
 
 
 def _forward_cone(adjacent):
@@ -24,6 +26,7 @@ def _forward_cone(adjacent):
     return result
 
 
+@timed('field.vertex_normals')
 def coherent_vertex_normals(vertices,cells,normals,weights):
     averaged=np.zeros_like(vertices)
     vertex_weights=np.zeros(len(vertices))
@@ -40,8 +43,12 @@ def coherent_vertex_normals(vertices,cells,normals,weights):
     dots=np.einsum('ij,ikj->ik',normals,averaged[cells])
     failing=np.unique(cells[dots<=1e-6])
     repaired=0;unresolved=[]
+    incidence=incident_cell_index(cells,len(vertices)) if len(failing) else None
     for vertex in failing:
-        adjacent=normals[np.any(cells==vertex,axis=1)]
+        order,offsets=incidence
+        # Stable ordering matches the old full-cell membership mask; unique
+        # also preserves one occurrence per cell for repeated corner indices.
+        adjacent=normals[np.unique(order[offsets[vertex]:offsets[vertex+1]])]
         # Find whether the incident normals share a strict hemisphere. The
         # margin makes normalization safe and rejects an empty forward cone.
         result = _forward_cone(adjacent)
@@ -57,8 +64,7 @@ def coherent_vertex_normals(vertices,cells,normals,weights):
         if np.min(adjacent@value)<=1e-6:
             unresolved.append(int(vertex));continue
         averaged[vertex]=value;repaired+=1
-    from .normal_conditioning import condition_forward_normals
-    averaged,conditioned=condition_forward_normals(vertices,cells,normals,averaged)
+    averaged,conditioned=condition_forward_normals(vertices,cells,normals,averaged,incidence)
     dots=np.einsum('ij,ikj->ik',normals,averaged[cells])
     unresolved=np.unique(cells[dots<=1e-6]).tolist()
     return averaged,{'constrained_vertices':repaired,'conditioning_improvements':conditioned,

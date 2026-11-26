@@ -8,8 +8,61 @@ from .audit import PlanningError
 from .math3d import PATH_POSITION_EPSILON
 
 
+def _forward_chord_deviation(points, limit):
+    """Check directed progress and the vertex distances of a tiny polyline."""
+    offsets = points-points[0]
+    chord = float(np.linalg.norm(offsets[-1]))
+    if chord == 0.:
+        return None
+    direction = offsets[-1]/chord
+    progress = offsets@direction
+    numerical = min(limit*1e-3, 8*np.finfo(float).eps*max(1., float(np.abs(points).max())))
+    if np.any(np.maximum.accumulate(progress)-progress > numerical):
+        return None
+    return float(np.linalg.norm(offsets-progress[:, None]*direction, axis=1).max())
+
+
+def resolvable_height_sides(lengths, source_lengths, points, source_points, heights, normals, settings):
+    """Retain a real checked chord when a chain of tiny edges can form one."""
+    bound = min(PATH_POSITION_EPSILON, settings.chord_tolerance*.25, settings.position_tolerance*.25)
+    limit = bound*.25
+    underside_tolerance = min(.03, settings.layer_height*.05)*.25
+    tiny = np.flatnonzero(lengths < PATH_POSITION_EPSILON)
+    keep = np.ones(len(points), dtype=bool)
+    replacements = []
+    for run in np.split(tiny, np.flatnonzero(np.diff(tiny)>1)+1):
+        markers = run[(lengths[run] == 0.) & (source_lengths[run] == 0.)
+                      & (heights[run] != heights[run+1])]
+        if len(markers) != 1 or np.any((lengths[run] == 0.) != (source_lengths[run] == 0.)):
+            continue
+        marker = int(markers[0])
+        for edges in (run[run < marker], run[run > marker]):
+            if len(edges) < 2:
+                continue
+            start, end = int(edges[0]), int(edges[-1]+1)
+            chord = float(np.linalg.norm(points[end]-points[start]))
+            if (chord < PATH_POSITION_EPSILON or lengths[edges].sum() > 2*bound
+                    or source_lengths[edges].sum() > 2*bound):
+                continue
+            site = slice(start, end+1)
+            mapped_error = _forward_chord_deviation(points[site], limit)
+            source_error = _forward_chord_deviation(source_points[site], limit)
+            if mapped_error is None or source_error is None or max(mapped_error, source_error) > limit:
+                continue
+            underside = points[site]-normals[site]*heights[site, None]
+            underside_error = float(np.linalg.norm(underside-underside[0], axis=1).max())
+            if (not np.isfinite(underside_error) or underside_error > underside_tolerance
+                    or np.ptp(heights[site]) > underside_tolerance):
+                continue
+            keep[start+1:end] = False
+            replacements.append({'source_start':start, 'source_end':end, 'height_marker':marker,
+                                 'mapped_chord_mm':chord, 'mapped_deviation_mm':mapped_error,
+                                 'source_deviation_mm':source_error, 'underside_deviation_mm':underside_error})
+    return np.flatnonzero(keep), replacements
+
+
 def _one_sided_transfers(ids, neighbors, lengths, source_lengths, amounts, boundary_density,
-                         bound, settings, field_profile):
+                         bound, settings, field_profile, field_normals):
     """Certify and assign each side of one explicit height transition."""
     if field_profile is None or len(neighbors) != 2:
         return None
@@ -38,19 +91,40 @@ def _one_sided_transfers(ids, neighbors, lengths, source_lengths, amounts, bound
         flow = float(amounts[edges].sum())
         if (max(physical_arc, source_arc) > cap or not np.isfinite(boundary_density)
                 or flow > cap*boundary_density
-                or physical_arc-np.linalg.norm(points[end]-points[first]) > cap*1e-3
-                or source_arc-np.linalg.norm(source_points[end]-source_points[first]) > cap*1e-3
                 or np.max(np.abs(heights[first:end+1]-heights[adjacent])) > underside_tolerance):
             return None
+        physical_chord = np.linalg.norm(points[end]-points[first])
+        source_chord = np.linalg.norm(source_points[end]-source_points[first])
+        certificate = {}
+        if field_normals is not None:
+            underside = points[first:end+1]-field_normals[first:end+1]*heights[first:end+1, None]
+            anchor = points[adjacent]-field_normals[adjacent]*heights[adjacent]
+            drift = float(np.linalg.norm(underside-anchor, axis=1).max())
+            if not np.isfinite(drift) or drift > underside_tolerance:
+                return None
+            certificate['underside_deviation_mm'] = drift
+        if physical_arc-physical_chord > cap*1e-3 or source_arc-source_chord > cap*1e-3:
+            if field_normals is None:
+                return None
+            # A tiny monotone bend can have appreciably more arc than its
+            # chord. Bound actual lateral deviation in both coordinates.
+            limit = bound*.25
+            physical_deviation = _forward_chord_deviation(points[first:end+1], limit)
+            source_deviation = _forward_chord_deviation(source_points[first:end+1], limit)
+            if physical_deviation is None or source_deviation is None or max(physical_deviation, source_deviation) > limit:
+                return None
+            certificate.update(physical_chord_deviation_mm=physical_deviation,
+                               source_chord_deviation_mm=source_deviation, chord_deviation_limit_mm=limit)
         result.append((target, dict(first=first,last=end-1,filament_mm=flow,
                                     source_length_mm=source_arc,mapped_length_mm=physical_arc,
                                     source_chart_error_bound_mm=cap,physical_error_bound_mm=cap,
-                                    boundary_filament_per_mm=boundary_density,one_sided_height_marker=marker)))
+                                    boundary_filament_per_mm=boundary_density,one_sided_height_marker=marker,
+                                    **certificate)))
     return result
 
 
 def conserve_roundoff(lengths,source_lengths,amounts,filament_per_mm,settings,role,audit,
-                      *, mapped_field=False, field_profile=None):
+                      *, mapped_field=False, field_profile=None, field_normals=None):
     usable=lengths>=PATH_POSITION_EPSILON
     if usable.all():return usable,amounts,{}
     details=dict(role=role,skipped_segments=int((~usable).sum()),
@@ -93,7 +167,7 @@ def conserve_roundoff(lengths,source_lengths,amounts,filament_per_mm,settings,ro
         if (not np.isfinite(density) or source>source_bound or mapped>bound
                 or filament>bound*density):
             split = _one_sided_transfers(ids,neighbors,lengths,source_lengths,amounts,density,
-                                         bound,settings,field_profile)
+                                         bound,settings,field_profile,field_normals)
             if split is not None:
                 for target, record in split:
                     result[target] += record['filament_mm']

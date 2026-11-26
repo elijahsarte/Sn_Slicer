@@ -11,7 +11,7 @@ import trimesh
 
 from .audit import PlanningError
 from .chunks import Chunk, _unsupported
-from .math3d import transform_points, translation
+from .math3d import frame, transform_points, translation
 from .solid_boolean import boolean
 
 
@@ -81,7 +81,7 @@ def stage_supported_cores(chunks,settings,audit):
 
         The existing chunk frame is chosen for the *branch's* substrate, not
         necessarily for a prismatic tip that turns sideways. Examine all six
-        signed directions of the local frame, transform the exact surface
+        signed directions and extreme cap normals, transform the exact surface
         into each chart, and apply the identical cross-section certificate.
         The supporting branch always retains its original field/frame. No
         assumed primitive, machine-axis name, or model-specific threshold is
@@ -93,7 +93,7 @@ def stage_supported_cores(chunks,settings,audit):
         if not classify_chunk(node,settings)['field']:
             return None
         from .homogeneity import homogeneous_regions
-        from .subdomain_split import terminal_prism_cut
+        from .subdomain_split import terminal_cap_directions, terminal_prism_cut
         height=float(settings.layer_height)
         surface_tol=min(1e-6,settings.chord_tolerance*1e-3)
         # Rows map old local xyz to the candidate's xyz. Every rotation is
@@ -106,7 +106,9 @@ def stage_supported_cores(chunks,settings,audit):
             ('-Y', ((0,0,1),(-1,0,0),(0,-1,0))),
             ('-Z', ((-1,0,0),(0,1,0),(0,0,-1))),
         )
-        for direction, rows in frames:
+        cap_normals = terminal_cap_directions(node.mesh, [np.asarray(rows[2]) for _, rows in frames], surface_tol)
+        candidates = (*frames, *((normal.tolist(), frame(np.zeros(3), normal)[:3, :3].T) for normal in cap_normals))
+        for direction, rows in candidates:
             audit.checkpoint()
             rotation=np.asarray(rows,dtype=float)
             oriented=node.mesh.copy()
@@ -115,19 +117,33 @@ def stage_supported_cores(chunks,settings,audit):
                 continue
             low,high=map(float,oriented.bounds[:,2])
             support=np.asarray(node.support_points,dtype=float)@rotation.T
-            regions=homogeneous_regions(oriented,settings,audit)
+            try:
+                regions=homogeneous_regions(oriented,settings,audit)
+            except PlanningError as exc:
+                if exc.code != 'OPEN_CONTOUR':
+                    raise
+                audit.emit('terminal_prism_declined', 'Terminal proposal has an open section',
+                           level='DEBUG', data={'chunk': node.id, 'direction': direction, 'details': exc.details})
+                continue
             selected=terminal_prism_cut(regions,(low,high),support,height,surface_tol)
             if selected is None:
                 continue
             region,cut=selected
-            # Constant cross-section alone is NOT a conventional-motion
+            # Constant cross-section alone is not a conventional-motion
             # certificate: a circular rod is homogeneous along its axis too.
             # Inspect the exact certified tip section and retain rotation-
             # field treatment when the section contains coherent curvature.
             # This is independent of box/cylinder identity or chunk names.
             from .geometry import section
             sample=cut+min(height*.5,(float(region.top)-cut)*.5)
-            tip_section=section(oriented,sample)
+            try:
+                tip_section=section(oriented,sample)
+            except PlanningError as exc:
+                if exc.code != 'OPEN_CONTOUR':
+                    raise
+                audit.emit('terminal_prism_declined', 'Terminal proposal has an open section',
+                           level='DEBUG', data={'chunk': node.id, 'direction': direction, 'details': exc.details})
+                continue
             if tip_section.is_empty or _section_has_rotary_curvature(tip_section,settings):
                 continue
             margin=max(1.,settings.line_width*2)

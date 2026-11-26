@@ -11,6 +11,9 @@ existing wall and solid-layer parameters), not a true Euclidean-distance offset.
 """
 from __future__ import annotations
 
+from functools import lru_cache
+from math import ceil
+
 from shapely.geometry import GeometryCollection
 
 
@@ -59,3 +62,28 @@ def hollow_section(outer, *, sample_z, bounds, section_at, wall_thickness,
     if cavity.is_empty:
         return outer
     return outer.difference(cavity)
+
+
+def sampled_shell_is_solid(mesh, settings, audit):
+    """Check both normal reference layer grids on the complete unsplit solid."""
+    from .geometry import section
+
+    low, high = mesh.bounds[:, 2]
+    height = settings.layer_height
+
+    @lru_cache(maxsize=16)
+    def section_at(z):
+        return section(mesh, z)
+
+    for layer in range(max(1, ceil((high-low)/height))):
+        bottom = low+layer*height
+        thickness = min(height, high-bottom)
+        for z in (bottom+thickness/2, min(low+(layer+1)*height, high-1e-6)):
+            audit.checkpoint()
+            outer = section_at(float(z))
+            shell = hollow_section(outer, sample_z=z, bounds=(low, high), section_at=section_at,
+                                   wall_thickness=settings.hollow_wall_thickness,
+                                   cap_thickness=settings.hollow_cap_thickness)
+            if not shell.equals(outer):
+                return False
+    return True

@@ -10,7 +10,7 @@ import time
 
 import numpy as np
 
-from .audit import PlanningError
+from .audit import ADVISORY_GEOMETRY_ERRORS, PlanningError, advisory_geometry
 from .instruction_shortcuts import PathCursor, ProofAudit
 from .math3d import transform_points, unit
 
@@ -110,6 +110,7 @@ class SiblingScheduler:
         self.enabled=(not self.atomic_chunks and planner.settings.interleave_siblings
                       and planner.settings.schedule_version>=2)
         self.candidates={};self.probe_coverage={}
+        self.geometry_failures = {}
         self._partial_attachment_ready=set()
         self._last_group=None
         self._partial_parents=bool(self.enabled and planner.settings.parallel_slicing
@@ -154,6 +155,21 @@ class SiblingScheduler:
     def stream(self,chunk):
         if chunk.id not in self.streams:self.streams[chunk.id]=LayerStream(self.paths(chunk),chunk.support_points)
         return self.streams[chunk.id]
+
+    def _fill_option(self, chunk, count):
+        try:
+            with advisory_geometry():
+                self.stream(chunk).fill(count)
+        except PlanningError as error:
+            if error.code not in ADVISORY_GEOMETRY_ERRORS:
+                raise
+            error.details.setdefault('chunk', chunk.id)
+            self.geometry_failures[chunk.id] = error
+            self.p.audit.emit('schedule_geometry_deferred', 'Sibling lookahead could not prepare this chunk',
+                              level='WARNING', data={'chunk':chunk.id, 'code':error.code,
+                                                     'message':str(error), 'future_access':'unknown'})
+            return False
+        return True
 
     @staticmethod
     def witnesses(chunk,batches,count):
@@ -259,6 +275,11 @@ class SiblingScheduler:
 
     def score(self,chosen,siblings,deadline):
         p=self.p;settings=p.settings;stream=self.stream(chosen)
+        if len(siblings) == 1:
+            # With no other available front there is nothing to compare
+            # against a speculative material copy.
+            self.probe_coverage[chosen.id] = {}
+            return (0, 0, 0, 0, 0., 0., stream.layers[0][0][1][0].layer, chosen.id)
         future=fork_world(p.world)
         inflation=settings.chord_tolerance+settings.position_tolerance
         for _,(path,mapped) in stream.layers[0]:
@@ -321,6 +342,10 @@ class SiblingScheduler:
                             or (self._partial_parents and self._attachment_ready(c)))
                        and all(name in self.done or name not in ids for name in c.after)]
                 if not ready:raise PlanningError('SCHEDULE_DEPENDENCY','No ready chunk; support dependency graph is cyclic')
+                available = [c for c in ready if c.id not in self.geometry_failures]
+                if not available:
+                    raise self.geometry_failures[ready[0].id]
+                ready = available
                 # Round-robin attachment groups with incomparable axial fronts.
                 parents=list(dict.fromkeys(c.parent for c in ready))
                 first=ready[0]
@@ -335,14 +360,18 @@ class SiblingScheduler:
                        and not has_dependents and not competing_group)
                 chosen=first
             if decision is None and not whole:
-                for c in siblings:self.stream(c).fill(self.p.settings.schedule_lookahead_layers+1)
+                siblings = [c for c in siblings if self._fill_option(c, self.p.settings.schedule_lookahead_layers+1)]
+                if not siblings:
+                    continue
                 # A tilted mathematical side section warns that a straight
                 # common-axis front is turning. Extend the advisory horizon;
                 # do not impose a new printability/normal-angle constraint.
                 tilt={c.id:self.side_front(c,list(self.stream(c).layers)[:2]) for c in siblings}
                 self.horizon=(2 if any(value>1e-6 for value in tilt.values()) else 1)*self.p.settings.schedule_lookahead_layers
                 if any(value>1e-6 for value in tilt.values()):
-                    for c in siblings:self.stream(c).fill(2*self.p.settings.schedule_lookahead_layers+1)
+                    siblings = [c for c in siblings if self._fill_option(c, 2*self.p.settings.schedule_lookahead_layers+1)]
+                    if not siblings:
+                        continue
                 # Shared physical front: field-coordinate stretching must
                 # not give one sibling priority just because of its chart.
                 minimum=min(self.stream(c).physical_front() for c in siblings)
@@ -372,6 +401,7 @@ class SiblingScheduler:
                           'lookahead_layers':self.horizon,
                           'side_axis_transverse_normal':tilt,
                           'access_probe_coverage':{c.id:self.probe_coverage.get(c.id,{}) for _,c in scores},
+                          'geometry_deferred':list(self.geometry_failures),
                           'bounded_advisory':True})
             s=self.stream(chosen)
             if whole:

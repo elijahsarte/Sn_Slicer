@@ -1,0 +1,287 @@
+{
+  "assumptions": {
+    "layer_height_mm": 0.4,
+    "wall_count": 2,
+    "path_sample_spacing_mm": 2.0,
+    "orientation": "source Z; no decomposition, no rotation, no caching",
+    "plane_triangle_hits": "exact count of strict triangle/plane overlaps on midpoint grid; not CPU calls",
+    "perimeter_samples_proxy": "2 \u00d7 estimated sum of source section lengths / 2 mm; offset, infill, skin, hollow, supports, adaptive subdivisions and shortcuts omitted"
+  },
+  "models": [
+    {
+      "model": "benchy upsidedown tilted.stl",
+      "sha256": "2409235558073698c3af082a2822d78926816fd6b41b4b3679e7cd8e3d4db2c0",
+      "triangles": 12662,
+      "layers": 125,
+      "height_mm": 49.863036036491394,
+      "plane_triangle_hits": 26480,
+      "section_length_sampled_planes": 31,
+      "estimated_total_source_contour_mm": 15549.0,
+      "perimeter_samples_proxy": 15549
+    },
+    {
+      "model": "cube.stl",
+      "sha256": "00e1011ea283a1951dc4f2cf94a786263405022fde0bc513fcb5e1c2efd4385a",
+      "triangles": 12,
+      "layers": 20,
+      "height_mm": 8.0,
+      "plane_triangle_hits": 160,
+      "section_length_sampled_planes": 20,
+      "estimated_total_source_contour_mm": 960.0,
+      "perimeter_samples_proxy": 960
+    },
+    {
+      "model": "cylinder.stl",
+      "sha256": "591a54c75059b2a9b4ade7aace5615c4b2564d0a5e6a870e8de7158f3c959ce8",
+      "triangles": 256,
+      "layers": 20,
+      "height_mm": 8.0,
+      "plane_triangle_hits": 2560,
+      "section_length_sampled_planes": 20,
+      "estimated_total_source_contour_mm": 1004.91,
+      "perimeter_samples_proxy": 1005
+    },
+    {
+      "model": "hook.stl",
+      "sha256": "650cf88bf11a6348c8839479b2d316e311f2a99adff5ea53f40cbe4b010dc1c3",
+      "triangles": 412,
+      "layers": 70,
+      "height_mm": 28.0,
+      "plane_triangle_hits": 2294,
+      "section_length_sampled_planes": 31,
+      "estimated_total_source_contour_mm": 2879.53,
+      "perimeter_samples_proxy": 2880
+    },
+    {
+      "model": "hybrid_validation/bored_saddle.stl",
+      "sha256": "e8a72deb20fb2d58059aeaf7bae7eafc7482d3f891f328ac5dc55effe9047e6d",
+      "triangles": 1152,
+      "layers": 19,
+      "height_mm": 7.400000095367432,
+      "plane_triangle_hits": 1718,
+      "section_length_sampled_planes": 19,
+      "estimated_total_source_contour_mm": 439.18,
+      "perimeter_samples_proxy": 439
+    },
+    {
+      "model": "hybrid_validation/dome_chimney.stl",
+      "sha256": "a0f922017669b031387a43514716854c7cffbc0e71c5b02378ee34f1b3529783",
+      "triangles": 2182,
+      "layers": 19,
+      "height_mm": 7.5,
+      "plane_triangle_hits": 5266,
+      "section_length_sampled_planes": 19,
+      "estimated_total_source_contour_mm": 621.28,
+      "perimeter_samples_proxy": 621
+    },
+    {
+      "model": "hybrid_validation/fluted_hub.stl",
+      "sha256": "28e7d944c06fad3a6efd623d44a01163c863938b3a274c81faba35b99550d9af",
+      "triangles": 7504,
+      "layers": 19,
+      "height_mm": 7.5,
+      "plane_triangle_hits": 8006,
+      "section_length_sampled_planes": 19,
+      "estimated_total_source_contour_mm": 610.83,
+      "perimeter_samples_proxy": 611
+    },
+    {
+      "model": "hybrid_validation/hooked_keyway.stl",
+      "sha256": "10ba2dd56b5156af12fece909c37fa129ff993c4bc1f58e06562f78c8e0e1fc8",
+      "triangles": 868,
+      "layers": 22,
+      "height_mm": 8.79971694946289,
+      "plane_triangle_hits": 1111,
+      "section_length_sampled_planes": 22,
+      "estimated_total_source_contour_mm": 362.04,
+      "perimeter_samples_proxy": 362
+    },
+    {
+      "model": "hybrid_validation/twisted_duct.stl",
+      "sha256": "cd20afd6f6de48cd426bb6c03deeec51d32eb7fda258d54a3354c74b65789f8d",
+      "triangles": 16928,
+      "layers": 22,
+      "height_mm": 8.5,
+      "plane_triangle_hits": 9280,
+      "section_length_sampled_planes": 22,
+      "estimated_total_source_contour_mm": 737.36,
+      "perimeter_samples_proxy": 737
+    },
+    {
+      "model": "mushroom.stl",
+      "sha256": "913596eaa99e6f57d59e407f2debf9b80ab5858162a326a4b086ff2a13dadbf6",
+      "triangles": 28,
+      "layers": 45,
+      "height_mm": 18.0,
+      "plane_triangle_hits": 420,
+      "section_length_sampled_planes": 31,
+      "estimated_total_source_contour_mm": 2640.0,
+      "perimeter_samples_proxy": 2640
+    },
+    {
+      "model": "stress_15/01.stl",
+      "sha256": "f1cae1ec6186391c590e4b2d603ef8e527a0bc0122f867aa16e5548f468f1c45",
+      "triangles": 17908,
+      "layers": 152,
+      "height_mm": 60.5,
+      "plane_triangle_hits": 63288,
+      "section_length_sampled_planes": 31,
+      "estimated_total_source_contour_mm": 19506.9,
+      "perimeter_samples_proxy": 19507
+    },
+    {
+      "model": "stress_15/02.stl",
+      "sha256": "14872099844deddb785d68a8347e85145dd5ebd6d84af8bc4028ad6f1eb627de",
+      "triangles": 46622,
+      "layers": 217,
+      "height_mm": 86.6972093953174,
+      "plane_triangle_hits": 65190,
+      "section_length_sampled_planes": 31,
+      "estimated_total_source_contour_mm": 17650.19,
+      "perimeter_samples_proxy": 17650
+    },
+    {
+      "model": "stress_15/03.stl",
+      "sha256": "4082f040d6c6bc5c15afb166114bf241f663c51ec695491502542d5882288953",
+      "triangles": 25894,
+      "layers": 177,
+      "height_mm": 70.5999984741211,
+      "plane_triangle_hits": 42705,
+      "section_length_sampled_planes": 31,
+      "estimated_total_source_contour_mm": 17052.56,
+      "perimeter_samples_proxy": 17053
+    },
+    {
+      "model": "stress_15/04.stl",
+      "sha256": "835157b43e0dfaee44433b602481ed92c074418bae2494399ee06b46a9324a19",
+      "triangles": 14984,
+      "layers": 150,
+      "height_mm": 60.0,
+      "plane_triangle_hits": 28557,
+      "section_length_sampled_planes": 31,
+      "estimated_total_source_contour_mm": 12499.39,
+      "perimeter_samples_proxy": 12499
+    },
+    {
+      "model": "stress_15/05.stl",
+      "sha256": "4ef7ff1a563be07a81ff5031971b01392710e98cc642b0698879e51899f024ee",
+      "triangles": 15566,
+      "layers": 83,
+      "height_mm": 33.0,
+      "plane_triangle_hits": 19825,
+      "section_length_sampled_planes": 31,
+      "estimated_total_source_contour_mm": 18036.11,
+      "perimeter_samples_proxy": 18036
+    },
+    {
+      "model": "stress_15/06.stl",
+      "sha256": "9cb40f2d3588c1b3eba3c6900c2731daf096cc6bed8136d080e0ea09dc640fa8",
+      "triangles": 26404,
+      "layers": 165,
+      "height_mm": 66.0,
+      "plane_triangle_hits": 79251,
+      "section_length_sampled_planes": 31,
+      "estimated_total_source_contour_mm": 15897.65,
+      "perimeter_samples_proxy": 15898
+    },
+    {
+      "model": "stress_15/07.stl",
+      "sha256": "97af2aac6d22cbf76f012fc69e15b7d15c3bd04eb35f0837816aa323121e01a4",
+      "triangles": 34356,
+      "layers": 210,
+      "height_mm": 84.0,
+      "plane_triangle_hits": 40165,
+      "section_length_sampled_planes": 31,
+      "estimated_total_source_contour_mm": 19167.24,
+      "perimeter_samples_proxy": 19167
+    },
+    {
+      "model": "stress_15/08.stl",
+      "sha256": "358d4efdb61b05021ea9d5aaf433e5a13d62a5bcf0fa4d2695a041ca88908d97",
+      "triangles": 118954,
+      "layers": 110,
+      "height_mm": 43.73808670043945,
+      "plane_triangle_hits": 139004,
+      "section_length_sampled_planes": 31,
+      "estimated_total_source_contour_mm": 35745.94,
+      "perimeter_samples_proxy": 35746
+    },
+    {
+      "model": "stress_15/09.stl",
+      "sha256": "2e7b8255ba25c10965b0bce8dc1a5f0d33f30db020c6a8f9ca7ef908e5fee75e",
+      "triangles": 424406,
+      "layers": 124,
+      "height_mm": 49.5,
+      "plane_triangle_hits": 355061,
+      "section_length_sampled_planes": 31,
+      "estimated_total_source_contour_mm": 70489.24,
+      "perimeter_samples_proxy": 70489
+    },
+    {
+      "model": "stress_15/10.stl",
+      "sha256": "af43f798960e552ef650591113daac5c0bee4327dd8110f86c55ac960f563d05",
+      "triangles": 26104,
+      "layers": 88,
+      "height_mm": 34.99848937988281,
+      "plane_triangle_hits": 26397,
+      "section_length_sampled_planes": 31,
+      "estimated_total_source_contour_mm": 9962.11,
+      "perimeter_samples_proxy": 9962
+    },
+    {
+      "model": "stress_15/11.stl",
+      "sha256": "03173e56707a67231d412f39e926def5f610fb301ba004ff328d29fa7ff534de",
+      "triangles": 24964,
+      "layers": 108,
+      "height_mm": 43.0,
+      "plane_triangle_hits": 54422,
+      "section_length_sampled_planes": 31,
+      "estimated_total_source_contour_mm": 18709.86,
+      "perimeter_samples_proxy": 18710
+    },
+    {
+      "model": "stress_15/12.stl",
+      "sha256": "de4c4525a58695e87d138068df21aee5a2e4afd7bd2cdee400c2e6c353173b58",
+      "triangles": 8664,
+      "layers": 188,
+      "height_mm": 75.0,
+      "plane_triangle_hits": 341230,
+      "section_length_sampled_planes": 31,
+      "estimated_total_source_contour_mm": 82282.06,
+      "perimeter_samples_proxy": 82282
+    },
+    {
+      "model": "stress_15/13.stl",
+      "sha256": "5b538aa63bfea0325a0a54b75b4a8e83ff0a767128eb50d824e0a9566d97d379",
+      "triangles": 12900,
+      "layers": 194,
+      "height_mm": 77.43877410888672,
+      "plane_triangle_hits": 18278,
+      "section_length_sampled_planes": 31,
+      "estimated_total_source_contour_mm": 8380.03,
+      "perimeter_samples_proxy": 8380
+    },
+    {
+      "model": "stress_15/14.stl",
+      "sha256": "c8cb0640fb27740a7d1f394bc7ee8d4d0eb46c6a7a199c29149374c45e100944",
+      "triangles": 6152,
+      "layers": 203,
+      "height_mm": 81.0,
+      "plane_triangle_hits": 56118,
+      "section_length_sampled_planes": 31,
+      "estimated_total_source_contour_mm": 15193.54,
+      "perimeter_samples_proxy": 15194
+    },
+    {
+      "model": "stress_15/15.stl",
+      "sha256": "02be170fd3e6b1df51875e2c3bf44ab85ceec230992019cfdc32d9b54fd16eb0",
+      "triangles": 308540,
+      "layers": 273,
+      "height_mm": 109.0,
+      "plane_triangle_hits": 436700,
+      "section_length_sampled_planes": 31,
+      "estimated_total_source_contour_mm": 100594.41,
+      "perimeter_samples_proxy": 100594
+    }
+  ]
+}

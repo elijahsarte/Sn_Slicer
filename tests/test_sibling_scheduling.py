@@ -35,6 +35,49 @@ def setup(tmp_path):
     return p,chunks,paths,audit
 
 
+def test_bounded_sibling_geometry_error_leaves_other_branch_and_dependencies_intact(tmp_path, monkeypatch):
+    p, chunks, paths, audit = setup(tmp_path)
+    p.settings.parallel_slicing = False
+    unavailable = PlanningError('FIELD_CELL_LIMIT', 'Too many tetrahedra', count=83651, limit=50000)
+
+    def prepare(chunk):
+        if chunk.id == 'b':
+            with audit.scope(chunk=chunk.id, evaluation='geometry_preflight'):
+                raise unavailable
+        yield from paths(chunk)
+
+    monkeypatch.setattr(SiblingScheduler, 'score', lambda self, chunk, *args: (0, 0, 0, 0, 0, 0, 0, chunk.id))
+    scheduler = SiblingScheduler(p, chunks, prepare)
+    completed = []
+    try:
+        with pytest.raises(PlanningError) as error:
+            for task in scheduler:
+                assert audit.in_memory_failure is None
+                list(task.cursor)
+                if task.final:
+                    completed.append(task.chunk.id)
+        assert error.value is unavailable
+        assert error.value.details['chunk'] == 'b'
+        assert completed == ['base', 'a']
+        assert scheduler.done == {'base', 'a'}
+    finally:
+        audit.close()
+
+
+def test_lone_front_needs_no_hypothetical_material(tmp_path, monkeypatch):
+    p, chunks, paths, audit = setup(tmp_path)
+    scheduler = SiblingScheduler(p, chunks, paths)
+    front = chunks[1]
+    monkeypatch.setattr('sn_slicer.layer_schedule.fork_world',
+                        lambda world: pytest.fail('No other front can be affected'))
+    try:
+        scheduler.stream(front).fill(1)
+        assert scheduler.score(front, [front], 1.) == (0, 0, 0, 0, 0., 0., 0, 'a')
+        assert scheduler.probe_coverage['a'] == {}
+    finally:
+        audit.close()
+
+
 def test_side_front_distinguishes_common_axis_sections_from_a_turn():
     chunk=Chunk('c',trimesh.creation.box(),np.eye(4))
     def batches(normal):return [[(0,(SimpleNamespace(layer=0),SimpleNamespace(normals=np.asarray([normal]))))]]

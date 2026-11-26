@@ -67,3 +67,15 @@ def rotary_heading_reentry(actual_heading, requested_heading, point, last_fallba
         if distance < float(settings.segment_length):
             return False
     return bool(angle(actual, target) > float(settings.orientation_tolerance))
+
+
+def can_refine_source_edge(length,depth,support_spacing,settings):
+    """Bound search refinement, not the length of printable source geometry.
+
+    Half an edge must span a fraction of the finest configured physical
+    contact/chord/position resolution. Small *original* segments are still
+    evaluated, and every accepted move retains all material and motion checks.
+    """
+    from .math3d import PATH_POSITION_EPSILON
+    resolution=min(float(support_spacing),float(settings.chord_tolerance),float(settings.position_tolerance))
+    return depth<12 and length*.5>=max(PATH_POSITION_EPSILON,resolution*.25)

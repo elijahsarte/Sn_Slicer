@@ -34,7 +34,7 @@ def main(argv=None):
     parser.set_defaults(slice_on_open=None)
     parser.add_argument("--demo", choices=["cube", "cylinder", "mushroom", "hook"])
     parser.add_argument("--machine", help="Machine profile JSON (overrides the saved active machine)")
-    parser.add_argument("--settings", help="Slicing settings JSON")
+    parser.add_argument("--settings", help="Slicing settings JSON (overrides the last settings saved in the GUI)")
     parser.add_argument("--output", help="Output .snjob or mapped .gcode")
     parser.add_argument("--resume-from", help="Headless: resume from a .snlog or .snreplay")
     parser.add_argument('--restart-from-replay',help='Headless: start a new run from a saved replay, with --through-instruction N')
@@ -84,7 +84,7 @@ def main(argv=None):
     from .config import Settings, default_machine, load_machine
     from .crash import install_crash_handler
     from .export import save_replay
-    from .geometry import Document, allowed_path, demo_mesh, load_document
+    from .geometry import Document, allowed_path, load_document
     from .machine_profile import load_active_machine
     from .planner import Planner
 
@@ -97,7 +97,19 @@ def main(argv=None):
             parser.error(f"Could not load machine profile: {exc}")
         if machine is None:
             machine = default_machine()
-    settings = Settings.model_validate_json(allowed_path(args.settings).read_text(encoding="utf-8")) if args.settings else Settings()
+    if args.settings:
+        try:
+            settings = Settings.model_validate_json(allowed_path(args.settings).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            parser.error(f"Could not load slicing settings: {exc}")
+    else:
+        from .preferences import load_user_settings
+
+        try:
+            settings = load_user_settings()
+        except (OSError, TypeError, ValueError) as exc:
+            print(f"Could not load saved GUI slicing settings. Using default settings. {exc}", file=sys.stderr)
+            settings = Settings()
     if args.parallel is not None: settings.parallel_slicing = args.parallel
     # Terminal termination must leave recovery data even if GUI logging was
     # switched off. It does not change any geometric or machine decision.
@@ -115,7 +127,7 @@ def main(argv=None):
         except Exception as exc:
             parser.error(str(exc))
         machine = saved.machine
-        settings = saved.settings.model_copy(update={"run_directory": settings.run_directory, "output_directory": settings.output_directory})
+        settings = saved.settings.model_copy(update={"run_directory": settings.run_directory, "output_directory": settings.output_directory, "performance_profiling": settings.performance_profiling})
         settings.record_state=True
     if args.override_quality_limit is not None:
         print('[settings] Legacy quality-limit option ignored: posture angles are unrestricted.',flush=True)
@@ -134,7 +146,7 @@ def main(argv=None):
             print(f"[progress] {location.strip()} | {event['message']}",flush=True)
             last_progress=time.monotonic()
     # Chunk-boundary GUI animation suppression must not hide terminal status.
-    audit = Audit(settings, callback=progress,defer_visual_callbacks=False)
+    audit = Audit(settings, callback=progress,defer_visual_callbacks=False, background=True, callback_mode="progress", progress_interval=args.progress_interval)
     document = plan = marker = None
     terminal_status='failed'
     outcome_detail = ""
@@ -142,6 +154,7 @@ def main(argv=None):
         if saved is not None:
             document = saved.document
         elif args.demo:
+            from .examples import demo_mesh
             mesh = demo_mesh(args.demo)
             document = Document(mesh, f"Example - {args.demo}", hashlib.sha256(mesh.vertices.tobytes()+mesh.faces.tobytes()).hexdigest(), np.zeros(3))
         elif args.model:
@@ -165,11 +178,13 @@ def main(argv=None):
             from .audit import json_value
             chunks = decompose(document.mesh, settings, audit)
             print(json.dumps(json_value(certify_chunks(chunks, document.mesh, settings, audit)), indent=2))
+            audit.close()
             terminal_status='complete'
             return 0
         meshes = resume.component_meshes if resume else None
         plan = Planner(document, machine, settings, audit, meshes).run(selected_chunks,
                                                                        resume=resume, output=args.output)
+        audit.close()
         print(json.dumps(plan.stats, indent=2))
         terminal_status='complete'
         return 0
@@ -185,7 +200,11 @@ def main(argv=None):
         print(f"Error: {exc}\nDiagnostics: {audit.directory}", file=sys.stderr)
         return 1
     finally:
-        audit.close()
+        try:audit.close()
+        except OSError as exc:
+            terminal_status='failed'
+            outcome_detail=outcome_detail or str(exc)
+            print(f'Could not finish writing diagnostics: {exc}',file=sys.stderr)
         if marker is not None:
             marker['status']=terminal_status;write_marker(audit.directory,marker)
         if document is not None and settings.record_replay:

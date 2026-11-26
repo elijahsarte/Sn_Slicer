@@ -39,7 +39,7 @@ class SettingsDialog(ResponsiveDialog):
             "Conventional engine": ["backend", "slicer_executable", "slicer_profile", "external_timeout"],
             "Access and posture": ['interleave_siblings','schedule_lookahead_layers','schedule_pose_samples',
                 'schedule_clearance_mm','schedule_choice_seconds'],
-            "Diagnostics": ["gpu_mode", "allow_fatal_configurations", "visual_enabled", "visual_segment_limit", "run_directory", "output_directory", "record_replay", "record_state", "state_solver_iterations", "log_steps", "text_log_detail", "instruction_math", "log_math", "log_solver_iterations", "log_level"],
+            "Diagnostics": ["gpu_mode", "allow_fatal_configurations", "visual_enabled", "visual_segment_limit", "run_directory", "output_directory", "record_replay", "record_state", "state_solver_iterations", "log_steps", "text_log_detail", "instruction_math", "log_math", "log_solver_iterations", "log_level", "performance_profiling", "background_logging"],
         }
         enums = {"intent": ["auto", "curved", "faceted"], "backend": ["builtin", "prusa", "cura"], "log_level": ["DEBUG", "INFO", "WARNING", "ERROR"], "text_log_detail": ["summary", "full"], "gpu_mode": ["auto", "off"]}
         for title, names in groups.items():
@@ -71,6 +71,12 @@ class SettingsDialog(ResponsiveDialog):
                 widget.setToolTip(name.replace("_", " "))
                 self.widgets[name] = widget
                 label = "List calculations for each instruction" if name == "instruction_math" else name.replace("_", " ").capitalize()
+                if name == "performance_profiling":
+                    label = "Production performance profiling (recommended)"
+                    widget.setToolTip("Save aggregated timing in performance.json independently of session.snlog. Disable only to measure uninstrumented execution. Applies to the next run.")
+                if name == "background_logging":
+                    label = "Background journal writer (recommended)"
+                    widget.setToolTip("Write logs in a bounded, low-priority thread inside Sn Slicer. Disable only to troubleshoot storage or background writer startup. Applies to the next run; abrupt termination can lose queued records.")
                 if name == "gpu_mode":
                     label = "Large-grid CUDA acceleration"
                     widget.setToolTip("auto: try CuPy/CUDA when the operation is large and VRAM suffices; fall back to CPU safely. off: do not use CUDA. Both 3D viewports use VTK/OpenGL whenever your GPU driver supports it.")
@@ -91,7 +97,14 @@ class SettingsDialog(ResponsiveDialog):
                     widget.setToolTip('Maximum straight infill/skin span between two existing material anchors, in mm. Set to zero to require contact beneath every sample. Walls always require underlying material.')
                 if name == 'support_spacing':
                     widget.setToolTip('Spacing of proposed support columns in mm. Proposals use the original bed orientation and require re-slicing with the object.')
-                form.addRow(label, widget)
+                if name in ("performance_profiling","background_logging"):
+                    if name=="performance_profiling":
+                        expert=W.QToolButton();expert.setText("Expert diagnostics…");expert.setCheckable(True);form.addRow(expert)
+                    row=W.QWidget(); advanced=W.QHBoxLayout(row);advanced.setContentsMargins(0,0,0,0)
+                    advanced.addWidget(widget);advanced.addWidget(W.QLabel(label));advanced.addStretch()
+                    row.hide();expert.toggled.connect(row.setVisible);form.addRow(row)
+                else:
+                    form.addRow(label, widget)
             if title == "Deposition":
                 note = W.QLabel("Smoothing keeps coherent curved boundaries rotary and consolidates short mode fragments. It changes strategy, not the mesh. Smoothing length is in mm. Explicit design-intent regions always take precedence.")
                 note.hide()

@@ -1,10 +1,8 @@
 """Disk-backed GUI event history and a virtual table with a bounded cache."""
 from __future__ import annotations
 
-import json
 import re
 import queue
-import tempfile
 import threading
 from pathlib import Path
 from array import array
@@ -13,6 +11,7 @@ from collections import OrderedDict
 from PySide6 import QtCore, QtGui
 import numpy as np
 from .instruction_blocks import interpolated_motion
+from .event_io import BufferedEventFile
 from .replay_view import OVERLAY_STAGES, ReplayView
 
 
@@ -69,7 +68,8 @@ class EventSpool:
             if any(part.casefold() == "old" for part in directory.parts):
                 raise ValueError("The Old directory is excluded from this application")
             directory.mkdir(parents=True, exist_ok=True)
-        self.file = tempfile.TemporaryFile(mode="w+b", buffering=0, dir=directory)
+        self._storage = BufferedEventFile(directory)
+        self.file = self._storage.file
         self.offsets, self.lengths, self.times = array("Q"), array("Q"), array("d")
         self.lock = threading.RLock()
         self.cursor = 0
@@ -86,12 +86,9 @@ class EventSpool:
         from .instruction_blocks import deferred
         if deferred(event) or (event["level"] == "DEBUG" and not event.get("visual")):
             return
-        payload = json.dumps(event, separators=(",", ":"), allow_nan=False).encode()+b"\n"
         with self.lock:
-            offset = self.file.seek(0, 2)
-            if self.file.write(payload) != len(payload):
-                raise OSError("Incomplete display-history write; storage may be full")
-            self.offsets.append(offset); self.lengths.append(len(payload)); self.times.append(event["elapsed"])
+            offset,length=self._storage.append(event)
+            self.offsets.append(offset); self.lengths.append(length); self.times.append(event["elapsed"])
             position = len(self.offsets)-1
             self.replay_view.event(position, event)
             return position
@@ -104,7 +101,7 @@ class EventSpool:
             if not 0 <= index < len(self): raise IndexError(index)
             if index in self.cache:
                 self.cache.move_to_end(index); return self.cache[index]
-            self.file.seek(self.offsets[index]); event = json.loads(self.file.read(self.lengths[index]))
+            event = self._storage.read(self.offsets[index],self.lengths[index])
             self.cache[index] = event
             while len(self.cache) > 24: self.cache.popitem(last=False)
             return event
@@ -118,7 +115,7 @@ class EventSpool:
     def close(self):
         with self.lock:
             if not self.closed:
-                self.file.close(); self.cache.clear()
+                self._storage.close(); self.cache.clear()
                 self.offsets = array("Q"); self.lengths = array("Q"); self.times = array("d"); self.closed = True
                 self.replay_view = ReplayView()
 

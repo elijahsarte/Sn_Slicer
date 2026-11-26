@@ -5,6 +5,8 @@ does not execute notebook cells, use notebook globals, or load notebook pickle.
 """
 from __future__ import annotations
 
+from .performance import timed
+
 import itertools
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -17,7 +19,7 @@ from scipy.sparse.linalg import lsqr, spsolve
 from scipy.spatial.transform import Rotation
 
 from .audit import PlanningError
-from .math3d import PATH_POSITION_EPSILON, unit, build_alignment_vectors
+from .math3d import PATH_POSITION_EPSILON, unit, build_alignment_vectors, transform_points
 from .notebook_math import barycentric_coordinates
 
 
@@ -28,6 +30,68 @@ class MappedPath:
     volume_scales: np.ndarray
     source_points: np.ndarray
     thickness_scales: np.ndarray | None = None
+
+
+class _TetrahedralBoundary:
+    """Reuse native tetrahedral boundary incidence across field proposals."""
+
+    def __init__(self, grid):
+        self.grid = grid
+        self.remap = None
+
+    def mesh(self, points):
+        if self.remap is None:
+            import pyvista as pv
+
+            candidate = pv.UnstructuredGrid(self.grid.cells, self.grid.celltypes, points)
+            surface = candidate.extract_surface(algorithm="dataset_surface").triangulate()
+            faces = np.asarray(surface.faces).reshape(-1, 4)[:, 1:]
+            positions = np.asarray(surface.points)
+            ids = surface.point_data.get("vtkOriginalPointIds")
+            if (ids is not None and len(ids) == len(positions) and np.issubdtype(ids.dtype, np.integer)
+                    and len(ids) and ids.min() >= 0 and ids.max() < len(points)
+                    and np.array_equal(points[ids].astype(positions.dtype, copy=False), positions)):
+                # The native surface of this linear tetrahedral grid depends
+                # on cell incidence and local face order. Every later proposal
+                # changes only the coordinates of these same source vertices.
+                self.remap = np.array(ids), faces.copy(), positions.dtype
+        else:
+            ids, faces, dtype = self.remap
+            positions = points[ids].astype(dtype, copy=False)
+            faces = faces.copy()
+        mesh = trimesh.Trimesh(positions, faces)
+        if mesh.volume < 0:
+            mesh.invert()
+        return mesh
+
+
+class _CellWindow:
+    """Reuse a small conservative inverse-cell query across nearby samples."""
+
+    def __init__(self, tree, lower, upper, half_width):
+        self.tree = tree
+        self.lower, self.upper = lower, upper
+        self.half_width = half_width
+        self.window_lower = self.window_upper = None
+        self.ids = None
+
+    def candidates(self, point, query_lower, query_upper):
+        if (self.window_lower is None or (query_lower < self.window_lower).any()
+                or (query_upper > self.window_upper).any()):
+            self.window_lower = np.nextafter(point-self.half_width, -np.inf)
+            self.window_upper = np.nextafter(point+self.half_width, np.inf)
+            # Roundoff at very large coordinates can swallow the whole width.
+            self.window_lower = np.minimum(self.window_lower, query_lower)
+            self.window_upper = np.maximum(self.window_upper, query_upper)
+            intersection = self.tree.intersection(tuple(self.window_lower)+tuple(self.window_upper))
+            ids = np.fromiter(itertools.islice(intersection, 97), dtype=int)
+            self.ids = ids if len(ids) <= 96 else None
+            if self.ids is not None:
+                self.window_cells_lower, self.window_cells_upper = self.lower[ids], self.upper[ids]
+        if self.ids is None:
+            return None
+        overlaps = ((self.window_cells_lower <= query_upper) & (self.window_cells_upper >= query_lower)).all(axis=1)
+        return self.ids[overlaps]
 
 
 def _compact_inverse_roundoff(output,source,resolve,h,audit):
@@ -102,6 +166,7 @@ class IdentityField:
         self.mesh = mesh
         self.active = False
 
+    @timed('field.map_path')
     def map_path(self, points, settings, audit, thickness=None):
         points = np.asarray(points)
         return MappedPath(points, np.tile([0., 0, 1], (len(points), 1)), np.ones(len(points)), points)
@@ -109,108 +174,176 @@ class IdentityField:
 
 class RotationField:
     def __init__(self, mesh, settings, audit, support_points=None, substrate=None, radial=False, fixed_region=None,
-                 *,_contact_mode='auto',_meshing_remaining=None):
+                 *,_contact_mode='auto',_meshing_remaining=None,_domain_cache=None,_chart_to_source=None,
+                 _defer_large_repairs=False):
         # Original library-search recovery, not extracted from the notebook.
         # Exact proper coordinate permutations change TetGen's tessellation,
         # then are undone before every field/support/physical calculation.
         if _contact_mode not in ('auto','preserve'):raise ValueError('Unknown attachment coordinate proposal')
         self._contact_mode=_contact_mode
-        remaining=[settings.field_meshing_time_limit] if _meshing_remaining is None else _meshing_remaining
+        self._defer_large_repairs = _defer_large_repairs
+        self._has_deferred_repairs = False
+        from .meshing import MeshingAllowance
+        remaining=MeshingAllowance(settings.field_meshing_time_limit) if _meshing_remaining is None else _meshing_remaining
         failures=[]
         recoverable={'FIELD_DOMAIN_CONDITIONING','FIELD_FOLD','FIELD_NORMAL_CHART',
-                     'FIELD_SUBSTRATE_ORDER','FIELD_SUBSTRATE_CHART','FIELD_CELL_NORMAL'}
+                     'FIELD_SUBSTRATE_ORDER','FIELD_SUBSTRATE_CHART','FIELD_CELL_NORMAL','OPEN_CONTOUR'}
+        if _domain_cache is not None and _contact_mode == 'auto':
+            recoverable.add('FIELD_DOMAIN_RECOVERY')
+        last_error = None
+        native_timeout = None
+        cell_limit = None
         for permutation in ((0,1,2),(1,2,0),(2,0,1)):
+            if _domain_cache and remaining[0]<=0. and permutation not in _domain_cache:
+                native_timeout = native_timeout or PlanningError(
+                    'FIELD_MESHER_TIME_LIMIT', 'Cumulative native meshing allowance exhausted',
+                    seconds=settings.field_meshing_time_limit, phase='geometry_preparation',
+                    machine_printability='undetermined')
+                failures.append({'permutation':permutation,'code':native_timeout.code})
+                continue
             try:
-                self._initialize(mesh,settings,audit,support_points,substrate,radial,fixed_region,
-                                 permutation,remaining)
+                # Retain the original no-cache call contract for independent
+                # callers and old regression fixtures.
+                if _domain_cache is None:
+                    self._initialize(mesh,settings,audit,support_points,substrate,radial,fixed_region,
+                                     permutation,remaining)
+                else:
+                    self._initialize(mesh,settings,audit,support_points,substrate,radial,fixed_region,
+                                     permutation,remaining,_domain_cache,_chart_to_source)
                 return
             except PlanningError as exc:
-                if exc.code not in recoverable:raise
+                if self._has_deferred_repairs:
+                    exc.details.update(deferred_large_repairs=True)
+                if exc.code == 'FIELD_MESHER_TIME_LIMIT' and _domain_cache:
+                    native_timeout = exc
+                    failures.append({'permutation':permutation,'code':exc.code})
+                    audit.checkpoint()
+                    continue
+                if exc.code == 'FIELD_CELL_LIMIT' and _domain_cache is not None and substrate is not None:
+                    cell_limit = exc
+                elif exc.code in recoverable:
+                    last_error = exc
+                else:
+                    raise
                 failures.append({'permutation':permutation,'code':exc.code})
                 if permutation==(2,0,1):
-                    exc.details['mesh_variants']=failures
-                    raise
+                    break
                 audit.checkpoint()
                 audit.emit('field_mesh_variant','Trying an alternative library tessellation on the identical boundary',
                            level='WARNING',data={'rejected':failures[-1],
                            'native_meshing_seconds_remaining':remaining[0],'boundary_changed':False,
                            'machine_axes_changed':False})
+        error = native_timeout or cell_limit or last_error
+        error.details['mesh_variants'] = failures
+        if self._has_deferred_repairs:
+            error.details['deferred_large_repairs'] = True
+        raise error
 
+    @timed('field.initialize')
     def _initialize(self, mesh, settings, audit, support_points, substrate, radial, fixed_region,
-                    mesh_permutation, meshing_remaining):
+                    mesh_permutation, meshing_remaining, domain_cache=None, chart_to_source=None):
         import pyvista as pv
         from .meshing import tetrahedralize_variant
         self.active = True
         self.settings, self.audit = settings, audit
         self._point_cache = OrderedDict() if settings.instruction_shortcut_version >= 5 else None
-        # Boolean boundaries can contain coincident vertices differing only in
-        # floating-point roundoff. Weld at a sub-micrometre numerical tolerance
-        # before TetGen; keep the source mesh unchanged and reject any loss of
-        # watertightness/volume. This is not design-intent smoothing.
-        domain = mesh.copy()
-        domain.merge_vertices(digits_vertex=8)
-        domain.update_faces(domain.unique_faces())
-        domain.update_faces(domain.nondegenerate_faces(height=1e-9))
-        domain.remove_unreferenced_vertices()
-        if domain.is_volume and abs(domain.volume-mesh.volume) <= max(1e-7, abs(mesh.volume)*1e-9):
-            audit.emit("field_domain", "Conditioned coincident boundary vertices for tetrahedralization", data={"vertices_before": len(mesh.vertices), "vertices_after": len(domain.vertices), "weld_decimal_places": 8, "volume_change": domain.volume-mesh.volume})
-            mesh = domain
-        if settings.instruction_shortcut_version >= 6:
-            from .boundary_weld import weld_boundary
-            mesh,weld=weld_boundary(mesh,min(1e-6,settings.chord_tolerance*1e-3))
-            if weld is not None:
-                audit.emit('field_domain','Conditioned subnanometre boundary edges' if weld['accepted'] else
-                           'Retained boundary after declining a numerical weld',data=weld)
-            # New numerical conditioning, not a notebook extraction. Retain
-            # source coordinates and topology; remove nanometre-scale facets
-            # before they create effectively flat TetGen cells.
-            from scipy.spatial import cKDTree
-            from .solid_boolean import simplify_boundary
-            tolerance=min(1e-6,settings.chord_tolerance*1e-3)
-            conditioned=simplify_boundary(mesh,tolerance)
-            moved=float(cKDTree(mesh.vertices).query(conditioned.vertices)[0].max()) if len(conditioned.vertices) else float('inf')
-            if (len(conditioned.faces)<len(mesh.faces) and conditioned.is_volume
-                    and conditioned.euler_number==mesh.euler_number and moved<=1e-12
-                    and abs(conditioned.volume-mesh.volume)<=max(1e-6,abs(mesh.volume)*1e-9)
-                    and len(conditioned.split())==len(mesh.split())):
-                audit.emit('field_domain','Removed numerical boundary slivers within a certified nanometre bound',
-                           data={'maximum_surface_change_mm':tolerance,'retained_vertex_movement_mm':moved,
-                                 'faces_before':len(mesh.faces),'faces_after':len(conditioned.faces),
-                                 'volume_change':conditioned.volume-mesh.volume})
-                mesh=conditioned
-        # ADAPTED from main.ipynb cell 2, lines 23-31 (TetGen conversion).
-        audit.emit("tetrahedralize", "Creating a volumetric domain for the rotation field")
-        try:
-            self.original,self.cells=tetrahedralize_variant(mesh,settings,audit,mesh_permutation,meshing_remaining)
-        except PlanningError:
-            # Resource/cancellation/child-exit diagnostics are already precise;
-            # PlanningError inherits RuntimeError and must not be reclassified.
-            raise
-        except RuntimeError as exc:
-            if "self-intersection" not in str(exc):
-                raise PlanningError("FIELD_TETRAHEDRALIZATION", "Tetrahedral meshing failed", cause=str(exc)) from exc
-            # Manifold cuts can leave almost coincident boundary edges that
-            # TetGen calls intersecting. Retry a bounded geometric cleanup,
-            # never a coarse decimation or a silent replacement of the model.
-            from .solid_boolean import simplify_boundary
-            tolerance = min(1e-6, settings.chord_tolerance*1e-3)
-            conditioned = simplify_boundary(mesh, tolerance)
-            if not conditioned.is_volume or abs(conditioned.volume-mesh.volume) > max(1e-6, mesh.area*tolerance):
-                raise PlanningError("FIELD_DOMAIN_INTERSECTION", "The chunk boundary cannot be tetrahedralized without exceeding numerical cleanup tolerance", cause=str(exc), tolerance=tolerance) from exc
-            audit.emit("field_domain", "Retrying intersecting numerical boundary edges with bounded simplification", level="WARNING", data={"maximum_surface_change_mm": tolerance, "faces_before": len(mesh.faces), "faces_after": len(conditioned.faces), "volume_change": conditioned.volume-mesh.volume})
-            mesh = conditioned
+        # Rigid chart changes preserve cell incidence, orientation, volume and
+        # singular values mathematically. Reuse the previously validated
+        # conditioned boundary and tetrahedra, NOT a prior deformation or field.
+        # Recheck floating-point rank in this frame; a rejected reuse returns
+        # to the normal mesher. Cache is scoped to one immutable source chunk.
+        reused = False
+        reused_faces = None
+        to_source = np.eye(4) if chart_to_source is None else chart_to_source
+        if domain_cache is not None and mesh_permutation in domain_cache:
+            source_mesh, source_points, source_cells, nearest_faces = domain_cache[mesh_permutation]
+            inverse = np.linalg.inv(to_source)
+            points = transform_points(inverse, source_points)
+            edges = points[source_cells[:,1:]]-points[source_cells[:,0,None]]
+            singular = np.linalg.svd(edges,compute_uv=False)
+            if (np.isfinite(singular).all() and np.all(singular[:,-1]>3*np.finfo(float).eps*singular[:,0])):
+                mesh = source_mesh.copy(); mesh.apply_transform(inverse)
+                self.original,self.cells = points,source_cells.copy()
+                reused = True
+                reused_faces = nearest_faces
+                audit.emit('field_domain_reuse','Reused a validated tetrahedral domain in a different rigid chart',
+                           data={'cells':len(self.cells),'variant':mesh_permutation,'field_recomputed':True})
+        if not reused:
+            if meshing_remaining[0]<=0.:
+                raise PlanningError('FIELD_MESHER_TIME_LIMIT', 'Cumulative native meshing allowance exhausted',
+                                    seconds=settings.field_meshing_time_limit, phase='geometry_preparation',
+                                    machine_printability='undetermined')
+            # Boolean boundaries can contain coincident vertices differing only in
+            # floating-point roundoff. Weld at a sub-micrometre numerical tolerance
+            # before TetGen; keep the source mesh unchanged and reject any loss of
+            # watertightness/volume. This is not design-intent smoothing.
+            domain = mesh.copy()
+            domain.merge_vertices(digits_vertex=8)
+            domain.update_faces(domain.unique_faces())
+            domain.update_faces(domain.nondegenerate_faces(height=1e-9))
+            domain.remove_unreferenced_vertices()
+            if domain.is_volume and abs(domain.volume-mesh.volume) <= max(1e-7, abs(mesh.volume)*1e-9):
+                audit.emit("field_domain", "Conditioned coincident boundary vertices for tetrahedralization", data={"vertices_before": len(mesh.vertices), "vertices_after": len(domain.vertices), "weld_decimal_places": 8, "volume_change": domain.volume-mesh.volume})
+                mesh = domain
+            if settings.instruction_shortcut_version >= 6:
+                from .boundary_weld import weld_boundary
+                mesh,weld=weld_boundary(mesh,min(1e-6,settings.chord_tolerance*1e-3))
+                if weld is not None:
+                    audit.emit('field_domain','Conditioned subnanometre boundary edges' if weld['accepted'] else
+                               'Retained boundary after declining a numerical weld',data=weld)
+                # New numerical conditioning, not a notebook extraction. Retain
+                # source coordinates and topology; remove nanometre-scale facets
+                # before they create effectively flat TetGen cells.
+                from scipy.spatial import cKDTree
+                from .solid_boolean import simplify_boundary
+                tolerance=min(1e-6,settings.chord_tolerance*1e-3)
+                conditioned=simplify_boundary(mesh,tolerance)
+                moved=float(cKDTree(mesh.vertices).query(conditioned.vertices)[0].max()) if len(conditioned.vertices) else float('inf')
+                if (len(conditioned.faces)<len(mesh.faces) and conditioned.is_volume
+                        and conditioned.euler_number==mesh.euler_number and moved<=1e-12
+                        and abs(conditioned.volume-mesh.volume)<=max(1e-6,abs(mesh.volume)*1e-9)
+                        and len(conditioned.split())==len(mesh.split())):
+                    audit.emit('field_domain','Removed numerical boundary slivers within a certified nanometre bound',
+                               data={'maximum_surface_change_mm':tolerance,'retained_vertex_movement_mm':moved,
+                                     'faces_before':len(mesh.faces),'faces_after':len(conditioned.faces),
+                                     'volume_change':conditioned.volume-mesh.volume})
+                    mesh=conditioned
+            # ADAPTED from main.ipynb cell 2, lines 23-31 (TetGen conversion).
+            audit.emit("tetrahedralize", "Creating a volumetric domain for the rotation field")
             try:
                 self.original,self.cells=tetrahedralize_variant(mesh,settings,audit,mesh_permutation,meshing_remaining)
             except PlanningError:
+                # Resource/cancellation/child-exit diagnostics are already precise;
+                # PlanningError inherits RuntimeError and must not be reclassified.
                 raise
-            except RuntimeError as retry:
-                raise PlanningError("FIELD_DOMAIN_INTERSECTION", "The chunk boundary still intersects after bounded numerical cleanup; no printer program was produced", cause=str(retry), tolerance=tolerance) from retry
+            except RuntimeError as exc:
+                if "self-intersection" not in str(exc):
+                    raise PlanningError("FIELD_TETRAHEDRALIZATION", "Tetrahedral meshing failed", cause=str(exc)) from exc
+                # Manifold cuts can leave almost coincident boundary edges that
+                # TetGen calls intersecting. Retry a bounded geometric cleanup,
+                # never a coarse decimation or a silent replacement of the model.
+                from .solid_boolean import simplify_boundary
+                tolerance = min(1e-6, settings.chord_tolerance*1e-3)
+                conditioned = simplify_boundary(mesh, tolerance)
+                if not conditioned.is_volume or abs(conditioned.volume-mesh.volume) > max(1e-6, mesh.area*tolerance):
+                    raise PlanningError("FIELD_DOMAIN_INTERSECTION", "The chunk boundary cannot be tetrahedralized without exceeding numerical cleanup tolerance", cause=str(exc), tolerance=tolerance) from exc
+                audit.emit("field_domain", "Retrying intersecting numerical boundary edges with bounded simplification", level="WARNING", data={"maximum_surface_change_mm": tolerance, "faces_before": len(mesh.faces), "faces_after": len(conditioned.faces), "volume_change": conditioned.volume-mesh.volume})
+                mesh = conditioned
+                try:
+                    self.original,self.cells=tetrahedralize_variant(mesh,settings,audit,mesh_permutation,meshing_remaining)
+                except PlanningError:
+                    raise
+                except RuntimeError as retry:
+                    raise PlanningError("FIELD_DOMAIN_INTERSECTION", "The chunk boundary still intersects after bounded numerical cleanup; no printer program was produced", cause=str(retry), tolerance=tolerance) from retry
         if (self.original.ndim!=2 or self.original.shape[1]!=3 or not np.isfinite(self.original).all()
                 or self.cells.ndim!=2 or self.cells.shape[1]!=4 or not len(self.cells)
                 or not np.issubdtype(self.cells.dtype,np.integer) or self.cells.min()<0 or self.cells.max()>=len(self.original)):
             raise PlanningError("FIELD_TETRAHEDRALIZATION", "Tetrahedral meshing returned an empty or nonfinite domain")
         if len(self.cells) > settings.field_max_cells:
             raise PlanningError("FIELD_CELL_LIMIT", "Tetrahedral domain exceeds the configured cell limit", count=len(self.cells), limit=settings.field_max_cells)
+        if domain_cache is not None and not reused:
+            source_mesh=mesh.copy();source_mesh.apply_transform(to_source)
+            domain_cache[mesh_permutation]=(source_mesh,transform_points(to_source,self.original),self.cells.copy(),None)
         grid=pv.UnstructuredGrid(np.c_[np.full(len(self.cells),4),self.cells].ravel(),
                                  np.full(len(self.cells),int(pv.CellType.TETRA),dtype=np.uint8),self.original)
         audit.checkpoint()
@@ -285,35 +418,64 @@ class RotationField:
         # ADAPTED from main.ipynb cell 3, lines 20-118: shortest paths from
         # supporting cells determine a build-direction field. The original
         # scalar radial gradient is generalized to a 3D direction per cell.
-        distance, paths = nx.multi_source_dijkstra(graph, set(seeds))
+        notebook_field = radial or support_points is None or not len(support_points)
+        predecessor = None
+        if notebook_field:
+            distance, paths = nx.multi_source_dijkstra(graph, set(seeds))
+        else:
+            from .field_operators import preferred_ancestors, support_predecessors
+            distance, predecessor = support_predecessors(graph, set(seeds))
         if len(distance) != len(self.cells):
             raise PlanningError("DISCONNECTED_FIELD", "Some tetrahedra cannot reach the chunk's supporting surface")
         # Exact independent nearest-point queries in bounded point batches.
         # Trimesh's point/triangle expansion must not grow with every cell.
-        near_faces=np.empty(len(centers),dtype=np.int64)
-        for start in range(0,len(centers),16):
-            audit.checkpoint()
-            _,_,near_faces[start:start+16]=trimesh.proximity.closest_point(mesh,centers[start:start+16])
+        if reused_faces is None:
+            near_faces=np.empty(len(centers),dtype=np.int64)
+            for start in range(0,len(centers),16):
+                audit.checkpoint()
+                _,_,near_faces[start:start+16]=trimesh.proximity.closest_point(mesh,centers[start:start+16])
+            if domain_cache is not None:
+                entry = domain_cache[mesh_permutation]
+                domain_cache[mesh_permutation] = (*entry[:3], near_faces)
+        else:
+            # A proper rigid transform preserves the closest-face distance
+            # and face order. Use the face's normal in the new chart.
+            near_faces = reused_faces
+            audit.emit('field_nearest_faces_reused', 'Reused nearest boundary faces in a rigid chart',
+                       level='DEBUG', data={'cells':len(centers), 'variant':mesh_permutation})
         normals = mesh.face_normals[near_faces]
         overhang = normals[:, 2] < -np.sin(np.deg2rad(settings.max_overhang))
         target = np.zeros((len(self.cells), 3))
         weights = np.full(len(self.cells), 0.05)
         reentrant = support_points is not None and len(support_points) > 0 and zmin < np.min(np.asarray(support_points)[:, 2])-settings.chord_tolerance
         for i in range(len(self.cells)):
-            path = paths[i]
-            if (overhang[i] or reentrant) and len(path) > 1:
+            if not (overhang[i] or reentrant):
+                continue
+            if predecessor is None:
+                path = paths[i]
+                if len(path) <= 1:
+                    continue
                 preferred = max(0, len(path)-4)
                 ancestors = path[preferred:-1] + path[:preferred][::-1]
-                for ancestor in ancestors:
-                    displacement = centers[i]-centers[ancestor]
-                    if np.linalg.norm(displacement) >= PATH_POSITION_EPSILON:
-                        break
-                else:
-                    raise PlanningError("FIELD_SUPPORT_DIRECTION", "Supporting cells do not define a resolved direction", cell=i, support_path=path)
-                direction = unit(displacement)
-                target[i] = build_alignment_vectors(direction,settings.field_angle)
-                if np.linalg.norm(target[i])>1e-8:
-                    weights[i] = 10 if reentrant else 1
+            else:
+                if predecessor[i] < 0:
+                    continue
+                ancestors = preferred_ancestors(predecessor, i)
+            for ancestor in ancestors:
+                displacement = centers[i]-centers[ancestor]
+                if np.linalg.norm(displacement) >= PATH_POSITION_EPSILON:
+                    break
+            else:
+                if predecessor is not None:
+                    path = [i]
+                    while predecessor[path[-1]] >= 0:
+                        path.append(int(predecessor[path[-1]]))
+                    path.reverse()
+                raise PlanningError("FIELD_SUPPORT_DIRECTION", "Supporting cells do not define a resolved direction", cell=i, support_path=path)
+            direction = unit(displacement)
+            target[i] = build_alignment_vectors(direction,settings.field_angle)
+            if np.linalg.norm(target[i])>1e-8:
+                weights[i] = 10 if reentrant else 1
         weights[seeds] = 100
         target[seeds] = 0
         # ADAPTED from main.ipynb cell 4, lines 111-216, optimize_rotations.
@@ -322,12 +484,16 @@ class RotationField:
         from .field_operators import graph_laplacian,centered_cells
         laplacian = graph_laplacian(pairs,len(self.cells))
         lhs = diags(weights)+settings.field_smoothing*laplacian
-        if radial or support_points is None or not len(support_points):
+        if notebook_field:
             from .notebook_field import rotation_vectors as notebook_rotations
             rotation_vectors = notebook_rotations(self.original, self.cells, centers, pairs, paths, distance, seeds, settings, audit)
             objective = "main.ipynb radial field; squared residuals and steep-overhang compensation"
         else:
-            rotation_vectors = np.column_stack([spsolve(lhs, weights*target[:, d]) for d in range(3)])
+            # The same sparse smoothing operator applies to all three
+            # rotation coordinates (main.ipynb cell 4, lines 111-216).
+            rotation_vectors = (spsolve(lhs.tocsc(), weights[:, None]*target)
+                                if self._contact_mode == 'preserve' else
+                                np.column_stack([spsolve(lhs, weights*target[:, d]) for d in range(3)]))
             if settings.instruction_shortcut_version >= 5:
                 rotation_vectors *= settings.field_multiplier
                 magnitudes = np.linalg.norm(rotation_vectors, axis=1)
@@ -357,6 +523,13 @@ class RotationField:
             # Its original curvature returns through the inverse field map.
             fixed_positions[:, 2] = 0
             audit.emit("substrate", "Flattening the curved attachment in the slicing domain", math={"original_contact": self.original[fixed], "flattened_contact": fixed_positions})
+        free_operator = a[:, free]
+        fixed_displacement = a[:, fixed] @ (fixed_positions-self.original[fixed])
+        direct_compatibility = None
+        direct_chart = self._contact_mode == 'preserve'
+        if direct_chart:
+            from .field_operators import DirectLeastSquares
+            direct_compatibility = DirectLeastSquares(free_operator)
         centered = self.original[self.cells]-centers[:, None, :]
         # Keep a reproducible domain even when no candidate can be accepted.
         audit.set_state("field_domain", {"original": self.original, "cells": self.cells,
@@ -364,7 +537,8 @@ class RotationField:
                         "rotation_vectors": rotation_vectors})
         audit.emit("field_domain_check", "Preparing geometry candidates; machine reachability has not been tested",
                    data={"phase": "geometry_preparation", "kinematics_evaluated": False,
-                         "cells": len(self.cells), "fixed_vertices": len(fixed)})
+                         "cells": len(self.cells), "fixed_vertices": len(fixed), "free_vertices": len(free),
+                         "direct_compatibility": direct_compatibility.status if direct_compatibility is not None else None})
         from .chunks import _support_transition
         from .deformation import GradientDeformation, untangle_local
         gradient_solver = None
@@ -372,15 +546,22 @@ class RotationField:
         accepted = False
         nonfolding = False
         selected_method = None
+        layer_domain = None
+        tilt_candidates = []
+        boundary = _TetrahedralBoundary(grid)
+        accepted_forward_normals = None
         support_minimum = float(fixed_positions[:, 2].min()) if support_points is not None and len(support_points) else zmin
+        minimum_build_z = support_minimum-settings.chord_tolerance
+        repair_movement_limit = max(settings.chord_tolerance, min(.5, settings.layer_height))
 
-        def inspect(candidate, method, fraction, solver=None):
-            nonlocal nonfolding
+        @timed('field.inspect_candidate')
+        def inspect(candidate, method, fraction, solver=None, *, allow_tilt=False):
+            nonlocal nonfolding, layer_domain, accepted_forward_normals
             edges = np.transpose(candidate[self.cells[:, 1:]]-candidate[self.cells[:, 0, None]], (0, 2, 1))
             ratios = np.linalg.det(edges)/old_det
             finite = bool(np.isfinite(candidate).all() and np.isfinite(ratios).all())
             valid = finite and bool(np.all(ratios > 0.05))
-            above = finite and float(candidate[:, 2].min()) >= support_minimum-settings.chord_tolerance
+            above = finite and float(candidate[:, 2].min()) >= minimum_build_z
             record = {"method": method, "strength": fraction, "finite": finite,
                       "minimum_volume_ratio": float(ratios.min()), "folded_or_collapsed_cells": int(np.count_nonzero(ratios <= 0.05)),
                       "worst_cells": np.argsort(ratios)[:8], "minimum_z": float(candidate[:, 2].min()),
@@ -391,7 +572,8 @@ class RotationField:
             if valid and above:
                 nonfolding = True
                 if settings.instruction_shortcut_version>=5:
-                    jacobians=old_edges@np.linalg.inv(edges)
+                    cell_inverse = np.linalg.inv(edges)
+                    jacobians=old_edges@cell_inverse
                     gradients=np.linalg.solve(jacobians.transpose(0,2,1),np.broadcast_to([[[0.],[0.],[1.]]],(len(self.cells),3,1)))[...,0]
                     normals=unit(gradients)
                     from .field_normals import coherent_vertex_normals
@@ -403,19 +585,43 @@ class RotationField:
                     record['normal_smoothing']=normal_statistics
                 record['layer_order_evaluated']=normal_coherent
                 if normal_coherent:
-                    grid_candidate = pv.UnstructuredGrid(grid.cells, grid.celltypes, candidate)
-                    surface = grid_candidate.extract_surface(algorithm="dataset_surface").triangulate()
-                    surface_mesh = trimesh.Trimesh(surface.points, surface.faces.reshape(-1, 4)[:, 1:])
-                    if surface_mesh.volume < 0: surface_mesh.invert()
+                    surface_mesh = boundary.mesh(candidate)
                     extra_support = None
+                    support_diagnostics = {}
                     if preserve_contact:
+                        if layer_domain is None:
+                            from .field_spacing import LayerDomain
+                            layer_domain = LayerDomain(self.original, self.cells)
                         from .field_substrate import parent_witness
-                        extra_support = parent_witness(candidate,self.original,self.cells,substrate,settings,audit)
-                    transition = _support_transition(surface_mesh, settings, initial_bed=not curved_support,
-                                                     extra_support=extra_support)
-                    record["supported_order"] = transition is None
-                    record["first_unsupported_height"] = None if transition is None else transition[0]
+                        extra_support = parent_witness(candidate, self.original, self.cells, jacobians,
+                                                       averaged, substrate, settings, audit, support_diagnostics,
+                                                       layer_domain=layer_domain, cell_inverse=cell_inverse,
+                                                       build_gradient=gradients, allow_tilt=allow_tilt)
+                    try:
+                        transition = _support_transition(surface_mesh, settings, initial_bed=not curved_support,
+                                                         extra_support=extra_support, diagnostics=support_diagnostics)
+                        record["supported_order"] = transition is None
+                        record["first_unsupported_height"] = None if transition is None else transition[0]
+                        if transition is not None:
+                            record["unsupported_section"] = support_diagnostics
+                            miss = support_diagnostics.get('first_parent_miss')
+                            if miss and not allow_tilt and settings.instruction_shortcut_version >= 6:
+                                score = (miss['nearest_surface_distance_mm']/max(miss['height_mm'], 1e-12),
+                                         support_diagnostics['excess_area_mm2'])
+                                if len(tilt_candidates) < 3 or score < tilt_candidates[-1][0]:
+                                    tilt_candidates.append((score, candidate.copy(), method, fraction, solver))
+                                    tilt_candidates.sort(key=lambda item:item[0])
+                                    del tilt_candidates[3:]
+                        if allow_tilt:
+                            record['tilted_parent_witnesses'] = support_diagnostics.get('tilted_parent_witnesses', 0)
+                    except PlanningError as exc:
+                        if exc.code != 'OPEN_CONTOUR':
+                            raise
+                        record['layer_order_evaluated'] = False
+                        record['section_error'] = {'code':exc.code,'message':str(exc),'details':exc.details}
             record["accepted"] = bool(valid and above and record["supported_order"] and normal_coherent)
+            if record["accepted"] and settings.instruction_shortcut_version >= 5:
+                accepted_forward_normals = normals, averaged, normal_statistics
             attempts.append(record)
             audit.emit("deformation_candidate", "Accepted field candidate" if record["accepted"] else "Rejected field candidate",
                        level="INFO" if record["accepted"] else "WARNING", data=record,
@@ -426,20 +632,28 @@ class RotationField:
             return record["accepted"], edges, ratios, surface_mesh
 
         def try_geodesic():
-            nonlocal accepted,warped,new_edges,ratios,surface_mesh,fraction,selected_method
-            from .deformation import geodesic_build_candidate
+            nonlocal accepted,warped,new_edges,ratios,surface_mesh,fraction,selected_method,gradient_solver
+            from .deformation import attachment_coordinate, geodesic_build_candidate
+            low = float(fixed_positions[:,2].min())
+            if gradient_solver is None:
+                gradient_solver = GradientDeformation(self.original, self.cells, old_edges, old_det, fixed,
+                                                      fixed_positions, direct=direct_chart)
+            coordinate = attachment_coordinate(self.original, self.cells, fixed, fixed_positions, audit)
             for distance_smoothing in (0.,.01,.1,1.):
                 warped, statistics = geodesic_build_candidate(self.original,self.cells,old_edges,old_det,
-                                                              fixed,fixed_positions,audit,settings.field_angle,distance_smoothing)
+                                                              fixed,fixed_positions,audit,settings.field_angle,distance_smoothing,
+                                                          gradient_solver=gradient_solver, coordinate=coordinate)
                 if warped is None:continue
                 geodesic_base = warped.copy()
                 for coordinate_scale in (1.,1.25,1.5,2.):
                     warped = geodesic_base.copy()
-                    warped[:,2] = fixed_positions[:,2].min()+(warped[:,2]-fixed_positions[:,2].min())*coordinate_scale
+                    warped[:,2] = low+(warped[:,2]-low)*coordinate_scale
                     warped[fixed] = fixed_positions
                     repaired, repair_statistics = untangle_local(self.original,self.cells,old_det,warped,fixed,audit,
-                        max(settings.chord_tolerance,min(.5,settings.layer_height)),
-                        max_bad_cells=128,max_vertices=256,max_affected=12000)
+                        repair_movement_limit, max_bad_cells=128,max_vertices=256,max_affected=12000,
+                        minimum_z=minimum_build_z, defer_large_solve=self._defer_large_repairs)
+                    if repair_statistics.get('reason') == 'deferred_large_repair':
+                        self._has_deferred_repairs = True
                     if repaired is not None:warped = repaired
                     fraction = 1.
                     accepted,new_edges,ratios,surface_mesh = inspect(warped,'geodesic_build_coordinate',fraction,
@@ -458,23 +672,51 @@ class RotationField:
         for attempt, fraction in enumerate(strengths):
             if accepted:break
             audit.checkpoint()
+            if attempt == 1 and not direct_chart:
+                # Keep the configured first proposal on its existing solve.
+                # Once it fails, the remaining strengths share the same
+                # sparse operator even in the original attachment frame.
+                from .field_operators import DirectLeastSquares
+                direct_compatibility = DirectLeastSquares(free_operator)
+                if direct_compatibility.factor is not None:
+                    direct_chart = True
+                    if gradient_solver is not None:
+                        gradient_solver.direct = DirectLeastSquares(gradient_solver.operator)
+                    audit.emit("field_compatibility", "Reusing sparse factors after the first chart proposal failed",
+                               level="DEBUG", data={"free_vertices": len(free)})
             scaled_rotations = rotation_vectors*fraction
             if settings.instruction_shortcut_version >= 5:
                 magnitudes = np.linalg.norm(scaled_rotations,axis=1)
                 scaled_rotations *= np.minimum(1., np.deg2rad(settings.field_angle)/np.maximum(magnitudes,1e-30))[:,None]
             matrices = Rotation.from_rotvec(scaled_rotations).as_matrix()
+            identity = (fraction == 0. and np.array_equal(fixed_positions, self.original[fixed]))
+            if identity:
+                accepted, new_edges, ratios, surface_mesh = inspect(self.original, 'undeformed_attachment', fraction)
+                if accepted:
+                    # Use a separate array, as for the solved deforming paths.
+                    warped = self.original.copy()
+                    selected_method = 'undeformed_attachment'
+                continue
             # ADAPTED from main.ipynb cell 7, lines 1-114: retain its
             # centered-cell compatibility objective and exact contact vertices.
             rhs = (np.einsum("nij,nkj->nki", matrices, centered)-centered).reshape(-1, 3)
-            rhs -= a[:, fixed] @ (fixed_positions-self.original[fixed])
+            rhs -= fixed_displacement
             linear = self.original.copy(); linear[fixed] = fixed_positions
             solver_statistics = []
             linear_ok = True
-            for d in range(3):
-                result = lsqr(a[:, free], rhs[:, d], atol=1e-9, btol=1e-9, iter_lim=3000)
-                solver_statistics.append({"coordinate": d, "status": result[1], "iterations": result[2]})
-                if result[1] not in (0, 1, 2): linear_ok = False
-                linear[free, d] += result[0]
+            solved = direct_compatibility.solve(rhs) if direct_compatibility is not None else None
+            if solved is not None:
+                linear[free] += solved
+                solver_statistics = {"solver": "verified_sparse_factorization"}
+            else:
+                for d in range(3):
+                    if not np.any(rhs[:, d]):
+                        solver_statistics.append({"coordinate": d, "status": 0, "iterations": 0})
+                        continue
+                    result = lsqr(free_operator, rhs[:, d], atol=1e-9, btol=1e-9, iter_lim=3000)
+                    solver_statistics.append({"coordinate": d, "status": result[1], "iterations": result[2]})
+                    if result[1] not in (0, 1, 2): linear_ok = False
+                    linear[free, d] += result[0]
             candidates = []
             if attempt == 0 and linear_ok and np.any(rotation_vectors) and len(free):
                 from .notebook_field import refine_deformation
@@ -491,14 +733,15 @@ class RotationField:
                 # A separate shape-aware energy penalizes gradient distortion
                 # in thin cells instead of immediately sacrificing field angle.
                 if gradient_solver is None:
-                    gradient_solver = GradientDeformation(self.original, self.cells, old_edges, old_det, fixed, fixed_positions)
+                    gradient_solver = GradientDeformation(self.original, self.cells, old_edges, old_det, fixed,
+                                                          fixed_positions, direct=direct_chart)
                 warped, statistics = gradient_solver.solve(matrices, audit)
                 if warped is not None:
                     accepted, new_edges, ratios, surface_mesh = inspect(warped, "volume_weighted_gradient", fraction, statistics)
                     if accepted: selected_method = "volume_weighted_gradient"
                     elif np.isfinite(warped).all():
                         repaired, repair_statistics = untangle_local(self.original, self.cells, old_det, warped, fixed, audit,
-                            max(settings.chord_tolerance, min(.5, settings.layer_height)))
+                            repair_movement_limit, ratios=ratios, minimum_z=minimum_build_z)
                         if repaired is not None:
                             warped = repaired
                             accepted, new_edges, ratios, surface_mesh = inspect(warped, "gradient_local_untangling", fraction, repair_statistics)
@@ -510,11 +753,22 @@ class RotationField:
         if (not accepted and not prefer_geodesic and settings.instruction_shortcut_version>=5
                 and support_points is not None and len(support_points)):
             try_geodesic()
+        if not accepted:
+            for _, warped, method, fraction, statistics in tilt_candidates:
+                audit.checkpoint()
+                accepted, new_edges, ratios, surface_mesh = inspect(warped, method, fraction, statistics, allow_tilt=True)
+                if accepted:
+                    selected_method = method
+                    break
         audit.set_state("field_attempts", attempts)
         if not accepted:
             if any(not r.get('normal_coherent',True) for r in attempts):
                 code='FIELD_NORMAL_CHART'
                 reason='Some noninverting field candidates fail the shared forward-normal check; their layer ordering was not evaluated. No candidate passed all chart checks within the search.'
+            elif any(r.get("section_error") for r in attempts) and not any(
+                    r["supported_order"] is not None for r in attempts):
+                code = "OPEN_CONTOUR"
+                reason = "No candidate with evaluated section order produced closed contours within the chart search."
             elif nonfolding:
                 code = "FIELD_REQUIRES_SUPPORT"
                 evaluated = [record for record in attempts if record["supported_order"] is not None]
@@ -549,6 +803,8 @@ class RotationField:
         bounds_min = warped[self.cells].min(axis=1)
         bounds_max = warped[self.cells].max(axis=1)
         self.cell_index = spatial_index.Index(((i, tuple(lo)+tuple(hi), None) for i, (lo, hi) in enumerate(zip(bounds_min, bounds_max))), properties=spatial_index.Property(dimension=3))
+        self._cell_window = _CellWindow(self.cell_index, bounds_min, bounds_max,
+                                        max(settings.layer_height, 4*settings.chord_tolerance))
         self.grid = pv.UnstructuredGrid(grid.cells, grid.celltypes, warped)
         self.mesh = surface_mesh
         self.jacobians = old_edges @ self.cell_inverses
@@ -560,7 +816,7 @@ class RotationField:
             self.layer_spacing = LayerSpacing(self.original, warped, self.cells, self.jacobians,
                                              support_plane=zmin if bed_rooted else None,
                                              support_adjustment=settings.chord_tolerance,
-                                             gap_allowance=settings.chord_tolerance)
+                                             gap_allowance=settings.chord_tolerance, domain=layer_domain)
         if not np.isfinite(self.jacobians).all() or not np.isfinite(self.scales).all() or np.any(self.scales <= 0):
             raise PlanningError("FIELD_JACOBIAN", "The inverse field has a nonfinite or nonpositive volume scale")
         try:
@@ -586,11 +842,20 @@ class RotationField:
             raise PlanningError("FIELD_VERTEX_NORMAL", "Neighbouring field directions cancel at a shared vertex", vertices=np.flatnonzero(used)[unresolved])
         self.vertex_normals[used] = unit(averages)
         if settings.instruction_shortcut_version>=5:
-            from .field_normals import coherent_vertex_normals
-            self.vertex_normals,normal_statistics=coherent_vertex_normals(self.original,self.cells,self.normals,np.abs(old_det))
+            reused = (accepted_forward_normals is not None
+                      and accepted_forward_normals[0].tobytes() == self.normals.tobytes())
+            if reused:
+                # This exact candidate already evaluated the same constrained
+                # vertex normals. Carry the checked result into inverse mapping.
+                _, self.vertex_normals, normal_statistics = accepted_forward_normals
+            else:
+                from .field_normals import coherent_vertex_normals
+                self.vertex_normals, normal_statistics = coherent_vertex_normals(
+                    self.original, self.cells, self.normals, np.abs(old_det))
             if normal_statistics['unresolved_vertices']:
                 raise PlanningError('FIELD_NORMAL_CHART','The field has no shared forward normal at an attachment vertex',**normal_statistics)
-            audit.emit('field_normal_cones','Constrained continuous build normals to incident forward hemispheres',data=normal_statistics)
+            audit.emit('field_normal_cones','Constrained continuous build normals to incident forward hemispheres',
+                       data={**normal_statistics, 'reused_accepted_normals': reused})
         audit.emit("deformation", "Deformed volume ready for conventional slicing", data={"minimum_volume_ratio": float(ratios.min()), "maximum_volume_ratio": float(ratios.max()), "strength": fraction, "method": selected_method}, math={"objective": ("sum_c volume_c * ||F_c - R_c||_F^2; exact fixed contact vertices" if selected_method in ("volume_weighted_gradient", "gradient_local_untangling") else "centered-cell compatibility; exact fixed contact vertices"), "original_vertices": self.original, "deformed_vertices": warped, "cells": self.cells, "J_inverse_map": self.jacobians}, visual={"deformed_mesh": {"vertices": self.mesh.vertices, "faces": self.mesh.faces}})
         audit.set_state("field", {"original": self.original, "warped": self.warped, "cells": self.cells, "cell_inverses": self.cell_inverses, "jacobians": self.jacobians, "scales": self.scales, "normals": self.normals, "vertex_normals": self.vertex_normals, "strength": fraction, "surface_vertices": self.mesh.vertices, "surface_faces": self.mesh.faces})
         # main.ipynb cell 2, lines 126-143 records in-air support paths.
@@ -617,18 +882,34 @@ class RotationField:
             position, normal, scale, height = cache[key]
             result = (position.copy(), normal.copy(), scale)
             return (*result,height) if include_height else result
-        candidates = np.asarray(list(self.cell_index.intersection(tuple(p-1e-7)+tuple(p+1e-7))), dtype=int)
-        if len(candidates) == 0:
-            raise PlanningError("FIELD_OUTSIDE", "A deposition point lies outside the deformed tetrahedral domain", point=point)
-        tail = np.einsum("nij,nj->ni", self.cell_inverses[candidates], p-self.warped[self.cells[candidates, 0]])
-        weights = np.column_stack((1-tail.sum(axis=1), tail))
-        valid = (weights.min(axis=1) >= -1e-7) & (weights.max(axis=1) <= 1+1e-7)
-        strict = (weights.min(axis=1) > 1e-7) & (weights.max(axis=1) < 1-1e-7)
-        if np.count_nonzero(strict) > 1:
-            raise PlanningError("FIELD_AMBIGUOUS", "Deformation overlaps nonadjacent tetrahedra at a deposition point", point=point, cells=candidates[strict])
-        if not np.any(valid):
+        query_lower, query_upper = p-1e-7, p+1e-7
+        window = getattr(self, '_cell_window', None)
+        candidates = window.candidates(p, query_lower, query_upper) if window is not None else None
+        while True:
+            from_window = candidates is not None and len(candidates) > 0
+            if not from_window:
+                candidates = np.fromiter(self.cell_index.intersection(tuple(query_lower)+tuple(query_upper)), dtype=int)
+                if not len(candidates):
+                    raise PlanningError("FIELD_OUTSIDE", "A deposition point lies outside the deformed tetrahedral domain", point=point)
+            tail = np.einsum("nij,nj->ni", self.cell_inverses[candidates], p-self.warped[self.cells[candidates, 0]])
+            weights = np.column_stack((1-tail.sum(axis=1), tail))
+            lowest, highest = weights.min(axis=1), weights.max(axis=1)
+            valid = np.flatnonzero((lowest >= -1e-7) & (highest <= 1+1e-7))
+            strict = (lowest > 1e-7) & (highest < 1-1e-7)
+            ambiguous = np.count_nonzero(strict) > 1
+            if not ambiguous and len(valid):
+                best = int(np.argmax(lowest[valid]))
+                selected = valid[best]
+                if not from_window or len(valid) == 1 or np.count_nonzero(lowest[valid] == lowest[selected]) == 1:
+                    break
+            # An R-tree query over a larger box can enumerate the same IDs in
+            # a different order. Retain the original tie and error diagnostics.
+            if from_window:
+                candidates = None
+                continue
+            if ambiguous:
+                raise PlanningError("FIELD_AMBIGUOUS", "Deformation overlaps nonadjacent tetrahedra at a deposition point", point=point, cells=candidates[strict])
             raise PlanningError("FIELD_OUTSIDE", "A deposition point lies outside the deformed tetrahedral domain", point=point, candidates=candidates, barycentric=weights)
-        selected = np.flatnonzero(valid)[int(np.argmax(weights[valid].min(axis=1)))]
         cell, bary = int(candidates[selected]), weights[selected]
         indices = self.cells[cell]
         original = bary @ self.original[indices]
@@ -638,7 +919,8 @@ class RotationField:
         normal = unit(blend)
         height = 1.
         if self.layer_spacing is not None:
-            gradient = np.linalg.solve(self.jacobians[cell].T, [0., 0., 1.])
+            gradients = getattr(self.layer_spacing, 'gradient', None)
+            gradient = gradients[cell] if gradients is not None else np.linalg.solve(self.jacobians[cell].T, [0., 0., 1.])
             height = float(1/np.dot(gradient,normal))
             if height <= 0 or not np.isfinite(height):
                 raise PlanningError('FIELD_LAYER_HEIGHT','The inverse field has no positive normal layer spacing',cell=cell)
@@ -650,6 +932,7 @@ class RotationField:
         result = (original, normal, self.scales[cell])
         return (*result,height) if include_height else result
 
+    @timed('field.map_path')
     def map_path(self, points, settings, audit, thickness=None):
         # ADAPTED from main.ipynb cell 17, lines 110-137 and 259-288:
         # subdivide inverse-mapped segments. Here geometric chord error, rather

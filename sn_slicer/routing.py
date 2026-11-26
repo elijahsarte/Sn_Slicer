@@ -1,7 +1,10 @@
 """Deterministic, bounded bidirectional configuration-space travel search."""
+
+from .performance import timed
 import numpy as np
 
 
+@timed('arrival.graph_search')
 def find_route(kinematics, world, start, goal, contact, budget, audit):
     """RRT-Connect fallback after direct/lifted/parked routes fail.
 

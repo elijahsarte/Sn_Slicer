@@ -9,7 +9,8 @@ from sn_slicer.chunks import decompose, plane_test_chunks
 from sn_slicer.config import Settings, default_machine
 from sn_slicer.contours import classify_contour
 from sn_slicer.export import export_program
-from sn_slicer.geometry import Document, demo_mesh
+from sn_slicer.geometry import Document
+from sn_slicer.examples import demo_mesh
 from sn_slicer.kinematics import Kinematics
 from sn_slicer.planner import Plan, Planner
 from sn_slicer.preparation import certify_chunks, chunk_paths, prepare_parallel, read_paths

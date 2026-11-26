@@ -48,7 +48,7 @@ class PreparedCache:
             except importlib.metadata.PackageNotFoundError:version='missing'
             digest.update(f'{library}:{version}'.encode())
         digest.update(sys.version.encode())
-        digest.update(settings.model_dump_json(exclude={'run_directory','output_directory'}).encode())
+        digest.update(settings.model_dump_json(exclude={'run_directory','output_directory','performance_profiling'}).encode())
         self.base=digest.digest()
         if self.source:
             try:self.previous=json.loads((self.source/index_name).read_text(encoding='utf-8'))

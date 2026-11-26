@@ -1,7 +1,11 @@
 from pathlib import Path
 
 from .config import Settings, Transform, default_machine
-from .geometry import allowed_path, demo_mesh
+import numpy as np
+import trimesh
+from shapely.geometry import Polygon
+
+from .geometry import allowed_path, mesh_from_polygon
 
 
 def write_examples(root):
@@ -43,3 +47,31 @@ def write_examples(root):
     for kind in ("cube", "cylinder", "mushroom", "hook"):
         demo_mesh(kind).export(examples/(kind+".stl"))
     print("Created examples/ and profiles/")
+
+
+def demo_mesh(kind="mushroom"):
+    if kind == "cylinder":
+        mesh = trimesh.creation.cylinder(radius=8, height=8, sections=64)
+        mesh.apply_translation((0, 0, 4))
+        return mesh
+    if kind == "cube":
+        mesh = trimesh.creation.box((12, 12, 8))
+        mesh.apply_translation((0, 0, 4))
+        return mesh
+    base = trimesh.creation.box((12, 12, 12))
+    base.apply_translation((0, 0, 6))
+    if kind == "mushroom":
+        top = trimesh.creation.box((12, 28, 6))
+        top.apply_translation((0, 0, 15))
+        return trimesh.boolean.union([base, top], engine="manifold")
+    # Thick hook, extruded along X. The inner and outer curves remain faceted
+    # only at the imported mesh's chord resolution, never fitted to a new shape.
+    a = np.linspace(np.pi, -np.pi/2, 49)
+    outer = np.column_stack((5+10*np.cos(a), 18+10*np.sin(a)))
+    inner = np.column_stack((5+5*np.cos(a[::-1]), 18+5*np.sin(a[::-1])))
+    p = Polygon(np.vstack((outer, inner)))
+    hook = mesh_from_polygon(p, -3, 3)
+    hook.vertices = hook.vertices[:, [2, 0, 1]]
+    foot = trimesh.creation.box((12, 12, 4)); foot.apply_translation((0, 0, 2))
+    stem = trimesh.creation.box((6, 5, 14)); stem.apply_translation((0, -2.5, 11))
+    return trimesh.boolean.union([foot, stem, hook], engine="manifold")

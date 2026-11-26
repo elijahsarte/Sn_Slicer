@@ -74,7 +74,8 @@ def load_document(path, scale=1.0, center=True, audit=None) -> Document:
     if center:
         shift = -np.array([*mesh.bounds.mean(axis=0)[:2], mesh.bounds[0, 2]])
         mesh.apply_translation(shift)
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open("rb") as source_file:
+        digest = hashlib.file_digest(source_file, "sha256").hexdigest()
     # Preserve original smooth surface/curve provenance *after* all global
     # centering/scaling transformations. Exact source sections are available
     # for unchanged root geometry; Boolean-derived chunks fall back to meshes.
@@ -95,7 +96,24 @@ def polygons(geometry):
     return [p for g in getattr(geometry, "geoms", []) for p in polygons(g)]
 
 
-def section(mesh, height):
+class HorizontalSections:
+    """Reuse triangle heights while sampling one immutable mesh."""
+
+    def __init__(self, mesh):
+        self.mesh = mesh
+        self.depths = None
+        # The native scan wins on smaller meshes, where path assembly is a
+        # greater share of the work. Keep that path below the measured range.
+        if len(mesh.faces) >= 16_384 and np.isfinite(mesh.vertices).all():
+            z = np.asarray(mesh.vertices[:, 2])
+            corners = z[mesh.faces]
+            self.depths = z, corners.min(axis=1), corners.max(axis=1)
+
+    def __call__(self, height):
+        return section(self.mesh, height, _depths=self.depths)
+
+
+def section(mesh, height, *, _depths=None):
     native=mesh.metadata.get('native_section')
     if native:
         from .cad import native_section
@@ -116,7 +134,16 @@ def section(mesh, height):
                           native['translation'][0],native['translation'][1]))
                 result=result.symmetric_difference(scaled)
             return result
-    path = mesh.section(plane_origin=(0, 0, height), plane_normal=(0, 0, 1))
+    options = {}
+    if _depths is not None and np.isfinite(height):
+        from trimesh.constants import tol
+
+        z, minimum, maximum = _depths
+        # Use the same signed distances and merge tolerance as mesh_plane.
+        # Keep ascending face IDs and all potentially coplanar edge cases.
+        active = (minimum-height <= tol.merge) & (maximum-height >= -tol.merge)
+        options = {'local_faces': np.flatnonzero(active), 'cached_dots': z-height}
+    path = mesh.section(plane_origin=(0, 0, height), plane_normal=(0, 0, 1), **options)
     if path is None:
         return GeometryCollection()
     result = GeometryCollection()
@@ -155,31 +182,3 @@ def mesh_from_polygon(poly, bottom, top):
     solid = cross.extrude(top-bottom).translate((0, 0, bottom))
     raw = solid.to_mesh64()
     return trimesh.Trimesh(np.asarray(raw.vert_properties)[:, :3], np.asarray(raw.tri_verts), process=True)
-
-
-def demo_mesh(kind="mushroom"):
-    if kind == "cylinder":
-        mesh = trimesh.creation.cylinder(radius=8, height=8, sections=64)
-        mesh.apply_translation((0, 0, 4))
-        return mesh
-    if kind == "cube":
-        mesh = trimesh.creation.box((12, 12, 8))
-        mesh.apply_translation((0, 0, 4))
-        return mesh
-    base = trimesh.creation.box((12, 12, 12))
-    base.apply_translation((0, 0, 6))
-    if kind == "mushroom":
-        top = trimesh.creation.box((12, 28, 6))
-        top.apply_translation((0, 0, 15))
-        return trimesh.boolean.union([base, top], engine="manifold")
-    # Thick hook, extruded along X. The inner and outer curves remain faceted
-    # only at the imported mesh's chord resolution, never fitted to a new shape.
-    a = np.linspace(np.pi, -np.pi/2, 49)
-    outer = np.column_stack((5+10*np.cos(a), 18+10*np.sin(a)))
-    inner = np.column_stack((5+5*np.cos(a[::-1]), 18+5*np.sin(a[::-1])))
-    p = Polygon(np.vstack((outer, inner)))
-    hook = mesh_from_polygon(p, -3, 3)
-    hook.vertices = hook.vertices[:, [2, 0, 1]]
-    foot = trimesh.creation.box((12, 12, 4)); foot.apply_translation((0, 0, 2))
-    stem = trimesh.creation.box((6, 5, 14)); stem.apply_translation((0, -2.5, 11))
-    return trimesh.boolean.union([foot, stem, hook], engine="manifold")

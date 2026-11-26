@@ -1,0 +1,209 @@
+{
+  "run": "20261126T071407-5477c8e6",
+  "algorithm_revision": "2026-11-26.108",
+  "source_sha256": "4082f040d6c6bc5c15afb166114bf241f663c51ec695491502542d5882288953",
+  "settings": {
+    "fast_slicing": true,
+    "layer_section_version": 3,
+    "instruction_shortcut_version": 6,
+    "allow_fatal_configurations": false,
+    "layer_height": 0.4,
+    "line_width": 0.45,
+    "walls": 2,
+    "hollow": false,
+    "hollow_thickness": null,
+    "infill": 1.0,
+    "solid_layers": 3,
+    "print_speed": 30.0,
+    "travel_speed": 100.0,
+    "segment_length": 2,
+    "chord_tolerance": 0.04,
+    "intent": "auto",
+    "intent_regions": [],
+    "smoothing": true,
+    "smoothing_length": 1.5,
+    "adaptive_gap_fill": true,
+    "gap_min_width_ratio": 0.5,
+    "parallel_slicing": true,
+    "geometry_preflight": false,
+    "interleave_siblings": true,
+    "schedule_version": 2,
+    "schedule_lookahead_layers": 2,
+    "schedule_pose_samples": 2,
+    "schedule_clearance_mm": 2.0,
+    "schedule_choice_seconds": 2.0,
+    "parallel_workers": 2,
+    "backend": "builtin",
+    "slicer_executable": "",
+    "slicer_profile": "",
+    "external_timeout": 300,
+    "field_enabled": true,
+    "prefer_geodesic_fields": false,
+    "field_smoothing": 20,
+    "field_multiplier": 2,
+    "field_initial_smoothing": 30,
+    "field_angle": 120,
+    "field_max_cells": 50000,
+    "field_meshing_time_limit": 120,
+    "field_max_steiner_points": 10000,
+    "max_overhang": 45,
+    "max_bridge_span": 5,
+    "support_spacing": 2,
+    "chunking": true,
+    "max_chunk_depth": 3,
+    "minimum_chunk_volume": 1,
+    "position_tolerance": 0.08,
+    "orientation_tolerance": 3,
+    "quality_fallback": true,
+    "normal_degradation_limit_deg": 12.0,
+    "override_quality_limit": false,
+    "override_normal_deviation_deg": 60.0,
+    "ik_evaluations": 80,
+    "ik_seeds": 8,
+    "route_samples": 160,
+    "segment_work_limit": 96,
+    "segment_time_limit": 30,
+    "arrival_time_limit": 60,
+    "allow_planar_fallback": true,
+    "collision_step_mm": 1.5,
+    "collision_step_deg": 3,
+    "retraction": 0.8,
+    "travel_lift": 3,
+    "gpu_mode": "auto",
+    "visual_enabled": true,
+    "record_replay": true,
+    "performance_profiling": true,
+    "background_logging": true,
+    "record_state": true,
+    "run_directory": "runs",
+    "output_directory": "sliced_models",
+    "fill_layout_version": 2,
+    "state_solver_iterations": true,
+    "visual_segment_limit": 50000,
+    "log_steps": true,
+    "text_log_detail": "summary",
+    "log_math": false,
+    "instruction_math": false,
+    "log_solver_iterations": false,
+    "log_level": "INFO"
+  },
+  "journal_boundary": 15275,
+  "stopped_chunk": "chunk-002",
+  "expected_parent": "chunk-001",
+  "events": [
+    {
+      "sequence": 5,
+      "stage": "chunk",
+      "data": {
+        "chunk": "chunk-001",
+        "partition_skin_mm": 0.0
+      }
+    },
+    {
+      "sequence": 6,
+      "stage": "chunk",
+      "data": {
+        "volume": 4364.7505787608025,
+        "remainder_volume": 10416.367732107508,
+        "parent": null,
+        "split_height": 20.8
+      }
+    },
+    {
+      "sequence": 8,
+      "stage": "chunk",
+      "data": {
+        "chunk": "chunk-002"
+      }
+    },
+    {
+      "sequence": 3377,
+      "stage": "parallel_worker",
+      "data": {
+        "chunk": "chunk-002",
+        "slot": 0,
+        "phase": "geometry_only",
+        "action": "start"
+      }
+    },
+    {
+      "sequence": 3378,
+      "stage": "parallel_worker",
+      "data": {
+        "chunk": "chunk-003",
+        "slot": 1,
+        "phase": "geometry_only",
+        "action": "start"
+      }
+    },
+    {
+      "sequence": 6352,
+      "stage": "parallel_worker",
+      "data": {
+        "chunk": "chunk-003",
+        "slot": 1,
+        "phase": "geometry_only",
+        "action": "done"
+      }
+    },
+    {
+      "sequence": 21994,
+      "stage": "field_partition",
+      "data": {
+        "chunk": "chunk-002",
+        "pieces": 8,
+        "volume_error_mm3": 5.4569682106375694e-12,
+        "phase": "geometry_preparation"
+      }
+    },
+    {
+      "sequence": 21995,
+      "stage": "field_partition_piece_begin",
+      "data": {
+        "chunk": "chunk-002",
+        "piece": "chunk-002-chart-01",
+        "faces": 4054,
+        "layout": 1
+      }
+    },
+    {
+      "sequence": 22129,
+      "stage": "failure",
+      "data": {
+        "code": "CANCELLED",
+        "context": {
+          "evaluation": "chunk",
+          "chunk": "chunk-002",
+          "chunk_frame": [
+            [
+              0.0,
+              1.0,
+              7.458655245802493e-09,
+              -1.1698233203150025e-09
+            ],
+            [
+              -1.0,
+              -1.2844993624147296e-16,
+              1.722159451112326e-08,
+              -7.346920071804081e-10
+            ],
+            [
+              1.7221594511123265e-08,
+              -7.458655245802493e-09,
+              0.9999999999999998,
+              23.678423580436924
+            ],
+            [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ]
+          ],
+          "shortcut_chunk": false,
+          "certified_shortcut_available": false
+        }
+      }
+    }
+  ]
+}

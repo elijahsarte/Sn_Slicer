@@ -1,0 +1,70 @@
+{
+  "piece": "chunk-002-chart-05",
+  "code": "FIELD_CHART_SEARCH",
+  "message": "No slicing chart passed all geometry checks in the bounded search. Different proposals failed domain preparation, normal coherence or layer ordering; see the recorded attempt codes. Machine printability remains undetermined.",
+  "layout": 1,
+  "chart_attempts": [
+    {
+      "frame": "original",
+      "code": "FIELD_REQUIRES_SUPPORT"
+    },
+    {
+      "frame": 0,
+      "code": "FIELD_REQUIRES_SUPPORT"
+    },
+    {
+      "frame": 1,
+      "code": "FIELD_REQUIRES_SUPPORT"
+    },
+    {
+      "frame": 2,
+      "code": "FIELD_REQUIRES_SUPPORT"
+    },
+    {
+      "frame": 3,
+      "code": "FIELD_REQUIRES_SUPPORT"
+    },
+    {
+      "frame": 4,
+      "code": "FIELD_REQUIRES_SUPPORT"
+    },
+    {
+      "frame": 5,
+      "code": "FIELD_REQUIRES_SUPPORT"
+    },
+    {
+      "frame": 6,
+      "code": "FIELD_REQUIRES_SUPPORT"
+    },
+    {
+      "frame": 7,
+      "code": "FIELD_REQUIRES_SUPPORT"
+    },
+    {
+      "frame": 8,
+      "code": "FIELD_REQUIRES_SUPPORT"
+    },
+    {
+      "frame": 9,
+      "code": "FIELD_REQUIRES_SUPPORT"
+    },
+    {
+      "frame": 10,
+      "code": "FIELD_REQUIRES_SUPPORT"
+    },
+    {
+      "frame": 11,
+      "code": "FIELD_SUBSTRATE_ORDER"
+    },
+    {
+      "frame": 12,
+      "code": "FIELD_SUBSTRATE_ORDER"
+    }
+  ],
+  "run": "20261126T075633-3952cf2c",
+  "algorithm_revision": "2026-11-26.111",
+  "linked_source": "stress03_rejoin_v111.npz",
+  "verified_prefix": 15275,
+  "prepared_lower_branches": 4,
+  "attempt_elapsed_s": 1406
+}

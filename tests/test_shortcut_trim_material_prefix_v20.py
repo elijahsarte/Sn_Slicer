@@ -8,10 +8,8 @@ import types
 # This test exercises only the instruction-queue control flow.  The full
 # material/collision implementation remains a required runtime dependency;
 # a local stub is used only when a minimal test environment lacks rtree.
-if importlib.util.find_spec('rtree') is None:
-    stub = types.ModuleType('sn_slicer.support')
-    stub.MaterialSupport = object
-    sys.modules.setdefault('sn_slicer.support', stub)
+import pytest
+pytest.importorskip("rtree", reason="Native dependency required; do not install process-wide test doubles")
 
 import numpy as np
 from shapely.geometry import box

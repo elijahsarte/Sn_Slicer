@@ -1,0 +1,22 @@
+# Core algorithm changes — 2026-11-25.96
+
+Base: uploaded revision 2026-11-25.94. This is a narrow planning correction, not a replacement of the v95 kinematics optimization files.
+
+## Historical failure and source lineage
+
+Recorded run `20261125T210611-d6038707` reports revision v90, `NO_ARRIVAL_ROUTE`, chunk-003 layer 5 contour 36. The last committed instruction is index 21557, on contour 35. The solver reported a reachable pose (position error 3.3339241374938417e-14 mm, orientation error 0). The failure is a bounded arrival search failure, not a proof of machine unreachability. Prepared contour 36 is an open, three-vertex, two-edge wall (source length 0.12806248474865708 mm), with per-edge widths and inverse-field volume and height scales. Its last mapped endpoint exactly equals contour 35's first mapped point. This establishes a concrete alternate entry proposal, not a collision-free route from the final machine pose.
+
+The original v90 snapshot was previously used as the v91 patch base. The retained v91-derived tree has the same closed-wall-only recovery function. The v91/v92 patches do not replace `planner.py` or `deposition_routes.py`; the v93 migration script changes only an unrelated model-name comment in `planner.py` and does not change `deposition_routes.py`; v94/v95 do not replace either. Pre-fix hashes shared by the retained v91-derived (after v93 comment cleanup), v94, v95 and uploaded v94 trees: `planner.py` 27f1004ab34b6bddf8735fe81ab32f6bfeea1b4a8e6e9285143d56ca2d16cf93; `deposition_routes.py` 0de5155aca24d028ee8554b89c95c1721858c99534d06ae9e6140ca158ec14b8. Direct retrieval of the old Drive binary revision was attempted and rejected (unsupported revision MIME type); the v90 conclusion is based on the recorded failure and the retained patch lineage, not an independently re-downloaded v90 archive.
+
+## General fix
+
+`sn_slicer/path_arrival.py` contains the existing closed-seam proposal (re-exported for compatibility from `deposition_routes.py`) and a new direction proposal. On `NO_ARRIVAL_ROUTE`, only if the instruction count is unchanged, a generated open wall/solid/infill path with finite, resolved edges and matched source endpoints may be attempted in the opposite direction. Arc paths, imported external paths, direction-annotated raster fronts and degenerate source/mapped edges remain in their original order. The alternate gets the configured normal arrival time limit; closed-seam budgets remain unchanged. Ordinary successful paths are not altered.
+
+For source vertices P[0..n-1], reverse to P[n-1..0]. Edge widths W reverse; explicit edge-end extrusion E maps to [0,E[n-1],...,E[1]]. Independently reverse mapped points, source samples, normals (not their signs), per-vertex volume and thickness factors. Thus corresponding source edges and their extrusion integrals remain the same under reversal. The ordinary planner recalculates tangent directions and revalidates reach, joint limits, source fidelity, swept collisions, material support and extrusion. No partial motion is rolled back or duplicated. Failed alternate arrivals preserve the original error; nonarrival safety failures/cancellation and any failures after a committed instruction propagate. Compaction and circle recursion now propagate the current arrival budget and do not recursively create a second direction-recovery loop. The existing golden objective and conventional fallback logic are unchanged.
+
+## Validation and limitations
+
+- 30 new passing regression cases, including a saved prepared-path fixture isolated under `tests/Examples/`. The fixture proves the old seam generator produced no candidate and the new generator preserves the recorded geometry and per-edge material volumes.
+- 690 total passing tests across the new cases, v91 geometry/performance suite and v94 hotspot suite; 1 additional real-planner integration test skipped here because native `manifold3d` is not installed. `rtree` is also absent. Dependency installation was attempted and unavailable. The existing `test_degenerate_paths.py` cannot collect for the same missing dependency.
+- The recorded full physical arrival and subsequent deposition have NOT been replayed in this environment. The direction-search omission is corrected; successful slicing of the whole model is not certified. The patch includes a real-planner test for environments with the required dependencies.
+- No production logic mentions the example model, no runs or notebook were modified, and no collision or support tolerances were changed.

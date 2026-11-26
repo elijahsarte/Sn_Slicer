@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+from .performance import timed
+
 import io
 import json
 import zipfile
 from pathlib import Path
 from contextlib import suppress
+from operator import attrgetter
+from math import isfinite
+import hashlib
 
 import numpy as np
 import trimesh
@@ -17,18 +22,22 @@ from .geometry import allowed_path, geometry_mesh
 LEGACY_JOB_COLUMNS = ("kind", "joints", "point", "normal", "seconds", "extrusion", "chunk", "layer", "mode", "role")
 JOB_COLUMNS = (*LEGACY_JOB_COLUMNS,"bead_height")
 JOB_SYMBOL_COLUMNS = (0, 6, 8, 9)
+_JOB_ROW = attrgetter(*JOB_COLUMNS)
 
 
 def job_dict(plan):
     """Column-coded printer instructions; exact numbers, no file compression."""
     symbols, indices, records = [], {}, []
     for instruction in plan.instructions:
-        row = [getattr(instruction, name) for name in JOB_COLUMNS]
+        row = list(_JOB_ROW(instruction))
         for column in JOB_SYMBOL_COLUMNS:
             value = row[column]
-            if value not in indices:
-                indices[value] = len(symbols); symbols.append(value)
-            row[column] = indices[value]
+            index = indices.get(value)
+            if index is None:
+                index = len(symbols)
+                indices[value] = index
+                symbols.append(value)
+            row[column] = index
         records.append(row)
     return {"schema": 3, "format": "sn-slicer-job", "machine": plan.machine, "settings": plan.settings,
             "source": plan.source, "source_sha256": plan.source_sha256, "complete": plan.complete,
@@ -62,6 +71,7 @@ def decode_program(data):
                 complete=data["complete"], stats=data.get("stats", {}), preview=data.get("preview", False))
 
 
+@timed('export.program')
 def export_program(plan, path):
     path = allowed_path(path)
     if plan.preview or plan.stats.get("testing_only"):
@@ -88,7 +98,7 @@ def export_program(plan, path):
             raise PlanningError('INVALID_INSTRUCTION', 'Program exceeds a joint limit')
         for instruction in batch:
             height=instruction.bead_height
-            if height is not None and (not np.isfinite(height) or height<=0):
+            if height is not None and (not (isfinite(height) if type(height) in (float,int) else np.isfinite(height)) or height<=0):
                 raise PlanningError('INVALID_INSTRUCTION','Program contains an invalid physical bead height')
     if path.suffix.lower() in (".gcode", ".nc"):
         if any(not a.letter for a in machine.axes):
@@ -107,6 +117,7 @@ def export_program(plan, path):
     return path
 
 
+@timed('export.gcode')
 def export_gcode_sidecar(plan, proprietary_path):
     """Export the same verified plan to G-code without changing the native job.
 
@@ -134,15 +145,22 @@ def gcode(plan, machine):
         lines.extend(machine.start_gcode.splitlines())
     lines.extend(["G21", "G90", "M83", "G93"])
     previous_context = None
+    letters = tuple(a.letter for a in machine.axes)
+    motion_template = "G1 "+" ".join(letter+"{:.6f}" for letter in letters)+" E{:.6f} F{:.6f}"
     for instruction in plan.instructions:
         context = (instruction.chunk, instruction.layer, instruction.mode, instruction.kind)
         if context != previous_context:
             lines.append(f"; {instruction.chunk} layer={instruction.layer} mode={instruction.mode} operation={instruction.kind}")
             previous_context = context
-        axes = " ".join(f"{a.letter}{v:.6f}" for a, v in zip(machine.axes, instruction.joints))
         # ADAPTED inverse-time formula from main.ipynb cell 17, lines 118-123.
         # G1 also for travel: some controllers ignore G93 on G0.
-        lines.append(f"G1 {axes} E{instruction.extrusion:.6f} F{60/instruction.seconds:.6f}")
+        if len(instruction.joints) == len(letters):
+            lines.append(motion_template.format(*instruction.joints, instruction.extrusion, 60/instruction.seconds))
+        else:
+            # Preserve the direct helper's historical zip behavior. Export
+            # rejects malformed joint counts before reaching this function.
+            axes = " ".join(f"{letter}{v:.6f}" for letter,v in zip(letters,instruction.joints))
+            lines.append(f"G1 {axes} E{instruction.extrusion:.6f} F{60/instruction.seconds:.6f}")
     lines.extend(["G94", "; END complete plan"])
     if machine.end_gcode.strip():
         lines.extend(machine.end_gcode.splitlines())
@@ -157,16 +175,21 @@ def save_replay(path, document, machine, settings, events_path, plan=None, state
     native=document.mesh.metadata.get('native_section')
     native_file=None
     if native is not None:
-        import hashlib
         candidate=allowed_path(native['path'])
-        if candidate.is_file() and hashlib.sha256(candidate.read_bytes()).hexdigest()==document.digest:
+        if candidate.is_file():
+            with candidate.open('rb') as stream:
+                digest=hashlib.file_digest(stream,'sha256').hexdigest()
+        else:
+            digest=None
+        if digest==document.digest:
             metadata['native_section']={key:value for key,value in native.items() if key!='path'}
             metadata['native_suffix']=candidate.suffix.lower()
             native_file=candidate
     temporary = path.with_name(path.name+".tmp")
     with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("manifest.json", json.dumps(metadata, allow_nan=False))
-        archive.writestr("model.npz", memory.getvalue())
+        # The NPZ is already losslessly deflated; do not deflate it again.
+        archive.writestr("model.npz", memory.getvalue(), compress_type=zipfile.ZIP_STORED)
         if native_file is not None:
             # A replay owns the original native geometry, not only a mesh
             # approximation. This preserves analytic surfaces when reopened.
@@ -180,11 +203,9 @@ def save_replay(path, document, machine, settings, events_path, plan=None, state
                 if custom:
                     saved_meshes = reader.state("component_meshes", {})
                 with archive.open("events.jsonl", "w") as stream:
-                    for sequence, in reader.db.execute("SELECT sequence FROM events WHERE level!='DEBUG' OR stage IN ('collision','prepared_path','resume_checkpoint') ORDER BY sequence"):
-                        event = reader.event(sequence)
-                        if not settings.log_math and not (settings.instruction_math and event["stage"] == "instruction"):
-                            event.pop("math", None)
-                        from .audit import json_value
+                    from .audit import json_value
+                    for event in reader.replay_events(log_math=settings.log_math,
+                                                      instruction_math=settings.instruction_math):
                         stream.write((json.dumps(json_value(event), separators=(",", ":"))+"\n").encode())
             finally: reader.close()
         else:

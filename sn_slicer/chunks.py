@@ -7,11 +7,12 @@ import trimesh
 from shapely.ops import unary_union
 
 from .audit import PlanningError
-from .geometry import mesh_from_polygon, polygons, section
+from .geometry import HorizontalSections, mesh_from_polygon, polygons
 from .math3d import frame, transform_points, unit
 from .notebook_math import plane_fit
 from .solid_boolean import boolean
 from .proximity import surface_contacts
+from .performance import timed
 
 
 @dataclass
@@ -34,7 +35,8 @@ class Chunk:
     skin_context: trimesh.Trimesh | None = None
 
 
-def _support_transition(mesh, settings, initial_bed=False, extra_support=None):
+@timed('geometry.support_transition')
+def _support_transition(mesh, settings, initial_bed=False, extra_support=None, diagnostics=None):
     lo, hi = mesh.bounds[:, 2]
     # Use the same planes as actual deposition. Coarse 80-plane scans missed
     # narrow transitions, then labelled an unsupported core as its own base.
@@ -44,18 +46,26 @@ def _support_transition(mesh, settings, initial_bed=False, extra_support=None):
         # The physical bed supports the entire first deposition layer. The
         # object's infinitesimal z=0 section is not the bed's footprint.
         heights = heights[1:]
-    previous = section(mesh, heights[0])
-    for z0, z in zip(heights[:-1], heights[1:]):
-        current = section(mesh, z)
+    sections = HorizontalSections(mesh)
+    previous = sections(heights[0])
+    for layer, (z0, z) in enumerate(zip(heights[:-1], heights[1:]), start=int(initial_bed)):
+        current = sections(z)
         # MaterialSupport tests bead undersides against earlier material. An
         # extra half-line-width here hid steep attachment transitions and
         # selected an identity field for paths that could not pass that test.
-        permitted = previous.buffer((z-z0)*np.tan(np.deg2rad(settings.max_overhang))+1e-5)
+        allowed_growth = (z-z0)*np.tan(np.deg2rad(settings.max_overhang))+1e-5
+        permitted = previous.buffer(allowed_growth)
         excess = current.difference(permitted)
         if excess.area > settings.line_width**2:
-            if extra_support is not None and extra_support(float(z),excess):
+            thickness = min(settings.layer_height, hi-(lo+layer*settings.layer_height))
+            if extra_support is not None and extra_support(float(z), float(thickness), excess):
                 previous = current
                 continue
+            if diagnostics is not None:
+                diagnostics.update(previous_section_z_mm=float(z0), section_z_mm=float(z),
+                                   section_area_mm2=float(current.area), excess_area_mm2=float(excess.area),
+                                   allowed_growth_mm=float(allowed_growth),
+                                   parent_contact_tested=extra_support is not None)
             return float(z0), previous
         previous = current
     return None
@@ -63,6 +73,73 @@ def _support_transition(mesh, settings, initial_bed=False, extra_support=None):
 
 def _unsupported(mesh, settings, initial_bed=False):
     return _support_transition(mesh, settings, initial_bed) is not None
+
+
+def _partition_cut(local, footprint, split_height, cut_tolerance):
+    low, high = local.bounds[:, 2]
+    prisms = [mesh_from_polygon(p.buffer(cut_tolerance, join_style='mitre') if cut_tolerance else p,
+                                split_height-0.01, high+0.01) for p in polygons(footprint)]
+    lower_extent = np.r_[local.extents[:2]+2, split_height-low+0.02]
+    lower_slab = trimesh.creation.box(lower_extent)
+    lower_slab.apply_translation([*local.bounds.mean(axis=0)[:2], (low+split_height)/2])
+    prisms.append(lower_slab)
+    prism = boolean(prisms, "union") if len(prisms) > 1 else prisms[0]
+    core = boolean([local, prism], "intersection")
+    remainder = boolean([local, prism], "difference")
+    return core, remainder
+
+
+def _attachment_mask(core, branch, settings, audit):
+    centers = branch.triangles_center
+    tolerance = (min(1e-6, settings.chord_tolerance*1e-3)
+                 if settings.instruction_shortcut_version >= 5 else
+                 max(1e-4, settings.chord_tolerance*.1))
+    mask = surface_contacts(core, centers, tolerance, audit.checkpoint)
+    mask &= np.all(surface_contacts(core, branch.vertices, tolerance,
+                                    audit.checkpoint)[branch.faces], axis=1)
+    mask &= np.isfinite(branch.area_faces) & (branch.area_faces > 0)
+    if settings.instruction_shortcut_version >= 5:
+        ids = np.flatnonzero(mask)
+        for start in range(0, len(ids), 16):
+            audit.checkpoint()
+            faces = ids[start:start+16]
+            _, _, nearest = trimesh.proximity.closest_point(core, centers[faces])
+            mask[faces] &= np.einsum('ij,ij->i', branch.face_normals[faces],
+                                     core.face_normals[nearest]) < -.99999
+    return mask
+
+
+def _certified_exact_partition(local, footprint, height, support, settings, audit):
+    """Prefer a zero-skin complement only when all existing cut invariants hold."""
+    try:
+        core, remainder = _partition_cut(local, footprint, height, 0.)
+        if not core.is_volume or not remainder.is_volume:
+            return None
+        bodies = list(core.split())
+        if len(bodies) != 1:
+            rooted = [b for b in bodies if b.bounds[0,2] <= local.bounds[0,2]+1e-4]
+            if len(rooted) != 1:
+                return None
+            core = rooted[0]
+            remainder = boolean([remainder, *(b for b in bodies if b is not core)], 'union')
+        if (not core.is_volume or not remainder.is_volume
+                or core.volume < settings.minimum_chunk_volume
+                or abs(core.volume+remainder.volume-local.volume) > max(1e-4, local.volume*1e-6)):
+            return None
+        if support is not None and len(support) and not surface_contacts(
+                core, support, max(1e-4, settings.chord_tolerance*.1),
+                audit.checkpoint, inclusive=True).all():
+            return None
+        branches = [b for b in remainder.split() if abs(b.volume) >= max(1e-10, local.volume*1e-12)]
+        if not branches or any(not b.is_volume or b.volume < settings.minimum_chunk_volume
+                               or not _attachment_mask(core,b,settings,audit).any() for b in branches):
+            return None
+        return core, remainder
+    except PlanningError:
+        raise
+    except (ValueError, RuntimeError):
+        # Numerical Boolean failure is a reason to try the existing skin cut.
+        return None
 
 
 def decompose(mesh, settings, audit):
@@ -103,15 +180,15 @@ def decompose(mesh, settings, audit):
         # both Boolean complements and conservation checks remain mandatory.
         cut_tolerance = min(1e-5, settings.chord_tolerance*1e-3) if settings.instruction_shortcut_version >= 5 else 0.
         if partition_skin is not None: cut_tolerance = partition_skin
-        prisms = [mesh_from_polygon(p.buffer(cut_tolerance, join_style='mitre') if cut_tolerance else p,
-                                    split_height-0.01, high+0.01) for p in polygons(footprint)]
-        lower_extent = np.r_[local.extents[:2]+2, split_height-low+0.02]
-        lower_slab = trimesh.creation.box(lower_extent)
-        lower_slab.apply_translation([*local.bounds.mean(axis=0)[:2], (low+split_height)/2])
-        prisms.append(lower_slab)
-        prism = boolean(prisms, "union") if len(prisms) > 1 else prisms[0]
-        core = boolean([local, prism], "intersection")
-        remainder = boolean([local, prism], "difference")
+        exact = (_certified_exact_partition(local, footprint, split_height, support, settings, audit)
+                 if cut_tolerance else None)
+        if exact is not None:
+            core, remainder = exact
+            cut_tolerance = 0.
+            audit.emit('chunk', 'Certified zero-skin partition preserves the supporting section',
+                       data={'chunk':name,'partition_skin_mm':0.})
+        else:
+            core, remainder = _partition_cut(local, footprint, split_height, cut_tolerance)
         if len(remainder.faces) == 0 or remainder.volume < settings.minimum_chunk_volume:
             output.append(chunk)
             return
@@ -119,7 +196,7 @@ def decompose(mesh, settings, audit):
             raise PlanningError("CHUNK_VOLUME_LOSS", "Chunk decomposition did not conserve volume", before=local.volume, core=core.volume, remainder=remainder.volume)
         core_bodies = list(core.split())
         if len(core_bodies) != 1:
-            # A hook may re-enter the footprint after crossing an air gap. Only
+            # An overhanging branch may re-enter the footprint after crossing an air gap. Only
             # the body connected to the supporting base is actually supported;
             # put higher islands back into the unprinted remainder.
             rooted = [body for body in core_bodies if body.bounds[0, 2] <= low+1e-4]
@@ -130,8 +207,8 @@ def decompose(mesh, settings, audit):
             core = rooted[0]
             # Preserve both sides of the original cut. Re-subtracting the
             # extracted root introduces a second nearly coplanar boolean; on
-            # the tilted Benchy this changed volume by 0.123 mm^3 and wrongly
-            # rejected the entire decomposition. The other core bodies already
+            # a near-coplanar boundary this can change the measured volume and
+            # incorrectly reject an otherwise valid decomposition. The other core bodies already
             # belong to the unprinted complement of this exact partition.
             remainder = boolean([remainder, *(body for body in core_bodies if body is not core)], "union")
             audit.emit("chunk", "Unsupported islands above a gap remain with the protruding branch", data={"chunk": name, "islands": len(core_bodies)-1})
@@ -177,20 +254,7 @@ def decompose(mesh, settings, audit):
                 audit.emit("chunk", "Discarded a zero-volume boolean artifact below numerical tolerance", level="WARNING", data={"volume": branch.volume, "parent": name})
                 continue
             centers = branch.triangles_center
-            contact_tolerance = (min(1e-6,settings.chord_tolerance*1e-3)
-                                 if settings.instruction_shortcut_version >= 5 else
-                                 max(1e-4, settings.chord_tolerance*0.1))
-            center_contact = surface_contacts(core,centers,contact_tolerance,audit.checkpoint)
-            vertex_contact = surface_contacts(core,branch.vertices,contact_tolerance,audit.checkpoint)
-            mask = center_contact & np.all(vertex_contact[branch.faces],axis=1)
-            mask &= np.isfinite(branch.area_faces) & (branch.area_faces > 0)
-            if settings.instruction_shortcut_version >= 5:
-                # Contact is a shared interface with opposite outward normals,
-                # not an arbitrary source face merely close to the parent.
-                for start in range(0,len(centers),16):
-                    _,_,nearest = trimesh.proximity.closest_point(core,centers[start:start+16])
-                    mask[start:start+16] &= np.einsum('ij,ij->i',branch.face_normals[start:start+16],
-                                                     core.face_normals[nearest]) < -.99999
+            mask = _attachment_mask(core, branch, settings, audit)
             if not np.any(mask):
                 raise PlanningError("DETACHED_CHUNK", "An extracted protrusion has no shared supporting face", chunk=name)
             weights = branch.area_faces[mask]

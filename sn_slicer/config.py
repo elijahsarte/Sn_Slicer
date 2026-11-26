@@ -210,6 +210,8 @@ class Settings(Model):
     gpu_mode: Literal["auto", "off"] = "auto"  # Optional large-grid CUDA; VTK still uses OpenGL.
     visual_enabled: bool = True
     record_replay: bool = True
+    performance_profiling: bool = True
+    background_logging: bool = True
     record_state: bool = True
     run_directory: str = "runs"
     output_directory: str = "sliced_models"

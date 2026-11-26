@@ -6,12 +6,12 @@ change neither machine axes nor source geometry; acceptance stays in field.py.
 import numpy as np
 from .audit import PlanningError
 from .math3d import frame,transform_points,unit
-from .field import RotationField,MappedPath
+from .field import RotationField,MappedPath,IdentityField
 
 
 RECOVERABLE=frozenset({'FIELD_DOMAIN_CONDITIONING','FIELD_FOLD','FIELD_NORMAL_CHART',
     'FIELD_SUBSTRATE_ORDER','FIELD_SUBSTRATE_CHART','FIELD_CELL_NORMAL','FIELD_REQUIRES_SUPPORT',
-    'FIELD_DOMAIN_RECOVERY','FIELD_DOMAIN_INTERSECTION','FIELD_DOMAIN_VOLUME'})
+    'FIELD_DOMAIN_RECOVERY','FIELD_DOMAIN_INTERSECTION','FIELD_DOMAIN_VOLUME','OPEN_CONTOUR'})
 
 
 class RigidChartField:
@@ -40,17 +40,169 @@ def chart_frames(chunk):
     return [(frame(support.mean(axis=0),n),score(n)) for n in sorted(unique,key=score)]
 
 
+def attachment_frames(chunk, settings, audit, previous):
+    """Propose local build directions from positive-area shared faces."""
+    from scipy.spatial import cKDTree
+    from .proximity import surface_contacts
+
+    mesh = chunk.mesh
+    support = np.asarray(chunk.support_points)
+    tolerance = min(1e-6, settings.chord_tolerance*1e-3)
+    attached = cKDTree(support).query(mesh.vertices)[0] <= tolerance
+    faces = np.flatnonzero(attached[mesh.faces].all(axis=1) & (mesh.area_faces > 0.))
+    if len(faces):
+        contacts = surface_contacts(chunk.substrate, mesh.triangles_center[faces], tolerance,
+                                    audit.checkpoint, inclusive=True)
+        faces = faces[contacts]
+    if not len(faces):
+        return []
+    directions = -mesh.face_normals[faces]
+    clustered = []
+    minimum_separation = np.cos(np.deg2rad(12.))
+    for index in np.argsort(-mesh.area_faces[faces], kind="stable"):
+        direction = directions[index]
+        if any(direction @ prior >= minimum_separation for prior in clustered):
+            continue
+        clustered.append(direction)
+        if len(clustered) == 16:
+            break
+    origin = support.mean(axis=0)
+
+    def proposal(direction):
+        under = max(0., float(np.min(support@direction)-np.min(mesh.vertices@direction)))
+        return frame(origin, direction), under
+
+    initial = [proposal(direction) for direction in clustered
+               if all(direction @ old[:3, 2] < minimum_separation for old, _ in previous)]
+    initial = sorted((item for item in initial if item[1] <= settings.chord_tolerance), key=lambda item:item[1])[:2]
+    # The earlier angular filter could discard a real attachment normal just
+    # because a PCA axis was nearby. Both the starting section and parent
+    # witness can change substantially across that small tilt.
+    weights = mesh.area_faces[faces]
+    mean_normal = np.average(directions, axis=0, weights=weights)
+    contact_center = np.average(mesh.triangles_center[faces], axis=0, weights=weights)
+    toward = mesh.center_mass-contact_center
+    refined = list(clustered)
+    if np.linalg.norm(mean_normal) > 1e-8:
+        refined.append(unit(mean_normal))
+        if np.linalg.norm(toward) > 1e-8:
+            blend = unit(mean_normal)+unit(toward)
+            if np.linalg.norm(blend) > 1e-8:
+                refined.append(unit(blend))
+    known = [matrix[:3, 2] for matrix, _ in [*previous, *initial]]
+    extra = []
+    for matrix, under in sorted(map(proposal, refined), key=lambda item:item[1]):
+        direction = matrix[:3, 2]
+        if any(direction @ old >= 1.-1e-8 for old in known):
+            continue
+        # Extent below the attachment is a ranking signal. The deforming
+        # chart is intended to correct it, so the depth alone cannot rule it out.
+        extra.append((matrix, under))
+        known.append(direction)
+        if len(extra) == 2:
+            break
+    return initial+extra
+
+
+def planar_layer_order(mesh, substrate, settings, audit):
+    """Conservative geometry proposal using the real parent, without TetGen.
+
+    Sample the very same top/midpoint planes used by conventional_paths. A
+    prior section or real parent section must cover each new section within
+    the ordinary overhang allowance. This is only geometry preflight; actual
+    bead contact, collision, reach, and interpolation remain mandatory.
+    """
+    from .geometry import section
+    from shapely.ops import unary_union
+    low, high = mesh.bounds[:,2]
+    h=float(settings.layer_height)
+    tol=min(.03,h*.05)
+    prior=None;prior_z=None
+    # The parent is a separate solid: positive interior overlap is not a
+    # valid witness for this fallback (apart from numerical boundary noise).
+    area_tol=max(1e-9,settings.line_width**2*1e-5)
+    for layer in range(max(1,int(np.ceil((high-low)/h)))):
+        audit.checkpoint()
+        bottom=low+layer*h
+        thickness=min(h,high-bottom)
+        if thickness<=0:continue
+        z=min(low+(layer+1)*h,high-1e-6)
+        mid=bottom+thickness/2
+        current=section(mesh,z)
+        middle=section(mesh,mid)
+        if middle.intersection(section(substrate,mid)).area>area_tol:return False
+        if current.is_empty:continue
+        # Account for curved parent contact at the true bead underside. A
+        # tiny axial window avoids losing an exact shared boundary to section
+        # degeneracy; it does not authorize support from a future layer.
+        witnesses=[section(substrate,bottom+d) for d in (-tol,-tol*.5,0.,tol*.5,tol)]
+        if prior is not None and prior_z is not None and z-prior_z<=h+tol:
+            witnesses.append(prior)
+        allowed=unary_union(witnesses).buffer(thickness*np.tan(np.deg2rad(settings.max_overhang))+1e-6)
+        if current.difference(allowed).area>area_tol:return False
+        prior,prior_z=current,z
+    return prior is not None
+
+
+def planar_chart(chunk, settings, audit, proposals, *, start_number=0):
+    """Try undeformed charts on the entire source solid, never drop material."""
+    for number,(matrix,under) in enumerate(proposals, start=start_number):
+        audit.checkpoint()
+        inverse=np.linalg.inv(matrix)
+        mesh=chunk.mesh.copy();mesh.apply_transform(inverse)
+        parent=chunk.substrate.copy();parent.apply_transform(inverse)
+        # Native B-rep section provenance refers to the imported original
+        # frame, even if this rigid rotation happens to preserve its bounds.
+        mesh.metadata.pop('native_section',None)
+        parent.metadata.pop('native_section',None)
+        try:
+            if not planar_layer_order(mesh,parent,settings,audit):continue
+        except PlanningError as exc:
+            if exc.code!='OPEN_CONTOUR':raise
+            audit.emit('field_planar_rejected','Rejected a planar chart with an open section',level='DEBUG',data={'proposal':number})
+            continue
+        audit.emit('field_planar_recovery','Selected an undeformed rigid chart after parent/layer-order preflight',
+                   data={'chunk':chunk.id,'proposal':number,'chart_to_chunk':matrix,
+                         'source_extent_below_attachment_mm':under,'boundary_changed':False,
+                         'kinematics_evaluated':False,'actual_material_checks_required':True})
+        return RigidChartField(IdentityField(mesh),matrix)
+    return None
+
+
 def prepare_field_chart(chunk,settings,audit):
-    remaining=[settings.field_meshing_time_limit]
+    from .meshing import MeshingAllowance
+    remaining=MeshingAllowance(settings.field_meshing_time_limit)
+    domains={}
+    native_timeout = None
+    deferred = []
+    search_frames = (chunk.substrate is not None and len(chunk.support_points) >= 3
+                     and settings.instruction_shortcut_version >= 5)
+    defer_large_repairs = search_frames and settings.instruction_shortcut_version >= 6
     try:
         return RotationField(chunk.mesh,settings,audit,chunk.support_points,substrate=chunk.substrate,
-                             _meshing_remaining=remaining)
+                             _meshing_remaining=remaining,_domain_cache=domains,
+                             _defer_large_repairs=defer_large_repairs)
     except PlanningError as original:
-        if (original.code not in RECOVERABLE or chunk.substrate is None
-                or len(chunk.support_points)<3 or settings.instruction_shortcut_version<5):raise
+        if original.code == 'FIELD_MESHER_TIME_LIMIT' and domains:
+            native_timeout = original
+        may_reuse = bool(domains) and original.code == 'FIELD_CELL_LIMIT'
+        if not search_frames or (original.code not in RECOVERABLE and native_timeout is None and not may_reuse):
+            raise
+        if original.details.get('deferred_large_repairs'):
+            deferred.append(('original', None, 0.))
         failures=[{'frame':'original','code':original.code}]
         final=original
-    for number,(matrix,under) in enumerate(chart_frames(chunk)):
+    proposals=chart_frames(chunk)
+    # Prefer a checked undeformed chart over another expensive deformation
+    # search when conventional fallback is explicitly permitted. A rigid
+    # chart changes only the source slicing coordinates, not the machine.
+    if settings.allow_planar_fallback and settings.instruction_shortcut_version>=6:
+        planar=planar_chart(chunk,settings,audit,proposals)
+        if planar is not None:return planar
+    ordinary_frame_count = len(proposals)
+    if settings.instruction_shortcut_version >= 6:
+        proposals.extend(attachment_frames(chunk, settings, audit, proposals))
+    def rigid_field(number, matrix, under, defer):
         audit.checkpoint();inverse=np.linalg.inv(matrix)
         mesh=chunk.mesh.copy();mesh.apply_transform(inverse)
         bed=chunk.substrate.copy();bed.apply_transform(inverse)
@@ -58,17 +210,54 @@ def prepare_field_chart(chunk,settings,audit):
         audit.emit('field_chart_proposal','Testing a rigid slicing chart with the real curved attachment retained',
                    data={'chunk':chunk.id,'proposal':number,'chart_to_chunk':matrix,
                          'source_extent_below_attachment_mm':under,'boundary_changed':False,
-                         'machine_axes_changed':False,'native_meshing_seconds_remaining':remaining[0]})
+                         'machine_axes_changed':False,'native_meshing_seconds_remaining':remaining[0],
+                         'defer_large_repairs':defer})
+        field=RotationField(mesh,settings,audit,support,substrate=bed,
+                            _contact_mode='preserve',_meshing_remaining=remaining,
+                            _domain_cache=domains,_chart_to_source=matrix,_defer_large_repairs=defer)
+        audit.emit('field_chart_selected','Selected a fully checked source-frame attachment chart',
+                   data={'chunk':chunk.id,'proposal':number,'chart_to_chunk':matrix,
+                         'previous_geometry_failures':failures})
+        return RigidChartField(field,matrix)
+
+    def failure(number, exc, *, retry=False):
+        nonlocal final, native_timeout
+        if exc.code == 'FIELD_MESHER_TIME_LIMIT' and domains:
+            native_timeout = exc
+        elif exc.code not in RECOVERABLE and not (exc.code == 'FIELD_CELL_LIMIT' and domains):
+            raise exc
+        final = exc
+        record = {'frame': number, 'code': exc.code}
+        if retry:
+            record['deferred_repair_retry'] = True
+        failures.append(record)
+
+    for number,(matrix,under) in enumerate(proposals):
+        if number >= ordinary_frame_count and settings.allow_planar_fallback:
+            planar = planar_chart(chunk, settings, audit, [(matrix, under)], start_number=number)
+            if planar is not None:
+                return planar
         try:
-            field=RotationField(mesh,settings,audit,support,substrate=bed,
-                                _contact_mode='preserve',_meshing_remaining=remaining)
-            audit.emit('field_chart_selected','Selected a fully checked source-frame attachment chart',
-                       data={'chunk':chunk.id,'proposal':number,'chart_to_chunk':matrix,
-                             'previous_geometry_failures':failures})
-            return RigidChartField(field,matrix)
+            return rigid_field(number, matrix, under, defer_large_repairs)
         except PlanningError as exc:
-            if exc.code not in RECOVERABLE:raise
-            final=exc;failures.append({'frame':number,'code':exc.code})
+            failure(number, exc)
+            if exc.details.get('deferred_large_repairs'):
+                deferred.append((number, matrix, under))
+    if deferred:
+        audit.emit('field_deferred_repairs', 'Revisiting chart proposals with deferred large determinant repairs',
+                   data={'chunk': chunk.id, 'frames': [number for number, _, _ in deferred]})
+    for number, matrix, under in deferred:
+        audit.checkpoint()
+        try:
+            if matrix is None:
+                return RotationField(chunk.mesh, settings, audit, chunk.support_points, substrate=chunk.substrate,
+                                     _meshing_remaining=remaining, _domain_cache=domains)
+            return rigid_field(number, matrix, under, False)
+        except PlanningError as exc:
+            failure(number, exc, retry=True)
+    if native_timeout is not None:
+        native_timeout.details['rigid_chart_attempts'] = failures
+        raise native_timeout
     final.details['rigid_chart_attempts']=failures
     if len({r['code'] for r in failures})>1:
         raise PlanningError('FIELD_CHART_SEARCH',

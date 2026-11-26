@@ -29,6 +29,52 @@ def mapped_path(source, mapped=None):
     return MappedPath(points, np.tile([0., 0., 1.], (len(points), 1)), np.ones(len(points)), np.asarray(source, dtype=float))
 
 
+@pytest.mark.parametrize('flow', ['widths', 'extrusion'])
+def test_closed_wall_seam_keeps_material_on_each_directed_edge(flow):
+    from sn_slicer.deposition_routes import closed_wall_starts
+
+    points = np.array([[0., 0., .4], [1., 0., .4], [1., 1., .4], [0., 1., .4], [0., 0., .4]])
+    options = {'widths': np.array([.1, .2, .3, .4]), 'extrusion': np.array([0., .3, .1, .4, .2])}
+    path = PathSegment(points, 0, 'wall', .4, **{flow: options[flow]})
+    samples = np.insert(points, 1, [.5, 0., .4], axis=0)
+    mapped = mapped_path(samples)
+    mapped.thickness_scales = np.array([1., 1.1, 1.2, 1.3, 1.4, 1.])
+
+    first, rotated, mapped_rotated = next(closed_wall_starts(path, mapped))
+    assert first == 2
+    np.testing.assert_array_equal(rotated.points, points[[2, 3, 0, 1, 2]])
+    indices = [3, 4, 0, 1, 2, 3]
+    np.testing.assert_array_equal(mapped_rotated.source_points, samples[indices])
+    np.testing.assert_array_equal(mapped_rotated.thickness_scales, mapped.thickness_scales[indices])
+    order = [2, 3, 0, 1] if flow == 'widths' else [0, 3, 4, 1, 2]
+    np.testing.assert_array_equal(getattr(rotated, flow), options[flow][order])
+
+
+def test_closed_wall_only_retries_a_failed_arrival_before_any_instructions(build, monkeypatch):
+    planner, chunk, area = build
+    points = np.array([[0., 0., .4], [1., 0., .4], [1., 1., .4], [0., 1., .4], [0., 0., .4]])
+    path = PathSegment(points, 0, 'wall', .4)
+    starts = []
+    committed = False
+
+    def plan_path_impl(chunk, path, mapped, material_area, path_index, *, arrival_limit=None):
+        starts.append((tuple(path.points[0]), arrival_limit))
+        if arrival_limit is None:
+            if committed:
+                planner.plan.instructions.append(object())
+            raise PlanningError('NO_ARRIVAL_ROUTE', 'Closed wall start is blocked')
+        return True
+
+    monkeypatch.setattr(planner, '_plan_path_impl', plan_path_impl)
+    assert planner._plan_path(chunk, path, mapped_path(points), area, 0)
+    assert starts == [(tuple(points[0]), None), (tuple(points[2]), min(12., planner.settings.arrival_time_limit/3))]
+    starts.clear()
+    committed = True
+    with pytest.raises(PlanningError, match='blocked'):
+        planner._plan_path(chunk, path, mapped_path(points), area, 0)
+    assert starts == [(tuple(points[0]), None)]
+
+
 def test_logged_benchy_fragment_emits_no_travel_or_extrusion(build):
     planner, chunk, area = build
     # Saved run 20261103T175648-8edf7404, events 88381-88386.
@@ -154,3 +200,55 @@ def test_field_roundoff_conserves_flow_on_each_side_of_a_height_marker(build):
     lengths[3] = 0.
     with pytest.raises(PlanningError, match='collapsed'):
         transfer(heights)
+
+
+def test_field_roundoff_checks_actual_lateral_and_underside_errors_on_a_tiny_bend(build):
+    from sn_slicer.path_roundoff import conserve_roundoff
+
+    planner, _, _ = build
+    points = 1e-9*np.array([[-50., 0., 0.], [-18., 0., 0.], [-9., 1.5, 0.],
+                            [0., 0., 0.], [0., 0., 0.], [4., 0., 0.], [30., 0., 0.]])
+    source = points.copy()
+    source[:, 1] = 0.
+    lengths = np.linalg.norm(np.diff(points, axis=0), axis=1)
+    source_lengths = np.linalg.norm(np.diff(source, axis=0), axis=1)
+    heights = np.array([.15, .15, .15, .15, .41, .41, .41])
+    amounts = source_lengths*.1
+    normals = np.broadcast_to([0., 0., 1.], points.shape).copy()
+
+    def checked(directions):
+        return conserve_roundoff(lengths, source_lengths, amounts, .1, planner.settings,
+                                 'wall', planner.audit, mapped_field=True,
+                                 field_profile=(points, source, heights), field_normals=directions)
+
+    usable, result, transfers = checked(normals)
+    np.testing.assert_array_equal(usable, [True, False, False, False, False, True])
+    assert result.sum() == pytest.approx(amounts.sum(), abs=1e-20)
+    assert transfers[0][0]['physical_chord_deviation_mm'] == pytest.approx(1.5e-9)
+    assert transfers[0][0]['one_sided_height_marker'] == 3
+    normals[2] = [1., 0., 0.]
+    with pytest.raises(PlanningError, match='collapsed'):
+        checked(normals)
+
+
+def test_resolvable_height_side_retains_a_move_and_the_exact_marker(build):
+    from sn_slicer.path_roundoff import resolvable_height_sides
+
+    planner, _, _ = build
+    points = 1e-9*np.array([[-40., 0., 0.], [-7., 0., 0.], [0., 0., 0.],
+                            [0., 0., 0.], [5., 1.5, 0.], [10.7, 0., 0.], [50., 0., 0.]])
+    source = points.copy()
+    source[:, 1] = 0.
+    lengths = np.linalg.norm(np.diff(points, axis=0), axis=1)
+    source_lengths = np.linalg.norm(np.diff(source, axis=0), axis=1)
+    normals = np.broadcast_to([0., 0., 1.], points.shape)
+    heights = np.array([.15, .15, .15, .41, .41, .41, .41])
+    keep, result = resolvable_height_sides(lengths, source_lengths, points, source, heights,
+                                           normals, planner.settings)
+    np.testing.assert_array_equal(keep, [0, 1, 2, 3, 5, 6])
+    assert result[0]['height_marker'] == 2
+    assert result[0]['mapped_chord_mm'] == pytest.approx(1.07e-8)
+    assert result[0]['mapped_deviation_mm'] == pytest.approx(1.5e-9)
+    heights[4] += .1
+    assert not resolvable_height_sides(lengths, source_lengths, points, source, heights,
+                                       normals, planner.settings)[1]

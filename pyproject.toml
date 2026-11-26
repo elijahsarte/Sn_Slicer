@@ -38,3 +38,5 @@ package-dir = {"sn_slicer._help" = "docs"}
 testpaths = ["tests"]
 addopts = "-ra"
 qt_api = "pyside6"
+
+markers = ["no_profile: test owns its own profiler and must run without outer instrumentation"]

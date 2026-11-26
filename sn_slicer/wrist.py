@@ -4,7 +4,10 @@ New analytic geometry, not extracted from main.ipynb. Custom chains and pivots
 remain on the general solver. Motion interpolation and collisions remain with
 the planner; this only constructs exact endpoint alternatives.
 """
+
+from .performance import timed
 import itertools
+import math
 import warnings
 from functools import lru_cache
 
@@ -35,12 +38,23 @@ def detect_wrist(machine):
 @lru_cache(maxsize=2048)
 def _euler_base(matrix_bytes,sequence):
     matrix=np.frombuffer(matrix_bytes,dtype=np.float64).reshape(3,3)
+    # For a proper rotation and a nonsingular Tait-Bryan sequence,
+    # relabel axes into XYZ. Odd permutations reverse angle signs.
+    if sequence in ('XYZ','XZY','YXZ','YZX','ZXY','ZYX'):
+        i,j,k=map('XYZ'.index,sequence);parity=1 if sequence in ('XYZ','YZX','ZXY') else -1
+        sine=float(matrix[i,k]);cosine=math.hypot(float(matrix[i,i]),float(matrix[i,j]))
+        if cosine>1e-6 and np.max(np.abs(matrix.T@matrix-np.eye(3)))<1e-12 and np.linalg.det(matrix)>0:
+            return (parity*math.degrees(math.atan2(-matrix[j,k],matrix[k,k])),
+                    parity*math.degrees(math.atan2(sine,cosine)),
+                    parity*math.degrees(math.atan2(-matrix[i,j],matrix[i,i])))
+    # Retain SciPy's projection and gimbal-lock convention for all other cases.
     with warnings.catch_warnings():
         warnings.simplefilter('ignore',UserWarning)
-        base=Rotation.from_matrix(matrix).as_euler(sequence,degrees=True)
+        base=Rotation.from_matrix(matrix.copy()).as_euler(sequence,degrees=True)
     return tuple(base)
 
 
+@timed('kinematics.euler_states')
 def euler_states(matrix,sequence,minimum,maximum,reference):
     """Exact bounded memoization of point-independent Euler arithmetic only."""
     matrix_bytes=np.asarray(matrix,dtype=np.float64).tobytes()
@@ -61,21 +75,63 @@ def _euler_values(matrix_bytes,sequence,minimum,maximum,reference_third):
             branches.append(np.array([base[0]-parity*np.sign(base[1])*third,base[1],third]))
     seen=set();result=[]
     for branch in branches:
-        windings=[range(int(np.ceil((lo-v)/360-1e-9)),int(np.floor((hi-v)/360+1e-9))+1) for v,lo,hi in zip(branch,minimum,maximum)]
-        values=[];keys=[];pending=set()
-        for winding in itertools.product(*windings):
-            value=np.clip(branch+360*np.array(winding),minimum,maximum)
-            key=tuple(np.round(value,9))
-            if key in seen or key in pending:continue
-            values.append(value);keys.append(key);pending.add(key)
-        if not values:continue
-        # Evaluate the same exact Euler representations together, preserving
-        # branch/winding order and the original absolute matrix tolerance.
-        matrices=Rotation.from_euler(sequence,np.asarray(values),degrees=True).as_matrix()
-        valid=np.all(np.abs(matrices-matrix)<=1e-8,axis=(1,2))
-        for value,key,accepted in zip(values,keys,valid):
-            if accepted:
-                seen.add(key);value.flags.writeable=False;result.append(value)
+        windings=[range(math.ceil((lo-v)/360-1e-9),math.floor((hi-v)/360+1e-9)+1) for v,lo,hi in zip(branch,minimum,maximum)]
+        regular = abs(abs(base[1])-90)>=1e-7
+        interior = (sequence in ('XYZ','XZY','YXZ','YZX','ZXY','ZYX')
+                    and all(len(w) for w in windings)
+                    and all(abs(v+360*k)<=36000 and lo<=v+360*k<=hi
+                            for v,w,lo,hi in zip(branch,windings,minimum,maximum)
+                            for k in (w.start,w.stop-1)))
+        # Interior nonsingular branches are disjoint, even after rounding to
+        # nine digits: the alternate branch shifts the outer angles by 180.
+        # Verify one representative for large winding families; a 360-degree
+        # shift is mathematically identical, and moderate arguments leave
+        # substantial numerical headroom below the acceptance threshold.
+        count=math.prod(len(w) for w in windings)
+        periodic = (interior and count>=16
+                    and np.max(np.abs(Rotation.from_euler(sequence,branch,degrees=True).as_matrix()-matrix))<=1e-9)
+        products=itertools.product(*windings)
+        for start in range(0,count,1024):
+            if count>=64 and interior:
+                index=np.arange(start,min(start+1024,count));n1,n2=len(windings[1]),len(windings[2])
+                shifts=np.column_stack((index//(n1*n2)+windings[0].start,(index//n2)%n1+windings[1].start,index%n2+windings[2].start))
+            else:
+                shifts=np.asarray(list(itertools.islice(products,1024)))
+            values=branch+360*shifts
+            if not interior:values=np.clip(values,minimum,maximum)
+            if periodic:
+                if regular:
+                    values.flags.writeable=False;result.extend(values)
+                else:
+                    for value,key in zip(values,np.round(values,9).tolist()):
+                        key=tuple(key)
+                        if key not in seen:
+                            seen.add(key);value.flags.writeable=False;result.append(value)
+                continue
+            if sequence in ('XYZ','XZY','YXZ','YZX','ZXY','ZYX') and np.max(np.abs(values),initial=0.)<=36000.:
+                i,j,k=map('XYZ'.index,sequence);parity=1 if sequence in ('XYZ','YZX','ZXY') else -1
+                a,b,c=np.deg2rad(values*parity).T
+                ca,cb,cc=np.cos([a,b,c]);sa,sb,sc=np.sin([a,b,c])
+                matrices=np.empty((len(values),3,3))
+                matrices[:,i,i]=cb*cc;matrices[:,i,j]=-cb*sc;matrices[:,i,k]=sb
+                matrices[:,j,i]=ca*sc+sa*sb*cc;matrices[:,j,j]=ca*cc-sa*sb*sc;matrices[:,j,k]=-sa*cb
+                matrices[:,k,i]=sa*sc-ca*sb*cc;matrices[:,k,j]=sa*cc+ca*sb*sc;matrices[:,k,k]=ca*cb
+            else:matrices=Rotation.from_euler(sequence,values,degrees=True).as_matrix()
+            err=np.max(np.abs(matrices-matrix),axis=(1,2))
+            valid=err<=1e-8
+            # At the acceptance boundary use the original exact check.
+            borderline=np.abs(err-1e-8)<1e-11
+            if np.any(borderline):valid[borderline]=np.all(np.abs(Rotation.from_euler(sequence,values[borderline],degrees=True).as_matrix()-matrix)<=1e-8,axis=(1,2))
+            # Regular branches have disjoint windings except at the gimbal
+            # singularity. Keep exact verification and stable deduplication.
+            accepted=values[valid]
+            if regular and interior:
+                accepted.flags.writeable=False;result.extend(accepted)
+                continue
+            for value,key in zip(accepted,np.round(accepted,9).tolist()):
+                key=tuple(key)
+                if key not in seen:
+                    seen.add(key);value.flags.writeable=False;result.append(value)
     return tuple(result)
 
 
@@ -92,6 +148,7 @@ def local_states(states,current,broad):
             if broad or not np.any(abs(state-current)>180+1e-6)]
 
 
+@timed('kinematics.orientation_branches')
 def _orientation_branches(kin,normal,tangent,current,settings,audit,rotary,broad,world):
     """Point-independent legal rotations; retain branches outside the XYZ reach."""
     bed0=Rotation.from_euler('XYZ',current[3:6],degrees=True).as_matrix()
@@ -135,13 +192,18 @@ def _orientation_branches(kin,normal,tangent,current,settings,audit,rotary,broad
         matrix_seen.add(matrix_key);audit.checkpoint()
         bed_states=local_states((current[3:6],) if world else euler_states(bed,'XYZ',kin.minimum[3:6],kin.maximum[3:6],current[3:6]),current[3:6],broad)
         head_states=local_states(euler_states(head,kin.wrist_sequence,kin.minimum[6:9],kin.maximum[6:9],current[6:9]),current[6:9],broad)
-        for b,h in itertools.product(bed_states,head_states):
-            key=tuple(np.round(np.r_[b,h],8))
-            if key in seen:continue
-            seen.add(key);branches.append((bed,head,b,h))
+        products=itertools.product(bed_states,head_states)
+        while True:
+            batch=list(itertools.islice(products,1024))
+            if not batch:break
+            rounded=np.round(np.asarray(batch).reshape(-1,6),8)
+            for (b,h),row in zip(batch,rounded):
+                key=tuple(row)
+                if key in seen:continue
+                seen.add(key);branches.append((bed,head,b,h))
     # Compile the ACTUAL FK matrices of every legal representation once.
     # Keep desired matrices separately so endpoint equations are unchanged.
-    rotations=np.array([np.r_[b,h] for _,_,b,h in branches]).reshape(-1,6)
+    rotations=np.asarray([(b,h) for _,_,b,h in branches]).reshape(-1,6)
     desired_bed=np.array([b for b,_,_,_ in branches]).reshape(-1,3,3)
     desired_head=np.array([h for _,h,_,_ in branches]).reshape(-1,3,3)
     # detect_wrist proves this rigid topology. Use precisely forward()'s bed
@@ -167,6 +229,7 @@ def _orientation_branches(kin,normal,tangent,current,settings,audit,rotary,broad
             normal_error,tangent_error,pure_yaw),len(matrix_seen)
 
 
+@timed('kinematics.wrist_inverse')
 def solve_wrist(kin,point,normal,tangent,current,settings,audit,rotary,broad,world):
     from .kinematics import Candidate,DeferredPose
     from .quality import batch_pose_quality
@@ -212,6 +275,7 @@ def solve_wrist(kin,point,normal,tangent,current,settings,audit,rotary,broad,wor
     return candidates
 
 
+@timed('kinematics.upright_wrist')
 def upright_wrist(kin,point,normal,tangent,current,settings,audit,rotary,yaw):
     """A direct upright family; world yaw is independent of normal fidelity.
 
@@ -240,22 +304,43 @@ def upright_wrist(kin,point,normal,tangent,current,settings,audit,rotary,yaw):
     joints=[];keys=[];seen=set()
     beds=list(euler_states(bed,'XYZ',kin.minimum[3:6],kin.maximum[3:6],current[3:6]))
     for head in heads:
-        for b,h in itertools.product(beds,euler_states(head,kin.wrist_sequence,kin.minimum[6:9],kin.maximum[6:9],current[6:9])):
-            audit.checkpoint();xyz=bed@point-head@np.asarray(kin.machine.tcp)
-            q=np.r_[xyz,b,h];key=tuple(np.round(q,9))
-            if key in seen or np.any(q<kin.minimum-1e-7) or np.any(q>kin.maximum+1e-7):continue
-            seen.add(key);joints.append(np.clip(q,kin.minimum,kin.maximum))
-            keys.append((bed.tobytes(),head.tobytes(),joints[-1][:3].tobytes()))
+        xyz=bed@point-head@np.asarray(kin.machine.tcp)
+        if not np.all((xyz>=kin.minimum[:3]-1e-7)&(xyz<=kin.maximum[:3]+1e-7)):
+            audit.checkpoint()
+            continue
+        hs=list(euler_states(head,kin.wrist_sequence,kin.minimum[6:9],kin.maximum[6:9],current[6:9]))
+        bed_key,head_key=bed.tobytes(),head.tobytes()
+        xyz=np.clip(xyz,kin.minimum[:3],kin.maximum[:3]);endpoint=(bed_key,head_key,xyz.tobytes())
+        count=len(beds)*len(hs)
+        if not count:continue
+        bs=np.asarray(beds);hs=np.asarray(hs)
+        for start in range(0,count,1024):
+            i=np.arange(start,min(start+1024,count));q=np.empty((len(i),9))
+            q[:,:3]=xyz;q[:,3:6]=bs[i//len(hs)];q[:,6:]=hs[i%len(hs)]
+            if rotary:
+                # Only one head family; both Euler lists are already unique
+                # under the same rounded key and bounded by joint limits.
+                for value in q:
+                    audit.checkpoint();joints.append(value);keys.append(endpoint)
+            else:
+                for value,key in zip(q,np.round(q,9)):
+                    audit.checkpoint();key=tuple(key)
+                    if key in seen:continue
+                    seen.add(key);joints.append(value);keys.append(endpoint)
     if not joints:return []
     q=np.asarray(joints);beds=Rotation.from_euler('XYZ',q[:,3:6],degrees=True).as_matrix()
     heads=Rotation.from_euler(kin.wrist_sequence,q[:,6:9],degrees=True).as_matrix()
     tips=q[:,:3]+heads@np.asarray(kin.machine.tcp);targets=beds@point;ups=heads[:,:,2]
     errors=np.linalg.norm(tips-targets,axis=1)
     scores=batch_pose_quality(kin,q,tips,ups,targets,current)
+    # Evaluate exactly the same angular predicate for every candidate in a
+    # vectorized batch. Normalize both operands, as in math3d.angle.
+    def angular(a,b):
+        return np.rad2deg(np.arccos(np.clip(np.sum(unit(a)*unit(b),axis=1),-1.,1.)))
+    normal_errors=angular(ups,beds@n)
+    tangent_errors=angular(heads@kin.tool_tangent,beds@t) if rotary else np.zeros(len(q))
+    valid=(errors<=settings.position_tolerance)&(normal_errors<=settings.orientation_tolerance)&(tangent_errors<=settings.orientation_tolerance)
     result=[]
-    for i in range(len(q)):
-        normal_error=angle(ups[i],beds[i]@n)
-        tangent_error=angle(heads[i]@kin.tool_tangent,beds[i]@t) if rotary else 0.
-        if errors[i]>settings.position_tolerance or max(normal_error,tangent_error)>settings.orientation_tolerance:continue
-        result.append(Candidate(DeferredPose(kin,q[i],tips[i],ups[i]),tuple(scores[i]),float(errors[i]),normal_error,tangent_error,rotary,True,endpoint_key=keys[i]))
+    for i in np.flatnonzero(valid):
+        result.append(Candidate(DeferredPose(kin,q[i],tips[i],ups[i]),tuple(scores[i]),float(errors[i]),float(normal_errors[i]),float(tangent_errors[i]),rotary,True,endpoint_key=keys[i]))
     return sorted(result,key=lambda c:c.score)

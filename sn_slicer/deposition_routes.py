@@ -15,6 +15,10 @@ from .instruction_shortcuts import ProofAudit
 from .math3d import angle, transform_points, unit
 
 
+# Compatibility export for callers of the existing seam helper.
+from .path_arrival import closed_wall_starts
+
+
 @dataclass
 class TargetRouteSpace:
     """The continuous orientation and heading fiber over one part-space TCP."""
@@ -74,9 +78,16 @@ def target_candidates(planner, point, normal, tangent, rotary, *, deposition, ne
         witnesses = ((direction, space.forward, rotary) for direction in
                      planner.deposition_support.iter_normal_proposals(point, space.up, planner._layer_thickness,
                                                                      audit=audit))
+    from .search_frontier import certified_direction_stream
+    from .normal_clearance import rigid_tool_normal_obstruction
+    stats=getattr(getattr(planner,'plan',None),'stats',None)
+    prune=(getattr(planner,'_verify_prefix',None) is None and not getattr(kin,'wrist_sequence',None) and not getattr(kin,'analytic_cartesian',False))
+    if prune:
+        frames=certified_direction_stream(frames,kin,planner.world,point,settings.orientation_tolerance,audit,stats)
+        rolls=certified_direction_stream(rolls,kin,planner.world,point,settings.orientation_tolerance,audit,stats)
     seen = set()
     for pair in zip_longest(rolls, witnesses, frames):
-        for frame in pair:
+        for stream_index,frame in enumerate(pair):
             if frame is None:
                 continue
             audit.checkpoint()
@@ -90,6 +101,10 @@ def target_candidates(planner, point, normal, tangent, rotary, *, deposition, ne
                 if np.linalg.norm(heading) < 1e-9:
                     continue
                 heading = unit(heading)
+            if (stream_index==1 and prune
+                    and rigid_tool_normal_obstruction(kin,planner.world,point,target,settings.orientation_tolerance)):
+                if stats is not None:stats['certified_direction_proposals_skipped']=stats.get('certified_direction_proposals_skipped',0)+1
+                continue
             if deposition:
                 height = deposition_height(planner._layer_thickness, angle(target, normal))
                 if not planner.deposition_support.contacts(np.array([point]), np.array([target]), height)[0]:

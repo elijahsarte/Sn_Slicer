@@ -39,6 +39,24 @@ MAX_BEADS = 2_000_000
 
 class MotionReuseDeclined(Exception):
     """Fail closed: retry global planning from preserved geometry, not a bad copy."""
+    code = 'MOTION_REUSE_DECLINED'
+
+
+def check_speculative_budget(checkpoint, deadline, clock=time.monotonic):
+    checkpoint()
+    if clock() >= deadline:
+        raise MotionReuseDeclined('Isolated machine-instruction search exhausted its '
+                                  '180-second speculative CPU/wall budget; mapped geometry remains usable')
+
+
+def check_speculative_opportunity(geometry_backlog):
+    if geometry_backlog is not None and geometry_backlog.is_set():
+        raise MotionReuseDeclined('Unassigned geometry takes priority over optional isolated machine planning')
+
+
+def check_ordered_motion(event):
+    if event is not None and event.is_set():
+        raise MotionReuseDeclined('The ordered planner already took this chunk')
 
 
 def _array_hash(digest, array):
@@ -111,11 +129,7 @@ def preplan_chunk(chunk, prepared, document, machine, settings, component_meshes
 
     class ControlledAudit(Audit):
         def checkpoint(self):
-            checkpoint()
-            if time.monotonic() >= deadline:
-                raise MotionReuseDeclined('Isolated machine-instruction search exhausted its '
-                                          '180-second speculative CPU/wall budget; '
-                                          'mapped geometry remains usable')
+            check_speculative_budget(checkpoint,deadline)
             super().checkpoint()
 
     audit = ControlledAudit(run_settings, Path(directory) / 'isolated_motion')
@@ -139,7 +153,7 @@ def preplan_chunk(chunk, prepared, document, machine, settings, component_meshes
             'fingerprint': chunk_fingerprint(chunk),
             'document_digest': document.digest,
             'machine_sha256': sha256(machine.model_dump_json().encode()).hexdigest(),
-            'settings_sha256': sha256(settings.model_dump_json().encode()).hexdigest(),
+            'settings_sha256': sha256(settings.model_dump_json(exclude={'performance_profiling'}).encode()).hexdigest(),
             'prepared_sha256': sha256(Path(prepared).read_bytes()).hexdigest(),
             'home': planner.kinematics.home.tolist(),
             'original_attachment_frame': chunk.to_part.tolist(),
@@ -183,10 +197,17 @@ def read_motion(path, chunk, document, machine, settings, prepared):
         'fingerprint': chunk_fingerprint(chunk),
         'document_digest': document.digest,
         'machine_sha256': sha256(machine.model_dump_json().encode()).hexdigest(),
-        'settings_sha256': sha256(settings.model_dump_json().encode()).hexdigest(),
+        'settings_sha256': sha256(settings.model_dump_json(exclude={'performance_profiling'}).encode()).hexdigest(),
         'prepared_sha256': sha256(Path(prepared).read_bytes()).hexdigest(),
     }
-    if any(manifest.get(k) != v for k, v in expected.items()):
+    # Older and externally constructed archives may hash the entire Settings
+    # object. The diagnostic toggle cannot change physical instructions.
+    compatible_settings = {expected['settings_sha256']}
+    for enabled in (True, False):
+        legacy = settings.model_copy(update={'performance_profiling': enabled})
+        compatible_settings.add(sha256(legacy.model_dump_json().encode()).hexdigest())
+    if (manifest.get('settings_sha256') not in compatible_settings or
+            any(manifest.get(k) != v for k, v in expected.items() if k != 'settings_sha256')):
         raise MotionReuseDeclined('Stale model, machine, setting, or prepared-geometry certificate')
     commands, contours = content.get('commands'), content.get('contours')
     if (not isinstance(commands, list) or not 1 <= len(commands) <= MAX_COMMANDS

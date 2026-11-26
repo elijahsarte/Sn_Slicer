@@ -58,6 +58,17 @@ def records(block):
             yield dict(zip(FIELDS, values))
 
 
+def record_at(block, index):
+    """Decode one instruction in a translated recipe in constant space."""
+    size=len(block['template']);copies=block['copies']
+    if not isinstance(copies,int) or copies<1 or size*copies>1_000_000:
+        raise ValueError('Invalid instruction block size')
+    if not 0<=index<size*copies:raise IndexError(index)
+    copy, offset=divmod(index,size)
+    return next(records({**block,'template':[block['template'][offset]],
+                         'copies':1,'first_copy':block['first_copy']+copy}))
+
+
 def last_record(block):
     single = {**block, 'template': block['template'][-1:], 'copies': 1,
               'first_copy': block['first_copy']+block['copies']-1}

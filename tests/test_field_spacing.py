@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 from scipy.spatial import Delaunay
 
-from sn_slicer.field_spacing import LayerSpacing
+from sn_slicer.field_spacing import LayerDomain, LayerSpacing
 
 
 def test_normal_spacing_crosses_affine_cells_instead_of_extrapolating_local_gradient():
@@ -36,6 +36,31 @@ def test_spacing_ray_does_not_reenter_a_disconnected_solid_across_a_void():
     # Reject that 2mm ray across air; retain only the local 1mm proposal,
     # which the planner must subsequently validate against actual material.
     assert field.height(np.array([0.,0.,2.5]),np.array([0.,0.,1.]),np.array([0.,0.,2.]),2.) == pytest.approx(1.)
+
+
+def test_shared_source_domain_keeps_each_deformations_spacing_and_cache():
+    original = np.array([[x, y, z] for z in (0., 1.) for x in (-1., 1.) for y in (-1., 1.)])
+    cells = Delaunay(original).simplices
+    old = (original[cells[:, 1:]]-original[cells[:, 0, None]]).transpose(0, 2, 1)
+    domain = LayerDomain(original, cells)
+    point = np.array([0., 0., .7])
+    normal = np.array([0., 0., 1.])
+    heights = []
+    caches = []
+    for scale in (1., 2.):
+        warped = original*np.array([1., 1., scale])
+        edges = (warped[cells[:, 1:]]-warped[cells[:, 0, None]]).transpose(0, 2, 1)
+        jacobians = old@np.linalg.inv(edges)
+        fresh = LayerSpacing(original, warped, cells, jacobians)
+        shared = LayerSpacing(original, warped, cells, jacobians, domain=domain, build_gradient=fresh.gradient)
+        assert shared.index is domain.index
+        query = point, normal, point*[1., 1., scale], .4
+        height = shared.height(*query)
+        assert height == fresh.height(*query)
+        heights.append(height)
+        caches.append(shared.cache)
+    assert heights == pytest.approx([.4, .2])
+    assert caches[0] is not caches[1]
 
 
 def test_first_layer_bed_proposal_is_bounded_and_does_not_apply_to_other_layers():

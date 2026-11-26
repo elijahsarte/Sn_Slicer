@@ -46,6 +46,48 @@ def test_exhaustion_retains_geometry_class_and_attempts(tmp_path,monkeypatch):
     finally:audit.close()
 
 
+def test_expired_native_budget_still_checks_cached_domains(tmp_path, monkeypatch):
+    cached = {(1, 2, 0): object()}
+    calls = []
+
+    def initialize(self, mesh, settings, audit, support, substrate, radial, fixed,
+                   permutation, remaining, domain_cache, transform):
+        calls.append(permutation)
+        assert domain_cache is cached and remaining == [0.]
+        self.active = True
+
+    monkeypatch.setattr(RotationField, "_initialize", initialize)
+    audit = Audit(Settings(record_state=False), tmp_path)
+    try:
+        field = RotationField(trimesh.creation.box(), audit.settings, audit,
+                              _meshing_remaining=[0.], _domain_cache=cached)
+        assert field.active
+        assert calls == [(1, 2, 0)]
+    finally:
+        audit.close()
+
+
+def test_oversized_attachment_variant_keeps_other_proper_permutations(tmp_path, monkeypatch):
+    calls = []
+
+    def initialize(self, mesh, settings, audit, support, substrate, radial, fixed,
+                   permutation, remaining, domain_cache, transform):
+        calls.append(permutation)
+        if len(calls) == 1:
+            raise PlanningError('FIELD_CELL_LIMIT', 'This native proposal is oversized', count=70000, limit=50000)
+        self.active = True
+
+    monkeypatch.setattr(RotationField, '_initialize', initialize)
+    audit = Audit(Settings(record_state=False), tmp_path)
+    mesh = trimesh.creation.box()
+    try:
+        field = RotationField(mesh, audit.settings, audit, substrate=mesh.copy(), _domain_cache={})
+        assert field.active
+        assert calls == [(0, 1, 2), (1, 2, 0)]
+    finally:
+        audit.close()
+
+
 @pytest.mark.parametrize('permutation',[(0,1,2),(1,2,0),(2,0,1)])
 def test_library_permutation_restores_exact_source_coordinates(tmp_path,monkeypatch,permutation):
     mesh=trimesh.creation.box();original=mesh.vertices.copy();remaining=[120.];captured=[]

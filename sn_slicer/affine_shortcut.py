@@ -4,6 +4,8 @@ New geometry, not a notebook extraction. A continuous affine envelope and
 inscribed GEOS contact footprints replace instruction-by-instruction search.
 Failure here means this sufficient shortcut proof does not apply.
 """
+
+from .performance import timed
 from dataclasses import asdict, dataclass
 import copy
 
@@ -119,6 +121,7 @@ def _cone_contact_bound(planner,radius,margin):
     return bound if bound+margin<p.machine.contact_allowance else None
 
 
+@timed('shortcut.affine_proof')
 def prove(planner,chunk,region,items,lift_keys=frozenset()):
     """No planner/material mutation before all sufficient proofs succeed."""
     from .kinematics import Candidate
@@ -329,6 +332,7 @@ def prove(planner,chunk,region,items,lift_keys=frozenset()):
     return proof
 
 
+@timed('shortcut.affine_commit')
 def commit(planner,chunk,region,proof):
     """Commit only a proven block. Storage failures propagate without fallback."""
     from .instruction_shortcuts import CopyResult,_trace

@@ -8,11 +8,26 @@ import trimesh
 from manifold3d import Error, Manifold, Mesh64
 
 
+def manifold_solid(mesh):
+    return Manifold(Mesh64(vert_properties=np.array(mesh.vertices, dtype=np.float64, order="C", copy=True),
+                           tri_verts=np.array(mesh.faces, dtype=np.uint64, order="C", copy=True)))
+
+
+def intersection_volume(first, second):
+    """Measure a common interior on the original, unsimplified solids."""
+    result = first ^ second
+    if result.status() != Error.NoError:
+        raise ValueError(f"Solid intersection failed: {result.status()}")
+    volume = float(result.volume())
+    if not np.isfinite(volume):
+        raise ValueError("Solid intersection volume is nonfinite")
+    return abs(volume)
+
+
 def boolean(meshes, operation):
     solids = []
     for mesh in meshes:
-        solid = Manifold(Mesh64(vert_properties=np.array(mesh.vertices, dtype=np.float64, order="C", copy=True),
-                                tri_verts=np.array(mesh.faces, dtype=np.uint64, order="C", copy=True)))
+        solid = manifold_solid(mesh)
         if solid.status() != Error.NoError:
             raise ValueError(f"Invalid solid for {operation}: {solid.status()}")
         # Eliminate numerical sliver edges before they seed a later cut.

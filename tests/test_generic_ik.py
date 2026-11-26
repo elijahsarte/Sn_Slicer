@@ -221,3 +221,20 @@ def test_parallel_numeric_seeds_keep_candidate_order_and_owner_context(tmp_path)
         assert context["chunk"] == "test chunk" and context["contour"] == 40
     finally:
         state.close()
+
+
+def test_seed_worker_keeps_full_trace_events_and_bounded_failure_history():
+    from sn_slicer.audit import SOLVER_HISTORY_SIZE
+    from sn_slicer.parallel_ik import _SeedAudit
+
+    audit = _SeedAudit(0)
+    for index in range(2*SOLVER_HISTORY_SIZE):
+        audit.record_solver_evaluation(index)
+        audit.emit("ik_iteration", "Captured iteration", data={"index": index})
+    audit.record_solver_result("result")
+    events = audit.ordered_events()
+    assert [args[0] for name, args, _ in events if name == "record_solver_evaluation"] == list(
+        range(SOLVER_HISTORY_SIZE, 2*SOLVER_HISTORY_SIZE))
+    assert [kw["data"]["index"] for name, _, kw in events if name == "emit"] == list(
+        range(2*SOLVER_HISTORY_SIZE))
+    assert events[-1] == ("record_solver_result", ("result",), {})

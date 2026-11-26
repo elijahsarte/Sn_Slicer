@@ -10,15 +10,8 @@ including failure without mutating already-accepted machine instructions.
 # requires its normal collision dependencies.
 import importlib.util
 import sys
-if importlib.util.find_spec('rtree') is None:
-    import types
-    spatial = types.ModuleType('rtree.index')
-    spatial.Index = type('UnavailableNativeIndex', (), {})
-    spatial.Property = type('UnavailableNativeProperty', (), {})
-    package = types.ModuleType('rtree')
-    package.index = spatial
-    sys.modules['rtree'] = package
-    sys.modules['rtree.index'] = spatial
+import pytest
+pytest.importorskip("rtree", reason="Native dependency required; do not install process-wide test doubles")
 
 from collections import deque
 from contextlib import nullcontext

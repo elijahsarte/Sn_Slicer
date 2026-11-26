@@ -27,7 +27,8 @@ from .notifications import BuildNotifications
 from .dialogs import MachineDialog, SettingsDialog
 from .axes_dialog import AxesDialog
 from .export import export_program, load_program, load_replay, save_replay
-from .geometry import Document, MODEL_FILTER, allowed_path, demo_mesh, geometry_mesh, load_document
+from .geometry import Document, MODEL_FILTER, allowed_path, geometry_mesh, load_document
+from .examples import demo_mesh
 from .instruction_blocks import event_blocks, interpolated_motion
 from .kinematics import Kinematics
 from .math3d import transform_points
@@ -86,7 +87,7 @@ class SliceWorker(QtCore.QThread):
             # Retain v3's opt-in CUDA acceleration for large simulation grids;
             # 3D VTK rendering independently uses OpenGL hardware acceleration.
             os.environ['SN_SLICER_GPU'] = getattr(self.settings, 'gpu_mode', 'auto')
-            self.audit = Audit(self.settings, callback=self.event_queue.put)
+            self.audit = Audit(self.settings, callback=self.event_queue.put, background=True, callback_mode="display")
             if self.cancel_requested:
                 self.audit.cancel.set()
             meshes = self.resume.component_meshes if self.resume else None
@@ -122,7 +123,7 @@ class SupportCheckWorker(SliceWorker):
     def run(self):
         from .support import verify_program_support
         try:
-            self.audit = Audit(self.settings, callback=self.event_queue.put)
+            self.audit = Audit(self.settings, callback=self.event_queue.put, background=True, callback_mode="display")
             if self.cancel_requested:
                 self.audit.cancel.set()
             # Install the same self-contained input state as a planning run.
@@ -137,8 +138,10 @@ class SupportCheckWorker(SliceWorker):
         except Exception as exc:
             self.cancelled = isinstance(exc, Cancelled)
             if self.audit:
-                self.audit.failure(exc)
-                self.audit.close()
+                try:
+                    self.audit.failure(exc)
+                    self.audit.close()
+                except (OSError,sqlite3.Error):pass
             self.failure.emit(str(exc), str(self.audit.directory) if self.audit else '')
 
 
@@ -149,7 +152,7 @@ class ChunkAnalysisWorker(SliceWorker):
 
     def run(self):
         try:
-            self.audit = Audit(self.settings, callback=self.event_queue.put)
+            self.audit = Audit(self.settings, callback=self.event_queue.put, background=True, callback_mode="display")
             if self.cancel_requested: self.audit.cancel.set()
             Planner(self.document, self.machine, self.settings, self.audit)
             with self.audit.scope(evaluation="chunk_test_analysis"):
@@ -468,11 +471,12 @@ class MainWindow(W.QMainWindow):
         self.setMinimumSize(480, 320)
         self.setStyleSheet("")
         self.machine, self.settings = default_machine(), Settings()
-        from .sidebar_controls import SidebarControls, load_sidebar_settings, sidebar_preferences
+        from .preferences import load_user_settings, sidebar_preferences
+        from .sidebar_controls import SidebarControls
         self.sidebar_preferences = sidebar_preferences()
         preferences_error = None
         try:
-            self.settings = load_sidebar_settings(self.sidebar_preferences)
+            self.settings = load_user_settings(self.sidebar_preferences)
         except (TypeError, ValueError) as exc:
             preferences_error = str(exc)
         self.document = self.plan = self.worker = self.last_audit = None
@@ -962,7 +966,7 @@ class MainWindow(W.QMainWindow):
         try:
             saved = load_saved_slice(path)
             count, accepted = W.QInputDialog.getInt(self, "Choose resume point",
-                "Resume through this instruction. With checkpoints, slicing starts at the last saved path boundary at or before it.",
+                "Resume through this instruction. Indexed material/source-edge checkpoints restore the nearest verified boundary; legacy or unfinished moves may need local verification.",
                 len(saved.instructions), 0, len(saved.instructions))
             if not accepted:
                 return
@@ -1539,8 +1543,11 @@ class MainWindow(W.QMainWindow):
     def save_settings(self):
         path, _ = W.QFileDialog.getSaveFileName(self, "Save slicing settings", "settings.json", "JSON (*.json)")
         if path:
-            try: allowed_path(path).write_text(self.settings.model_dump_json(indent=2), encoding="utf-8")
-            except Exception as exc: self.error("Save failed", exc)
+            try:
+                allowed_path(path).write_text(self.settings.model_dump_json(indent=2), encoding="utf-8")
+                self.sidebar_controls.save()
+            except Exception as exc:
+                self.error("Save failed", exc)
 
     def save_current_replay(self):
         if not self.last_audit:

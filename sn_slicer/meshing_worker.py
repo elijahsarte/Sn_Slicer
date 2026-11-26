@@ -15,6 +15,7 @@ def main():
         with np.load(folder/'input.npz',allow_pickle=False) as data:
             vertices=np.array(data['vertices'],dtype=np.float64,order='C')
             faces=np.array(data['faces'],dtype=np.int32,order='C')
+            holes=data.get('holes', np.empty((0, 3)))
         # ADAPTED from main.ipynb cell 2, lines 23-31: the same TetGen
         # conversion/invocation, moved into an isolated native worker.
         unrefined = len(sys.argv)>4 and sys.argv[4]=='unrefined'
@@ -22,6 +23,8 @@ def main():
         origin = vertices.mean(axis=0) if normalized else np.zeros(3)
         scale = np.ptp(vertices,axis=0).max() if normalized else 1.
         mesher=tetgen.TetGen((vertices-origin)/scale,faces)
+        for point in (holes-origin)/scale:
+            mesher.add_hole(point)
         # Additional explicit resource bound, not extracted from the notebook:
         # stop native refinement from adding excessive interior vertices before
         # the parent's cell-count check can ever run. Subsequent validity and

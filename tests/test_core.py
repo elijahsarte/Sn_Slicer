@@ -13,7 +13,8 @@ from sn_slicer.contours import classify_contour
 from sn_slicer.conventional import conventional_paths, parse_gcode
 from sn_slicer.export import export_program, load_replay, save_replay
 from sn_slicer.field import RotationField
-from sn_slicer.geometry import Document, demo_mesh, load_document, mesh_from_polygon
+from sn_slicer.geometry import Document, load_document, mesh_from_polygon
+from sn_slicer.examples import demo_mesh
 from sn_slicer.kinematics import Kinematics
 from sn_slicer.math3d import expression, rotation, transform_points
 from sn_slicer.notebook_math import barycentric_coordinates
@@ -241,6 +242,37 @@ def test_field_exact_containment_handles_vtk_locator_miss(audit, settings, monke
     point, normal, scale = field.map_point(np.array([0.,0,4]))
     assert np.allclose(point, [0,0,4], atol=1e-6)
     assert scale == pytest.approx(1)
+
+
+def test_inverse_cell_window_restores_exact_tree_tie_order(audit):
+    from sn_slicer.field import _CellWindow
+
+    class ReverseWindowTree:
+        def __init__(self):
+            self.queries = []
+
+        def intersection(self, bounds):
+            window = bounds[3]-bounds[0] > 1e-4
+            self.queries.append(window)
+            return iter((1, 0) if window else (0, 1))
+
+    field = RotationField.__new__(RotationField)
+    field.audit = audit
+    field.layer_spacing = None
+    field.original = field.warped = np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.],
+                                              [0., 0., 1.], [0., 0., -1.]])
+    field.cells = np.array([[0, 1, 2, 3], [0, 1, 2, 4]])
+    field.normals = np.tile([0., 0., 1.], (2, 1))
+    field.vertex_normals = np.tile([0., 0., 1.], (5, 1))
+    field.cell_inverses = field.jacobians = np.array([np.eye(3), np.diag([1., 1., -1.])])
+    field.scales = np.array([2., 3.])
+    field.cell_index = ReverseWindowTree()
+    tetrahedra = field.warped[field.cells]
+    field._cell_window = _CellWindow(field.cell_index, tetrahedra.min(axis=1), tetrahedra.max(axis=1), .3)
+
+    assert field.map_point([.2, .3, 0.])[2] == 2.
+    assert field.map_point([.2, .3, -.05])[2] == 3.
+    assert field.cell_index.queries == [True, False]
 
 
 def test_end_to_end_cube_export_replay_and_no_skipped_extrusion(tmp_path, settings):
