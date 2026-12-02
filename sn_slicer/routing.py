@@ -98,6 +98,30 @@ class ArrivalSearch:
         self.timed_out = []
         self._retrying = False
         self._last_timeout = False
+        self._preferred_attempted = set()
+
+    def prefer_ideal_before(self, alternative):
+        """Check a queued golden-lower-bound endpoint before a worse arrival.
+
+        Quick travel exhaustion says nothing about a remote reorientation.
+        Failed deeper probes retain their normal place in the pending queue.
+        """
+        from .quality import ideal_geometry, candidate_quality
+        if ideal_geometry(alternative):return None
+        proposals=sorted(((c,m) for c,m in self.pending if ideal_geometry(c)),
+                         key=lambda pair:candidate_quality(pair[0]))
+        for candidate,mode in proposals[:2]:
+            key=np.asarray(candidate.pose.q,dtype=float).tobytes()
+            if key in self._preferred_attempted:continue
+            self._preferred_attempted.add(key)
+            seconds=min(8.,max(2.,float(self.planner.settings.arrival_time_limit)*.2))
+            route=self._try(candidate,False,seconds)
+            if route is not None:
+                self.planner.audit.emit('upright_arrival_recovered',
+                    'Validated a deeper route to the preferred geometric endpoint before a worse quick arrival',
+                    data={'preferred_score':candidate.score,'alternative_score':alternative.score,'legs':len(route)})
+                return candidate,route,mode
+        return None
 
     def _try(self, candidate, quick, seconds=None):
         from .audit import PlanningError
@@ -215,4 +239,44 @@ def affine_transit(planner, start, goal, sweep):
             if clear(a,b):
                 return [a,b,goal]
         departures.extend(added[0]); arrivals.extend(added[1])
+    return None
+
+
+def affine_remote_park(planner,start,goal,sweep):
+    """Withdraw, change the bed/tool orientation remotely, and approach.
+
+    World-space park proposals come from the actual geometry extents; they
+    are not clearance certificates. Both independent translations and the
+    entire interpolated reorientation must pass the ordinary swept checker.
+    Applies to any declared chain with certified affine translation axes.
+    """
+    p=planner;kin=p.kinematics;ik=kin.generic_ik
+    if not ik.affine_translation_axes:return None
+    poses=[kin.forward(q) for q in (start,goal)]
+    from .math3d import unit
+    lift=float(p.settings.travel_lift)
+    if lift<=0:return None
+    radius=float(np.linalg.norm(p.document.mesh.vertices,axis=1).max())
+    bed_mesh=p.world.meshes.get(p.machine.bed)
+    if bed_mesh is not None:radius=max(radius,float(np.linalg.norm(bed_mesh.vertices,axis=1).max()))
+    body=max((float(np.linalg.norm(mesh.vertices,axis=1).max()) for name,mesh in p.world.meshes.items() if name!=p.machine.bed),default=0.)
+    z=max(radius+body+p.machine.clearance+lift,*(float(v.tip[2])+lift for v in poses))
+    def at(i,point):
+        pose=poses[i];heading=pose.frames[p.machine.tool][:3,:3]@kin.tool_tangent
+        c=ik.affine_continuation(np.asarray(point),pose.up,heading,(start,goal)[i],p.settings,world=True)
+        return None if c is None or c.position_error>1e-7 else c.pose.q
+    # Independent local approach/retraction along each actual tool direction.
+    raised=[at(i,pose.tip+pose.up*lift) for i,pose in enumerate(poses)]
+    if any(q is None for q in raised):return None
+    if not (sweep(start,raised[0]).clear and sweep(raised[1],goal).clear):return None
+    # Preserve the actual world TCP while changing rotary joints at a remote
+    # station. Different translation directions are explored, not a fixed ABC
+    # order or a hardcoded model orientation.
+    locations=[np.array([*poses[0].tip[:2],z]),np.array([*poses[1].tip[:2],z]),np.array([0.,0.,z])]
+    for station in locations:
+        p.audit.checkpoint()
+        a,b=at(0,station),at(1,station)
+        if a is None or b is None:continue
+        if not sweep(raised[0],a).clear or not sweep(a,b).clear or not sweep(b,raised[1]).clear:continue
+        return [raised[0],a,b,raised[1],goal]
     return None

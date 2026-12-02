@@ -72,12 +72,19 @@ class ShortcutDiscovery:
     def start(self, settings):
         if self.closed or self.enabled or not settings.fast_slicing or settings.backend != 'builtin':
             return
+        candidates = self.chunks
+        if settings.instruction_shortcut_version >= 7:
+            from .homogeneity import covers_whole_chunk
+            candidates = [c for c in candidates if not covers_whole_chunk(c, settings)]
+        if not candidates:
+            self.enabled = True
+            return
         if self.executor is None:
             self.executor = ProcessPoolExecutor(max_workers=1, mp_context=get_context('spawn'))
         data = settings.model_dump()
         # Submission is cheap; processing is asynchronous.  The root chunk is
         # first because it normally starts deposition before its dependents.
-        for chunk in self.chunks:
+        for chunk in candidates:
             self.futures[chunk.id] = self.executor.submit(
                 _analyze, np.asarray(chunk.mesh.vertices), np.asarray(chunk.mesh.faces), data)
         self.enabled = True

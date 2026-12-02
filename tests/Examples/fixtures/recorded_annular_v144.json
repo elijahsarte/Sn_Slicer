@@ -1,0 +1,387 @@
+{
+  "run_id": "20261130T181041-a4b54bc2",
+  "revision": "2026-11-30.143",
+  "settings": {
+    "fast_slicing": true,
+    "layer_section_version": 3,
+    "instruction_shortcut_version": 9,
+    "allow_fatal_configurations": false,
+    "layer_height": 0.4,
+    "line_width": 0.45,
+    "walls": 2,
+    "hollow": false,
+    "hollow_thickness": null,
+    "infill": 1.0,
+    "solid_layers": 3,
+    "print_speed": 30.0,
+    "travel_speed": 100.0,
+    "segment_length": 2,
+    "chord_tolerance": 0.04,
+    "intent": "auto",
+    "intent_regions": [],
+    "smoothing": true,
+    "smoothing_length": 1.5,
+    "adaptive_gap_fill": true,
+    "gap_min_width_ratio": 0.5,
+    "parallel_slicing": true,
+    "geometry_preflight": false,
+    "interleave_siblings": true,
+    "schedule_version": 2,
+    "schedule_lookahead_layers": 2,
+    "schedule_pose_samples": 2,
+    "schedule_clearance_mm": 2.0,
+    "schedule_choice_seconds": 2.0,
+    "parallel_workers": 2,
+    "backend": "builtin",
+    "slicer_executable": "",
+    "slicer_profile": "",
+    "external_timeout": 300,
+    "field_enabled": true,
+    "prefer_geodesic_fields": false,
+    "field_smoothing": 20,
+    "field_multiplier": 2,
+    "field_initial_smoothing": 30,
+    "field_angle": 120,
+    "field_max_cells": 50000,
+    "field_meshing_time_limit": 120,
+    "field_max_steiner_points": 10000,
+    "max_overhang": 45,
+    "max_bridge_span": 5,
+    "support_spacing": 2,
+    "chunking": true,
+    "max_chunk_depth": 3,
+    "minimum_chunk_volume": 1,
+    "position_tolerance": 0.08,
+    "segment_position_tolerance_factor": 0.005,
+    "minimum_deposition_segment_mm": 0.005,
+    "minimum_deposition_tolerance_mm": 2.5e-05,
+    "orientation_tolerance": 3,
+    "quality_fallback": true,
+    "normal_degradation_limit_deg": 12.0,
+    "override_quality_limit": false,
+    "override_normal_deviation_deg": 60.0,
+    "ik_evaluations": 80,
+    "ik_seeds": 8,
+    "route_samples": 160,
+    "segment_work_limit": 96,
+    "segment_time_limit": 30,
+    "arrival_time_limit": 60,
+    "allow_planar_fallback": true,
+    "strict_cone_tip_clearance": false,
+    "collision_step_mm": 1.5,
+    "collision_step_deg": 3,
+    "retraction": 0.8,
+    "travel_lift": 3,
+    "gpu_mode": "auto",
+    "visual_enabled": true,
+    "record_replay": true,
+    "performance_profiling": true,
+    "background_logging": true,
+    "record_state": true,
+    "run_directory": "runs",
+    "output_directory": "sliced_models",
+    "fill_layout_version": 2,
+    "state_solver_iterations": true,
+    "visual_segment_limit": 50000,
+    "log_steps": true,
+    "text_log_detail": "summary",
+    "log_math": false,
+    "instruction_math": false,
+    "log_solver_iterations": false,
+    "log_level": "INFO"
+  },
+  "decline": {
+    "sequence": 30594,
+    "elapsed": 50.734999999869615,
+    "stage": "annular_chart_declined",
+    "level": "INFO",
+    "message": "Radial layout did not pass geometric preparation",
+    "schema": 1,
+    "run_id": "20261130T181041-a4b54bc2",
+    "context": {
+      "chunk": "chunk-002",
+      "chunk_frame": [
+        [
+          0.0007714695531283539,
+          0.017426062103972698,
+          -0.9998478570233957,
+          -0.6910712849829683
+        ],
+        [
+          0.0,
+          0.999848154560889,
+          0.017426067289668504,
+          0.0007492253731123682
+        ],
+        [
+          0.99999970241732,
+          -1.3443680344745186e-05,
+          0.0007713524089952986,
+          55.3631257593107
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "evaluation": "parallel_preparation"
+    },
+    "utc": "2026-11-30T18:11:32.465664+00:00",
+    "data": {
+      "chunk": "chunk-002",
+      "reason": "radial path coverage leaves a printable gap"
+    }
+  },
+  "main": {
+    "code": "SEGMENT_TIME_LIMIT",
+    "context": {
+      "evaluation": "pose_and_collision",
+      "chunk": "chunk-002",
+      "chunk_frame": [
+        [
+          0.0007714695531283539,
+          0.017426062103972698,
+          -0.9998478570233957,
+          -0.6910712849829683
+        ],
+        [
+          0.0,
+          0.999848154560889,
+          0.017426067289668504,
+          0.0007492253731123682
+        ],
+        [
+          0.99999970241732,
+          -1.3443680344745186e-05,
+          0.0007713524089952986,
+          55.3631257593107
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "shortcut_chunk": false,
+      "certified_shortcut_available": false,
+      "layer": 37,
+      "contour": 819,
+      "instruction": 170570,
+      "point": 2,
+      "height_piece": 0,
+      "height_pieces": 1
+    },
+    "details": {
+      "point": [
+        8.877777991699501,
+        7.156902847701955,
+        53.295271034348325
+      ],
+      "normal": [
+        0.5546982763516669,
+        0.5795437813193509,
+        0.5970249808396277
+      ],
+      "chunk": "chunk-002",
+      "layer": 37,
+      "work_limit": 96
+    },
+    "previous_event": {
+      "schema": 1,
+      "run_id": "20261130T181041-a4b54bc2",
+      "sequence": 1266892,
+      "elapsed": 2805.7659999998286,
+      "utc": "2026-11-30T18:57:27.493589+00:00",
+      "stage": "deposition_endpoint_rejected",
+      "message": "Rejected colliding deposition endpoint",
+      "level": "DEBUG",
+      "context": {
+        "evaluation": "pose_and_collision",
+        "chunk": "chunk-002",
+        "chunk_frame": [
+          [
+            0.0007714695531283539,
+            0.017426062103972698,
+            -0.9998478570233957,
+            -0.6910712849829683
+          ],
+          [
+            0.0,
+            0.999848154560889,
+            0.017426067289668504,
+            0.0007492253731123682
+          ],
+          [
+            0.99999970241732,
+            -1.3443680344745186e-05,
+            0.0007713524089952986,
+            55.3631257593107
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 37,
+        "contour": 819,
+        "instruction": 170570,
+        "point": 2,
+        "height_piece": 0,
+        "height_pieces": 1
+      },
+      "data": {
+        "reason": "Tool or machine intersects already deposited material",
+        "pair": [
+          "nozzle",
+          "printed_material"
+        ],
+        "point": [
+          8.877777991699501,
+          7.156902847701955,
+          53.295271034348325
+        ],
+        "q": [
+          42.88360685357825,
+          -2.987763311776897,
+          33.503606502683205,
+          21.983228899601603,
+          46.81523555927742,
+          20.091270459777114,
+          -54.70301359494071,
+          40.964184522714596
+        ]
+      }
+    }
+  },
+  "isolated": {
+    "code": "MOTION_REUSE_DECLINED",
+    "context": {
+      "evaluation": "pose_and_collision",
+      "chunk": "chunk-002",
+      "chunk_frame": [
+        [
+          0.0007714695531283539,
+          0.017426062103972698,
+          -0.9998478570233957,
+          -0.6910712849829683
+        ],
+        [
+          0.0,
+          0.999848154560889,
+          0.017426067289668504,
+          0.0007492253731123682
+        ],
+        [
+          0.99999970241732,
+          -1.3443680344745186e-05,
+          0.0007713524089952986,
+          55.3631257593107
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "shortcut_chunk": false,
+      "certified_shortcut_available": false,
+      "layer": 25,
+      "contour": 547,
+      "instruction": 6669,
+      "point": 21
+    },
+    "details": {},
+    "previous_event": {
+      "schema": 1,
+      "run_id": "20261130T182458-51d06fc3",
+      "sequence": 32845,
+      "elapsed": 180.0,
+      "utc": "2026-11-30T18:27:58.415145+00:00",
+      "stage": "instruction",
+      "message": "extrude \u00b7 conventional \u00b7 chunk-002",
+      "level": "INFO",
+      "context": {
+        "evaluation": "pose_and_collision",
+        "chunk": "chunk-002",
+        "chunk_frame": [
+          [
+            0.0007714695531283539,
+            0.017426062103972698,
+            -0.9998478570233957,
+            -0.6910712849829683
+          ],
+          [
+            0.0,
+            0.999848154560889,
+            0.017426067289668504,
+            0.0007492253731123682
+          ],
+          [
+            0.99999970241732,
+            -1.3443680344745186e-05,
+            0.0007713524089952986,
+            55.3631257593107
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 25,
+        "contour": 547,
+        "instruction": 6668,
+        "point": 20,
+        "height_piece": 0,
+        "height_pieces": 1
+      },
+      "data": {
+        "index": 6668,
+        "instruction": {
+          "kind": "extrude",
+          "joints": [
+            -56.56983801254623,
+            9.316942664252894,
+            10.507792647916517,
+            -90.07521734578042,
+            -79.92705216597209,
+            181.6582905181638,
+            0.0,
+            0.0
+          ],
+          "point": [
+            1.0385571825812185,
+            10.494355529713966,
+            57.324999788057355
+          ],
+          "normal": [
+            0.04308346771448208,
+            0.9990714760941173,
+            2.1559610009744233e-05
+          ],
+          "seconds": 0.0012737019693825498,
+          "extrusion": 0.0028369435787619366,
+          "chunk": "chunk-002",
+          "layer": 25,
+          "mode": "conventional",
+          "role": "wall",
+          "bead_height": 0.3980838725194345
+        },
+        "rotating_axes": []
+      }
+    }
+  },
+  "source_mesh_sha256": "c1b4326e26e492cfbfdc93f83046fc3c3c84e1671addf5b2117bdc34b0c770da",
+  "provenance": "Latest replay model is byte-for-byte array-equal to the full model in the included v143 fixture. Reconstructed radial sections use that fixture\u2019s complementary core mesh and attachment contact samples, transformed into the latest recorded chunk frame; not the native production Boolean decomposition. Settings exactly match."
+}

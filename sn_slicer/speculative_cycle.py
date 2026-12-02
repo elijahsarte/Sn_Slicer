@@ -18,7 +18,7 @@ import numpy as np
 
 from .audit import PlanningError
 from .instruction_blocks import recipe, records
-from .instruction_shortcuts import CopyResult, ProofAudit
+from .instruction_shortcuts import CopyResult, ProofAudit, append_terminal_copy, terminal_cycle_prefix
 from .math3d import transform_points
 from .support import bead_extent
 from .translation_symmetry import certified_xyz_carriage_equivariance
@@ -31,7 +31,7 @@ def _private_machine(planner):
     virtual material to the live print and make an unsuccessful shortcut
     physically change later ordinary planning.
     """
-    from rtree import index as spatial_index
+    from .support import _new_spatial_index
     from .layer_schedule import fork_world
     from .planner import Plan
 
@@ -67,8 +67,7 @@ def _private_machine(planner):
         for index, (center, axes, half) in enumerate(support.beads):
             extent = bead_extent(axes, half)
             yield index, tuple(center-extent)+tuple(center+extent), None
-    support.index = spatial_index.Index(spatial_records(),
-                                       properties=spatial_index.Property(dimension=3))
+    support.index = _new_spatial_index(spatial_records())
     support.substrates = list(planner.support.substrates)
     speculative.support = support
 
@@ -125,6 +124,8 @@ def _new_cycle(shortcuts, items, region):
             raise ValueError('A source path has no printable deposition program')
         shapes.update({int(i): (float(height), float(width))
                        for i, height, width in virtual._path_beads})
+        if path.layer == region.first_layer:
+            shortcuts._first_parity_fallbacks = virtual.fallback_count-real.fallback_count
     source = list(virtual.plan.instructions)
     if not source or not shapes:
         raise ValueError('Speculative source contains no deposited material')
@@ -144,7 +145,7 @@ def _new_cycle(shortcuts, items, region):
     return commands, shapes, len(source), fallbacks
 
 
-def _commit(shortcuts, region, items, certificate, repeats, height, fallbacks=0):
+def _commit(shortcuts, region, items, certificate, repeats, height, fallbacks=0, *, tail=0):
     """Apply the whole verified joint program and all material before display.
 
     The caller has consumed two source layers from the cursor. The actual
@@ -214,21 +215,36 @@ def _commit(shortcuts, region, items, certificate, repeats, height, fallbacks=0)
     p.audit.emit('instruction_cycle', 'Committed the isolated two-parity instruction cycle and its copies',
                  data={'start_index':start,'count':len(expanded),'block':block},
                  visual={'instruction':asdict(final)})
+    if tail:
+        first_items = [item for item in items if item[1][0].layer == first]
+        end_path = first_items[-1][1][0]
+        copied_shapes.extend(append_terminal_copy(p, certificate.commands[:tail], certificate.traces,
+                                                   certificate.shapes, repeats, height,
+                                                   shortcuts.axis, shortcuts.joint_axis))
+        p.fallback_count += getattr(shortcuts,'_first_parity_fallbacks',0)
+        path_block.update(last_layer=final_layer+1, last_contour=last_index+len(first_items),
+                          path_count=path_block['path_count']+len(first_items),
+                          previous=(end_path.points[-1]+[0.,0.,repeats*height]).tolist(),
+                          last_role=end_path.role)
     return CopyResult([], copied_shapes, path_block)
 
 
-def try_speculative(shortcuts, current, cursor):
+def try_speculative(shortcuts, current, cursor, *, template=None, region_override=None):
     """Try at the FIRST eligible layer, with no real two-layer warm-up."""
     p = shortcuts.planner
     if (not shortcuts.eligible() or not cursor.can_skip or p._retracted
             or p.settings.instruction_shortcut_version<6
             or not certified_xyz_carriage_equivariance(p.kinematics)):
+        if template is not None:
+            cursor.restore(template[0][1:]+template[1])
         return None
-    region = next((r for r in [*shortcuts.chunk.homogeneity,
+    region = region_override or next((r for r in [*shortcuts.chunk.homogeneity,
                               *shortcuts.retry_regions.values()]
                    if r.first_layer==current[1][0].layer
                    and r.first_layer not in shortcuts.speculative_attempted), None)
     if region is None or region.last_layer-region.first_layer+1<4:
+        if template is not None:
+            cursor.restore(template[0][1:]+template[1])
         return None
     shortcuts.speculative_attempted.add(region.first_layer)
     # The original template has not been printed. Its starting pose and
@@ -243,10 +259,10 @@ def try_speculative(shortcuts, current, cursor):
     shortcuts.joint_axis[:] = 0.
     shortcuts.joint_axis[:3] = (p.kinematics.forward(p.q).frames[p.machine.bed][:3, :3]
                                 @ shortcuts.axis)
-    collected = [current]
-    extra = []
+    collected, extra = template if template is not None else ([current], [])
     try:
-        _first_two_layers(current, cursor, region.last_layer, p.audit, collected, extra)
+        if template is None:
+            _first_two_layers(current, cursor, region.last_layer, p.audit, collected, extra)
         count = (region.last_layer-region.first_layer+1)//2
         height = 2*p.settings.layer_height
         # Two complete geometric parity layers are planned only once. Give
@@ -257,10 +273,20 @@ def try_speculative(shortcuts, current, cursor):
         with p.audit.deadline(budget,
                               operation='speculative_two_parity_shortcut'):
             commands, shapes, source_end, fallbacks = _new_cycle(shortcuts, collected, region)
-            proof = shortcuts._certify_cycle(count-1, height, region,
-                                             _commands=commands, _shapes=shapes,
-                                             _origins=list(range(len(commands))),
-                                             _source_end=source_end)
+            args = dict(_commands=commands, _shapes=shapes,
+                        _origins=list(range(len(commands))), _source_end=source_end)
+            tail = 0
+            if (p.settings.instruction_shortcut_version >= 7 and
+                    (region.last_layer-region.first_layer+1)%2):
+                try:
+                    proof = shortcuts._certify_cycle(count, height, region, **args)
+                    tail = terminal_cycle_prefix(proof.commands, region.first_layer)
+                except (ValueError, PlanningError) as exc:
+                    if isinstance(exc,PlanningError) and exc.code in ('CANCELLED','LOG_STORAGE','DISPLAY_STORAGE'):
+                        raise
+                    tail = 0
+            if not tail:
+                proof = shortcuts._certify_cycle(count-1, height, region, **args)
         if not shortcuts.eligible():
             raise ValueError('Shortcut option changed during speculative certification')
     except (ValueError, PlanningError, StopIteration, RuntimeError) as exc:
@@ -277,7 +303,8 @@ def try_speculative(shortcuts, current, cursor):
     # instructions. No speculative state is installed in the real machine
     # until this exact commit boundary.
     with p.audit.transaction():
-        result = _commit(shortcuts, region, collected, proof, count, height, fallbacks)
+        result = (_commit(shortcuts, region, collected, proof, count, height, fallbacks, tail=tail)
+                  if tail else _commit(shortcuts, region, collected, proof, count, height, fallbacks))
     block = result.path_block
     cursor.source.skip_layers(block['last_layer'], block['path_count']-len(collected), block['previous'])
     cursor.index = block['last_contour']+1

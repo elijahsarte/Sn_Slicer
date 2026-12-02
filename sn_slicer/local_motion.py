@@ -78,4 +78,4 @@ def can_refine_source_edge(length,depth,support_spacing,settings):
     """
     from .math3d import PATH_POSITION_EPSILON
     resolution=min(float(support_spacing),float(settings.chord_tolerance),float(settings.position_tolerance))
-    return depth<12 and length*.5>=max(PATH_POSITION_EPSILON,resolution*.25)
+    return depth<12 and length*.5>=max(PATH_POSITION_EPSILON,resolution*.25,float(getattr(settings,"minimum_deposition_segment_mm",.005)))

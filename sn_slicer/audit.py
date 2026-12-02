@@ -108,7 +108,9 @@ def _solver_snapshot(value):
     """
     kind=type(value)
     if kind is dict:return {str(k):_solver_snapshot(v) for k,v in value.items()}
-    if kind is list or kind is tuple:return [_solver_snapshot(v) for v in value]
+    if kind is list or kind is tuple:
+        if len(value) and all(type(v) is str for v in value):return list(value)
+        return [_solver_snapshot(v) for v in value]
     if kind is np.ndarray and value.dtype.kind in 'biuf' and value.dtype.itemsize<=8:
         return value.copy()
     if kind is int or kind is str or kind is bool or value is None:return value
@@ -227,17 +229,36 @@ class Audit:
                     with self._lock:self._background.progress()
             except OSError as exc:raise self._storage_error(exc) from exc
 
+    def _journal_wait_seconds(self):
+        # Only measured queue-capacity blocking, not all logger work or CPU time.
+        return getattr(self._background, 'backpressure_seconds', 0.0)
+
+    def _planning_clock(self):
+        return time.monotonic() - self._journal_wait_seconds()
+
+    @property
+    def _deadline(self):
+        # External recovery code uses absolute monotonic deadlines. Internally
+        # retain a planning-clock deadline so nested scopes share the same
+        # accounting and a journal stall is credited exactly once.
+        value = self._planning_deadline
+        return None if value is None else value + self._journal_wait_seconds()
+
+    @_deadline.setter
+    def _deadline(self, value):
+        self._planning_deadline = None if value is None else value - self._journal_wait_seconds()
+
     def checkpoint(self):
         self._background_progress()
         if getattr(self,"performance",None) is not None and self.performance.status == "running":
             self.performance.progress()
-        if self._deadline is None and self.pause.is_set():
+        if self._planning_deadline is None and self.pause.is_set():
             if self.cancel.is_set():
                 raise Cancelled()
             if self._runtime_changes:
                 self._apply_runtime_options()
             return
-        pause_started = time.monotonic()
+        pause_started = self._planning_clock()
         while not self.pause.wait(0.1):
             self._background_progress()
             if self.cancel.is_set():
@@ -245,43 +266,43 @@ class Audit:
         if self.cancel.is_set():
             raise Cancelled()
         self._apply_runtime_options()
-        if self._deadline is not None:
-            self._deadline += time.monotonic()-pause_started
-            if time.monotonic() > self._deadline:
+        if self._planning_deadline is not None:
+            self._planning_deadline += self._planning_clock()-pause_started
+            if self._planning_clock() > self._planning_deadline:
                 raise PlanningError("SEGMENT_TIME_LIMIT", "Slicing timed out because this segment took too long.", **self._deadline_details)
 
     @contextlib.contextmanager
     def deadline(self, seconds, **details):
-        previous = self._deadline, self._deadline_details
-        self._deadline, self._deadline_details = time.monotonic()+seconds, details
+        previous = self._planning_deadline, self._deadline_details
+        self._planning_deadline, self._deadline_details = self._planning_clock()+seconds, details
         try:
             yield
         finally:
-            self._deadline, self._deadline_details = previous
+            self._planning_deadline, self._deadline_details = previous
 
     @contextlib.contextmanager
     def optional_search_deadline(self,seconds=2.):
-        parent=self._deadline
-        now=time.monotonic()
+        parent=self._planning_deadline
+        now=self._planning_clock()
         child=min(now+seconds,now+max(0.,parent-now)*.25) if parent is not None else now+seconds
-        self._deadline=child
+        self._planning_deadline=child
         try:yield
-        finally:self._deadline=(parent+(self._deadline-child) if parent is not None else None)
+        finally:self._planning_deadline=(parent+(self._planning_deadline-child) if parent is not None else None)
 
     @contextlib.contextmanager
     def rotary_search_deadline(self):
         """Leave half of the remaining segment time for fallback."""
-        parent = self._deadline
+        parent = self._planning_deadline
         if parent is None:
             yield
             return
-        now = time.monotonic()
+        now = self._planning_clock()
         child = now + max(0., parent-now)/2
-        self._deadline = child
+        self._planning_deadline = child
         try:
             yield
         finally:
-            self._deadline = parent + (self._deadline-child)
+            self._planning_deadline = parent + (self._planning_deadline-child)
 
     @timed('logging.audit_event')
     def emit(self, stage, message, *, level="INFO", data=None, math=None, visual=None):
@@ -385,7 +406,7 @@ class Audit:
 
     def _emit_background(self, event, data, math, visual):
         stage, level = event['stage'], event['level']
-        raw = dict(event)
+        raw = event
         if data is not None:raw['data']=data
         if math is not None:raw['math']=math
         if visual is not None:raw['visual']=visual
@@ -402,7 +423,7 @@ class Audit:
             self._last_packet=self._background.enqueue(('event',raw,(keep,summary,use_math,use_visual,self._defer_visual_callbacks,instruction_math)),publish=stage in COMMIT_STAGES or level in ('WARNING','ERROR'),return_snapshot=True)
         except OSError as exc:
             if stage!='failure':raise self._storage_error(exc) from exc
-            self.last={**event,'logging_error':str(exc)}
+            self.last={**{k:v for k,v in event.items() if k not in ('data','math','visual')},'logging_error':str(exc)}
         if stage!='failure':self._check_display_storage()
         # Internal planning callers do not consume this return value. The
         # exact projected preceding event is available lazily through last.

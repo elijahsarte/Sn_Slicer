@@ -123,7 +123,7 @@ def main(argv=None):
         from .recovery import load_saved_slice
         try:
             saved = load_saved_slice(args.resume_from,allow_preview=True)
-            resume = saved.at(args.through_instruction)
+            resume = saved.retry() if args.through_instruction is None else saved.at(args.through_instruction)
         except Exception as exc:
             parser.error(str(exc))
         machine = saved.machine
@@ -167,9 +167,15 @@ def main(argv=None):
             interrupted=latest_session(settings.run_directory,key)
             if interrupted is not None:
                 from .recovery import load_saved_slice
-                saved=load_saved_slice(interrupted,allow_preview=True);resume=saved.at()
+                saved=load_saved_slice(interrupted,allow_preview=True);resume=saved.retry()
                 document,machine=saved.document,saved.machine
                 print(f'[resume] Recovering {interrupted} at command {len(resume.instructions):,}',flush=True)
+        # The selected ResumePoint owns its exact retained instructions and
+        # material. Release the archive-wide checkpoint/seek index before
+        # planning; it is no longer needed by the headless runner.
+        saved = None
+        if resume is not None and resume.discarded_failed_suffix:
+            print(f'[resume] Replanning {resume.discarded_failed_suffix:,} unfinished virtual command(s) after exact source-edge checkpoint {len(resume.instructions):,} ({resume.failure_code}). The original log is unchanged.',flush=True)
         marker=start_marker(audit.directory,key,selected_chunks,resume.source if resume else None)
         print(f'[run] Diagnostics: {audit.directory}',flush=True)
         if args.list_chunks:

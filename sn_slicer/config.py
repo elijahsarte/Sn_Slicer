@@ -142,7 +142,7 @@ class IntentRegion(Model):
 class Settings(Model):
     fast_slicing: bool = True
     layer_section_version: Literal[1, 2, 3] = 3
-    instruction_shortcut_version: Literal[1, 2, 3, 4, 5, 6] = 6
+    instruction_shortcut_version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9] = 9
     allow_fatal_configurations: bool = False
     layer_height: float = Field(default=0.4, gt=0, le=5)
     line_width: float = Field(default=0.45, gt=0, le=5)
@@ -190,6 +190,9 @@ class Settings(Model):
     max_chunk_depth: int = Field(default=3, ge=0, le=8)
     minimum_chunk_volume: float = Field(default=1, gt=0)
     position_tolerance: float = Field(default=0.08, gt=0, le=1)
+    segment_position_tolerance_factor: float = Field(default=.005, ge=0, le=0.5, description="Fraction of source deposition length; zero preserves the legacy absolute tolerance")
+    minimum_deposition_segment_mm: float = Field(default=.005, gt=0, le=1, description="Preferred minimum physical deposition edge; certified path compaction preserves real features")
+    minimum_deposition_tolerance_mm: float = Field(default=.000025, gt=0, le=1, description="Absolute floor of length-relative deposition position tolerance, capped by configured absolute tolerance")
     orientation_tolerance: float = Field(default=3, gt=0, le=30)
     # Deprecated compatibility fields for old profiles/journals; ignored by posture search.
     quality_fallback: bool = True
@@ -203,6 +206,7 @@ class Settings(Model):
     segment_time_limit: float = Field(default=30, gt=0, le=600)
     arrival_time_limit: float = Field(default=60, gt=0, le=600)
     allow_planar_fallback: bool = True
+    strict_cone_tip_clearance: bool = False  # Experimental outlet-bounded body clearance; no automatic legacy fallback.
     collision_step_mm: float = Field(default=1.5, gt=0, le=10)
     collision_step_deg: float = Field(default=3, gt=0, le=15)
     retraction: float = Field(default=0.8, ge=0)
@@ -287,6 +291,8 @@ def settings_from_saved(data):
         return data
     if isinstance(data, dict) and 'hollow' not in data:
         data = {**data, 'hollow': False}
+    if isinstance(data, dict) and 'segment_position_tolerance_factor' not in data:
+        data = {**data, 'segment_position_tolerance_factor': 0.}
     return Settings.model_validate(data)
 
 

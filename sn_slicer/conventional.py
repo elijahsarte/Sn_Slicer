@@ -34,6 +34,8 @@ class PathSegment:
     # Signed in-plane direction in which preceding raster rows were deposited.
     # Only set where this solid row crosses a cavity in the previous section.
     front: tuple[float, float] | None = None
+    # Proven axis of a periodic radial chart, in chunk-local coordinates.
+    annular_axis: tuple[float, float, float] | None = None
 
 
 def _lines(g):
@@ -174,7 +176,7 @@ def _closing_row_order(paths, axis, substrate, width, audit):
 @timed('contours.conventional')
 def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneous=(), control=None,
                        internal_bottom=False, internal_top=False, layer_offset=0, skin_context=None,
-                       adaptive_gaps=None, preformed_shell=False):
+                       adaptive_gaps=None, preformed_shell=False, allow_section_interpolation=True):
     """Planar perimeters and clipped alternating infill, in a chunk's local frame."""
     h, width, walls = settings.layer_height, settings.deposition_line_width, settings.perimeter_count
     gap_settings = settings if width == settings.line_width else settings.model_copy(update={'line_width': width})
@@ -184,11 +186,31 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
     fill_gaps=centered_sections if adaptive_gaps is None else adaptive_gaps
     low, high = mesh.bounds[:, 2]
     count = max(1, int(np.ceil((high-low)/h)))
+    normalize_terminal = (centered_sections and homogeneous and settings.instruction_shortcut_version >= 7
+                          and not settings.hollow and settings.infill == 1)
+    if normalize_terminal:
+        from .homogeneity import layer_roundoff
+        nearest = int(round((high-low)/h))
+        if nearest > 0 and abs(high-low-nearest*h) <= layer_roundoff(low, high, h):
+            count = nearest
     previous = None
     # The same neighbouring planes are queried for every island's solid skin.
     # Cache exact plane values within this immutable chunk, with bounded memory.
     cache_layers = 2*max(settings.solid_layers, 1)+8
-    section_at = lru_cache(maxsize=cache_layers)(lambda z: section(mesh, z))
+    interpolate = (settings.fast_slicing and settings.instruction_shortcut_version >= 8
+                   and centered_sections and allow_section_interpolation)
+    # Certified constant-section meshes already have an exact-order shortcut.
+    # Do not change their ring anchor or raster ordering by rebuilding an
+    # equivalent polygon with a different traversal. The motion coalescer
+    # remains available independently of this section extraction decision.
+    if interpolate and _section_levels(mesh) is not None:
+        interpolate = False
+    if interpolate:
+        from .section_interpolation import SectionInterpolator
+        section_source = SectionInterpolator(mesh, audit)
+    else:
+        section_source = lambda z: section(mesh, z)
+    section_at = lru_cache(maxsize=cache_layers)(section_source)
     context_at = (lru_cache(maxsize=cache_layers)(lambda z: section(skin_context,z))
                   if skin_context is not None else None)
     # Preserve midpoint sampling only for prefixes saved by the original shortcut.
@@ -226,6 +248,16 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
         z = min(low+(layer+1)*h, high-1e-6)
         thickness=min(h,high-(low+layer*h))
         sample_z=low+layer*h+thickness/2 if centered_sections else z
+        if (centered_sections and homogeneous
+                and settings.instruction_shortcut_version >= 7
+                and not settings.hollow and settings.infill == 1):
+            from .homogeneity import layer_roundoff, region_at
+            eps=layer_roundoff(low, high, h)
+            if (abs(thickness-h)<=eps and low+(layer+1)*h<=high+eps
+                    and region_at(homogeneous, sample_z) is not None):
+                # Full-height terminal layers use interior section sampling.
+                thickness=h
+                z=low+(layer+1)*h
         representative_z = _section_height(float(sample_z), certificate)
         geometry = sample(sample_z)
         source_section_area = float(geometry.area)
@@ -283,6 +315,7 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
         if not reused:
             through_solid = None
             paths = []
+            raster_rows_count = raster_spans_count = 0
             for poly in polygons(geometry):
                 poly_start=len(paths)
                 intended_solid=poly.difference(poly.buffer(-width*walls,join_style='mitre'))
@@ -327,16 +360,24 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
                         centers = start+(np.arange(rows)+.5)*spacing
                     else:
                         centers = np.arange(start+spacing/2, stop, spacing)
-                    for i, v in enumerate(centers):
-                        line = LineString([(xmin-1, v), (xmax+1, v)]) if horizontal else LineString([(v, ymin-1), (v, ymax+1)])
-                        for piece in _lines(line.intersection(region)):
-                            if piece.length < PATH_POSITION_EPSILON:
+                    if interpolate:
+                        from .section_interpolation import raster_rows
+                        spans = raster_rows(region, centers, horizontal, audit=audit)
+                        raster_rows_count += len(spans)
+                        raster_spans_count += sum(map(len, spans))
+                        rows = ([(xy,float(np.linalg.norm(np.diff(xy,axis=0),axis=1).sum())) for xy in row] for row in spans)
+                    else:
+                        rows = ([(np.asarray(piece.coords),piece.length) for piece in _lines(
+                            (LineString([(xmin-1, v), (xmax+1, v)]) if horizontal else
+                             LineString([(v, ymin-1), (v, ymax+1)])).intersection(region))] for v in centers)
+                    for i, row in enumerate(rows):
+                        for xy,length in row:
+                            if length < PATH_POSITION_EPSILON:
                                 audit.emit("degenerate_path", "Ignored a roundoff-sized clipped fill line", level="DEBUG",
-                                           data={"layer": layer, "role": "solid" if fill == 1 else "infill", "source_length_mm": piece.length,
+                                           data={"layer": layer, "role": "solid" if fill == 1 else "infill", "source_length_mm": length,
                                                  "position_epsilon_mm": PATH_POSITION_EPSILON},
-                                           math={"coordinates": np.asarray(piece.coords)})
+                                           math={"coordinates": xy})
                                 continue
-                            xy = np.asarray(piece.coords)
                             if i % 2:
                                 xy = xy[::-1]
                             points = np.column_stack((xy, np.full(len(xy), z)))
@@ -345,6 +386,10 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
                     from .gap_fill import gap_paths
                     for xy,widths in gap_paths(intended_solid,paths[poly_start:],gap_settings,audit):
                         paths.append(PathSegment(np.c_[xy,np.full(len(xy),z)],layer,'wall',z,widths=widths))
+            if interpolate and raster_rows_count:
+                audit.emit('shortcut_raster_interpolation', 'Interpolated closed-domain fill rows without crossing holes',
+                           level='DEBUG', data={'layer':layer,'rows':raster_rows_count,'intervals':raster_spans_count,
+                                               'holes':sum(len(p.interiors) for p in polygons(geometry))})
             if key is not None and sum(len(path.points) for path in paths) <= 100_000:
                 neighbor_wkb = tuple(neighbor.wkb for neighbor in neighbors or ())
                 if len(key[2])+sum(map(len, neighbor_wkb)) <= 1_000_000:
@@ -379,7 +424,7 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
         for path in _ordered_paths(paths, previous, deferred_walls, closing_order, advancing, front_axis):
             if control is not None and control.next_layer > layer:
                 break
-            path.thickness = min(h, high-(low+layer*h))
+            path.thickness = thickness
             if path.widths is None and width != settings.line_width:
                 path.widths = np.full(len(path.points)-1, width)
             previous = path.points[-1]

@@ -6,14 +6,20 @@ from itertools import islice
 from .math3d import transform_points
 
 
+def _radial_norm(local):
+    if local.dtype==np.float64:
+        return np.sqrt(local[...,0]*local[...,0]+local[...,1]*local[...,1])
+    return np.linalg.norm(local[...,:2],axis=-1)
+
+
 def _cone_envelope_projection(local,projected,radius,height):
-    """Exact support interval of the existing 24-cylinder enclosing union.
+    """Historical v131 benchmark/test comparator; not used in collision checks.
 
     Each slice's lower/upper projection is affine in its slice index. Its
     extrema therefore occur at the first or last slice, for every direction.
-    This changes arithmetic allocation only; the enclosed hardware is identical.
+    The active implementation is _continuous_cone_projection below.
     """
-    radial=np.linalg.norm(local[...,:2],axis=-1)
+    radial=_radial_norm(local)
     axial=abs(local[...,2])*height/48
     first=projected+local[...,2]*(-height+height/48)
     last=projected-local[...,2]*height/48
@@ -21,8 +27,17 @@ def _cone_envelope_projection(local,projected,radius,height):
     return np.minimum(first-ext0,last-ext1),np.maximum(first+ext0,last+ext1)
 
 
+def _continuous_cone_projection(local,projected,radius,height,tip_cut=0.):
+    """Exact support of a cone/frustum: extrema lie on either end disk."""
+    radial=_radial_norm(local)
+    lower=projected+local[...,2]*(tip_cut-height)
+    small=radial*(radius*tip_cut/height)
+    large=radial*radius
+    return np.minimum(lower-small,projected-large),np.maximum(lower+small,projected+large)
+
+
 @timed('collision.material_bead')
-def bead_separated(world,component,pose,material, *, matrix=None):
+def bead_separated(world,component,pose,material, *, matrix=None, tip_cut=0., allow_touch=False):
     """Prove disjointness with EVERY nearby actual capsule prism.
 
     An unresolved projection retains the collision rejection. Candidate axes
@@ -35,7 +50,7 @@ def bead_separated(world,component,pose,material, *, matrix=None):
         matrix=np.linalg.inv(frames[world.machine.bed])@frames[component.name]
     bounds=world.bounds[component.name];rotation=matrix[:3,:3]
     middle=transform_points(matrix,bounds.mean(axis=0));extent=abs(rotation)@((bounds[1]-bounds[0])*.5)
-    margin=world.machine.clearance+1e-8
+    margin=0. if allow_touch else world.machine.clearance+1e-8
     candidates=iter(material.index.intersection(tuple(middle-extent-margin)+tuple(middle+extent+margin)))
     # Most rejected poses need only one unresolved separating-plane witness.
     # Probe a small prefix first; only clear prefixes pay for a larger batch.
@@ -44,22 +59,24 @@ def bead_separated(world,component,pose,material, *, matrix=None):
     batch=16
     while ids:=list(islice(candidates,batch)):
         world.audit.checkpoint()
-        if not _batch_separated(component,matrix,bounds,middle,margin,material,ids):return False
+        if not _batch_separated(component,matrix,bounds,middle,margin,material,ids,**({'tip_cut':tip_cut} if tip_cut else {}),**({'allow_touch':True} if allow_touch else {})):return False
         batch=256
     return True
 
 
-def _batch_separated(component,matrix,bounds,middle,margin,material,ids):
+def _batch_separated(component,matrix,bounds,middle,margin,material,ids,*,tip_cut=0.,allow_touch=False):
     rotation=matrix[:3,:3]
     centers,axes,half=material.geometry_arrays(ids)
     # The component's Z axis is already one of the ordinary separating
     # directions below. Test it first, retaining exactly the same primitive
     # support and clearance. Most material below a nozzle needs no other axis.
     direction=rotation[:,2]
-    lo,hi=_component_projection(component,matrix,bounds,middle,direction)
+    offset=transform_points(matrix,component.geometry.offset)
+    lo,hi=_component_projection(component,matrix,bounds,middle,direction,offset=offset,tip_cut=tip_cut)
     projected=centers@direction;local=np.einsum('bij,i->bj',axes,direction)
-    extent=half[:,0]*abs(local[:,0])+half[:,1]*np.linalg.norm(local[:,:2],axis=1)+half[:,2]*abs(local[:,2])
-    remaining=np.maximum(lo-(projected+extent),(projected-extent)-hi)<=margin
+    extent=half[:,0]*abs(local[:,0])+half[:,1]*_radial_norm(local)+half[:,2]*abs(local[:,2])
+    gaps=np.maximum(lo-(projected+extent),(projected-extent)-hi)
+    remaining=gaps<margin if allow_touch else gaps<=margin
     if not remaining.any():return True
     if not remaining.all():
         centers,axes,half=centers[remaining],axes[remaining],half[remaining]
@@ -68,21 +85,26 @@ def _batch_separated(component,matrix,bounds,middle,margin,material,ids):
     directions[:,:3]=axes.transpose(0,2,1)
     directions[:,3:6]=rotation.T
     directions[:,6]=delta
-    lo,hi=_component_projection(component,matrix,bounds,middle,directions)
+    lo,hi=_component_projection(component,matrix,bounds,middle,directions,offset=offset,tip_cut=tip_cut)
     local_bead=np.einsum('bki,bij->bkj',directions,axes)
-    ext=half[:,0,None]*abs(local_bead[:,:,0])+half[:,1,None]*np.linalg.norm(local_bead[:,:,:2],axis=2)+half[:,2,None]*abs(local_bead[:,:,2])
+    ext=half[:,0,None]*abs(local_bead[:,:,0])+half[:,1,None]*_radial_norm(local_bead)+half[:,2,None]*abs(local_bead[:,:,2])
     centers=np.einsum('bki,bi->bk',directions,centers)
     gaps=np.maximum(lo-(centers+ext),(centers-ext)-hi)
+    if allow_touch:
+        # A zero center-to-center direction is not a separating plane.
+        valid=np.linalg.norm(directions,axis=-1)>.5
+        return bool(np.all(np.any((gaps>=margin)&valid,axis=1)))
     return bool(np.all(np.any(gaps>margin,axis=1)))
 
 
-def _component_projection(component,matrix,bounds,middle,directions):
+def _component_projection(component,matrix,bounds,middle,directions,*,offset=None,tip_cut=0.):
     rotation=matrix[:3,:3];local=np.einsum('...i,ij->...j',directions,rotation);g=component.geometry
-    offset=transform_points(matrix,g.offset);projected=directions@offset
+    if offset is None:offset=transform_points(matrix,g.offset)
+    projected=directions@offset
     if g.kind=='cone':
-        lo,hi=_cone_envelope_projection(local,projected,g.radius,g.height)
+        lo,hi=_continuous_cone_projection(local,projected,g.radius,g.height,tip_cut)
     elif g.kind=='cylinder':
-        ext=g.radius*np.linalg.norm(local[...,:2],axis=-1)+g.height*.5*abs(local[...,2]);lo=projected-ext;hi=projected+ext
+        ext=g.radius*_radial_norm(local)+g.height*.5*abs(local[...,2]);lo=projected-ext;hi=projected+ext
     elif g.kind=='sphere':lo=projected-g.radius;hi=projected+g.radius
     else:
         projected=directions@middle;ext=abs(local)@((bounds[1]-bounds[0])*.5);lo=projected-ext;hi=projected+ext

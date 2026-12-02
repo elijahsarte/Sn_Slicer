@@ -44,7 +44,7 @@ def _same_section(a, b, tolerance):
 
 
 @timed('contours.homogeneity')
-def homogeneous_regions(mesh, settings, audit):
+def homogeneous_regions(mesh, settings, audit, *, leading_only=False):
     """Prove S(t) is the same polygon for all planes normal to local build Z.
 
     Chunk attachment framing has already mapped its primary printing axis to
@@ -80,10 +80,19 @@ def homogeneous_regions(mesh, settings, audit):
     # low < z < high predicate, including tied vertex levels.
     spans = high > low
     eligible = significant & (active_count(spans) > 0) & (active_count(spans & (lateral > tolerance)) == 0)
-    if np.count_nonzero(eligible) > 4096:
+    if leading_only:
+        # Inspect only the contiguous first run of eligible vertex slabs.
+        significant_ids = np.flatnonzero(significant)
+        if not len(significant_ids) or not eligible[significant_ids[0]]:
+            return []
+        bad = significant_ids[~eligible[significant_ids]]
+        if len(bad):
+            eligible[bad[0]:] = False
+    limit = 128 if leading_only else 4096
+    if np.count_nonzero(eligible) > limit:
         audit.emit("homogeneity", "Homogeneity analysis reached its section proof budget",
                    data={"regions": [], "vertex_planes": len(levels), "eligible_intervals": int(eligible.sum()),
-                         "limit": 4096})
+                         "limit": limit})
         return []
     regions, pending = [], None
     # A rejected significant interval breaks a region. Near-coincident vertex
@@ -103,12 +112,17 @@ def homogeneous_regions(mesh, settings, audit):
             if pending is not None:
                 regions.append(pending)
                 pending = None
+            if leading_only:
+                break
             continue
         if pending is not None and _same_section(pending.section, geometry, 4*tolerance):
             pending.top = float(top)
         else:
             if pending is not None:
                 regions.append(pending)
+                if leading_only:
+                    pending = None
+                    break
             pending = HomogeneousRegion(float(bottom), float(top), float(height),
                                         geometry, 4*tolerance, -1, -1)
     if pending is not None:
@@ -146,6 +160,12 @@ def homogeneous_regions(mesh, settings, audit):
         elif settings.infill != 1:
             region.first_layer += settings.solid_layers
             region.last_layer -= settings.solid_layers
+        elif settings.instruction_shortcut_version >= 7:
+            # Centered, fully dense layers may touch a certified slab boundary.
+            # Snap arithmetic roundoff only, never a physically partial layer.
+            roundoff = layer_roundoff(base, mesh.bounds[1, 2], h)
+            region.first_layer = max(1, int(np.ceil((region.bottom-base-roundoff)/h)))
+            region.last_layer = int(np.floor((region.top-base+roundoff)/h))-1
         if region.last_layer-region.first_layer >= 3:
             result.append(region)
     audit.emit("homogeneity", "Checked constant-section regions inside the chunk",
@@ -158,3 +178,36 @@ def homogeneous_regions(mesh, settings, audit):
 
 def region_at(regions, height):
     return next((r for r in regions if r.bottom+r.tolerance < height < r.top-r.tolerance), None)
+
+
+def layer_roundoff(low, high, h):
+    """Floating-point arithmetic allowance, not a geometry tolerance."""
+    return 32*np.finfo(float).eps*max(1., abs(low), abs(high), abs(h))
+
+
+def leading_region(mesh, settings, audit):
+    """Immediate bounded proof of the leading constant-section slab."""
+    regions = homogeneous_regions(mesh, settings, audit, leading_only=True)
+    low = float(mesh.bounds[0, 2])
+    return [r for r in regions if abs(r.bottom-low) <= layer_roundoff(low, r.top, settings.layer_height)]
+
+
+def covers_whole_chunk(chunk, settings):
+    if not getattr(chunk, "homogeneity", None):
+        return False
+    low, high = chunk.mesh.bounds[:, 2]
+    eps = layer_roundoff(low, high, settings.layer_height)
+    return any(abs(r.bottom-low)<=eps and abs(r.top-high)<=eps for r in chunk.homogeneity)
+
+
+def merge_adoption(existing, discovered, next_layer):
+    """Retain existing canonical sections and add only disjoint future slabs."""
+    from dataclasses import replace
+    result = list(existing)
+    for r in discovered:
+        if any(r.bottom < e.top and r.top > e.bottom for e in existing):
+            continue
+        candidate = replace(r, first_layer=max(r.first_layer, next_layer))
+        if candidate.last_layer-candidate.first_layer >= 3:
+            result.append(candidate)
+    return sorted(result, key=lambda r: (r.bottom,r.top))

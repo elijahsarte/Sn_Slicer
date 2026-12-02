@@ -29,6 +29,8 @@ class ResumePoint:
     shortcut_adoptions: list = field(default_factory=list)
     material_pages: list = field(default_factory=list)
     path_state: dict | None = None
+    discarded_failed_suffix: int = 0
+    failure_code: str | None = None
 
 
 @dataclass
@@ -45,6 +47,8 @@ class SavedSlice:
     shortcut_adoptions: list = field(default_factory=list)
 
     path_states: dict = field(default_factory=dict)
+    terminal_result: dict | None = None
+    source_revision: str | None = None
 
     @cached_property
     def _checkpoint_index(self):
@@ -84,6 +88,63 @@ class SavedSlice:
                            material_pages=material_pages,path_state=path_state)
 
 
+    def failed_edge_retry(self):
+        """Return a *virtual planning* restart before a confirmed failed edge.
+
+        Exact instruction selection (`at`) is unchanged. A failed terminal
+        suffix is not a completed source edge and must not be replayed as an
+        obligation under a newer algorithm. Require a matching terminal
+        failure, an exact indexed material boundary, and a source-edge cursor.
+        Do not rewind unrelated paths, arbitrary selections, or completed jobs.
+        """
+        terminal = self.terminal_result or {}
+        if terminal.get('stage') != 'failure':
+            return None
+        failure = terminal.get('data') or {}
+        if failure.get('code') not in ('SEGMENT_TIME_LIMIT', 'SEGMENT_WORK_LIMIT',
+                                       'NO_DEPOSITION_ROUTE', 'UNSUPPORTED_MOTION',
+                                       'UNSUPPORTED_DEPOSITION'):
+            return None
+        exact = self.at()
+        cp, state = exact.checkpoint, exact.path_state
+        if (not cp or state is None or not exact.material_pages
+                or not exact.material_pages[-1].get('complete_geometry')
+                or cp.get('edge_position') is None or exact.verification_prefix is None):
+            return None
+        context = failure.get('context') or {}
+        position = cp['edge_position']
+        ends = state.get('ends', ())
+        if not isinstance(position, int) or not 0 <= position < len(ends):
+            return None
+        boundary = len(exact.instructions)
+        if (context.get('chunk') != cp.get('chunk') or context.get('contour') != cp.get('contour')
+                or context.get('layer') != state.get('layer') or context.get('point') != ends[position]
+                or context.get('instruction') != boundary):
+            return None
+        suffix = self.instructions[boundary:]
+        if not suffix or any(i.chunk != cp['chunk'] or i.layer != state['layer']
+                             or i.role != state['role'] for i in suffix):
+            return None
+        # Only replan uncompleted virtual instructions; no physical printer
+        # execution/resume is inferred. Leave the source journal untouched.
+        # The selected checkpoint can own hundreds of thousands of tiny
+        # pages. Collapse the chosen prefix once so the live planner need
+        # not retain every historical Python page or reconstruct it twice.
+        if len(exact.material_pages) > 1:
+            from .resume_index import decode_pages
+            c, r, b, a, h = decode_pages(exact.material_pages)
+            exact.material_pages = [dict(sphere_start=0, bead_start=0, centers=c,
+                radii=r, bead_centers=b, bead_axes=a, bead_halves=h, complete_geometry=True)]
+        exact.verification_prefix = None
+        exact.discarded_failed_suffix = len(suffix)
+        exact.failure_code = failure['code']
+        return exact
+
+    def retry(self):
+        """Default latest-job retry, retaining exact semantics when no proof exists."""
+        return self.failed_edge_retry() or self.at()
+
+
 def _schedule_positions(history,instructions):
     """Recover historical batch starts in older journals without that field."""
     result=[];cursor=0
@@ -111,12 +172,36 @@ def load_saved_slice(path, *, allow_preview=False):
     last_contour = {}
     preview = False
     selected_chunks = None
+    terminal_result = None
+    source_revision = None
+    # The replay stores many tiny exact numeric pages and repetitive static
+    # checkpoint fields. Retain arrays, not millions of boxed Python floats.
+    # Consecutive equal static values share references; checkpoint data is
+    # read-only and restoration creates its own runtime copies.
+    shared = {}
+
+    def compact_checkpoint(data):
+        page = data.get('material_page')
+        if page is not None:
+            for key in ('centers', 'radii', 'bead_centers', 'bead_axes', 'bead_halves'):
+                page[key] = np.asarray(page[key], dtype=float)
+        for key in ('path_blocks', 'chunk_counts', 'chunk_material_ranges',
+                    'chunk_material_spans', 'quality_degradation'):
+            value = data.get(key)
+            try:
+                same = key in shared and shared[key] == value
+            except (ValueError, TypeError):
+                same = False
+            if same:
+                if key in data: data[key] = shared[key]
+            else: shared[key] = value
+        return data
 
     def record_geometry_event(stage, data):
         if stage == 'resume_path_state':
             path_states[data['id']]=data
         elif stage in ('resume_checkpoint','resume_edge_checkpoint'):
-            checkpoints.append(data)
+            checkpoints.append(compact_checkpoint(data))
             if stage=='resume_checkpoint' and 'chunk' in data and 'contour' in data:
                 last_contour[data['chunk']] = data['contour']
         elif stage == 'shortcut_adoption':
@@ -130,9 +215,14 @@ def load_saved_slice(path, *, allow_preview=False):
         missing_commands = False
 
         def receive(event):
-            nonlocal preview, missing_commands, selected_chunks
+            nonlocal preview, missing_commands, selected_chunks, terminal_result, source_revision
             stage = event["stage"]
-            if stage == "instruction":
+            if stage == "run":
+                source_revision = event.get('data', {}).get('algorithm_revision')
+            elif stage in ('failure', 'complete'):
+                terminal_result = {'stage': stage, 'data': event.get('data', {})}
+            elif stage == "instruction":
+                terminal_result = None
                 instruction = event.get("data", {}).get("instruction") or event.get("visual", {}).get("instruction")
                 if instruction is not None:
                     index = event.get("data", {}).get("index", event.get("visual", {}).get("index", len(records)))
@@ -140,6 +230,7 @@ def load_saved_slice(path, *, allow_preview=False):
                 else:
                     missing_commands = True
             elif stage == 'instruction_cycle':
+                terminal_result = None
                 from .instruction_blocks import records as block_records
                 records.extend(enumerate((Instruction(**c) for c in block_records(event['data']['block'])),
                                          event['data']['start_index']))
@@ -150,11 +241,14 @@ def load_saved_slice(path, *, allow_preview=False):
                 preview = True
                 selected_chunks=event['data'].get('selected')
 
-        meta, machine, _, mesh, _ = load_replay(path, event_sink=receive, include_program=True)
+        meta, machine, _, mesh, _ = load_replay(path, event_sink=receive, include_program=True, recovery_only=True)
         program = meta.get("program")
         if program is not None:
             records = list(enumerate(program.instructions))
             preview = preview or program.preview or program.stats.get("testing_only")
+            if program.complete: terminal_result = {'stage':'complete'}
+        elif meta.get('complete'):
+            terminal_result = {'stage':'complete'}
         elif missing_commands:
             raise PlanningError("RESUME_INPUT", "The replay omits saved motion commands. Use the full-state log from the original run.")
         settings = meta["settings"]
@@ -170,6 +264,16 @@ def load_saved_slice(path, *, allow_preview=False):
                                 data["sha256"], np.asarray(data["translation"]), data.get("units", "mm"))
             machine = Machine.model_validate(reader.state("machine"))
             settings = reader.state("settings")
+            terminal_result = reader.state('result', None)
+            if terminal_result is not None:
+                terminal_seq = terminal_result.get('sequence')
+                if terminal_seq is not None and reader.db.execute(
+                        "SELECT 1 FROM events WHERE sequence>? AND stage IN ('instruction','instruction_cycle') LIMIT 1",
+                        (terminal_seq,)).fetchone():
+                    terminal_result = None
+            run_row = reader.db.execute("SELECT sequence FROM events WHERE stage='run' ORDER BY sequence LIMIT 1").fetchone()
+            if run_row is not None:
+                source_revision = reader.event_data(run_row[0])[1].get('algorithm_revision')
             custom = {c.name for c in machine.components if c.geometry.kind == "mesh"}
             component_meshes = ({name: mesh for name, mesh in reader.state("component_meshes", {}).items() if name in custom}
                                 if custom else {})
@@ -217,4 +321,5 @@ def load_saved_slice(path, *, allow_preview=False):
     })
     selection_history=_schedule_positions(selection_history,instructions)
     return SavedSlice(path, document, machine, settings, instructions, checkpoints,
-                      component_meshes, selected_chunks, selection_history, shortcut_adoptions,path_states)
+                      component_meshes, selected_chunks, selection_history, shortcut_adoptions,path_states,
+                      terminal_result, source_revision)

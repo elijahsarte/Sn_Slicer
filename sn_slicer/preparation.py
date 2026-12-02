@@ -232,6 +232,24 @@ def _chunk_paths(chunk, settings, audit, control, *, allow_partition=True, prefo
                          and not chunk.internal_bottom and not chunk.internal_top
                          and (chunk.skin_context is None or not settings.hollow))
         staged_decline = None
+        # A closed radial attachment has no preferred Cartesian side. Test
+        # its periodic chart before partitioning it into directional pieces.
+        if can_partition:
+            from .annular_chart import prepare_annular, AnnularDeclined
+            from shapely.errors import GEOSException
+            from .audit import advisory_geometry, ADVISORY_GEOMETRY_ERRORS
+            try:
+                with advisory_geometry():
+                    annular=prepare_annular(chunk,settings,audit,lambda rest:_chunk_paths(rest,settings,audit,_LayerControl(),allow_partition=False))
+            except (AnnularDeclined, ValueError, GEOSException) as error:
+                audit.emit('annular_chart_declined','Radial layout did not pass geometric preparation',data={'chunk':chunk.id,'reason':str(error)})
+            except PlanningError as error:
+                if error.code not in ADVISORY_GEOMETRY_ERRORS and not error.code.startswith('GAP_'):raise
+                audit.emit('annular_chart_declined','Complementary radial sector could not be prepared',data={'chunk':chunk.id,'reason':error.code})
+            else:
+                if annular is not None:
+                    yield from annular
+                    return
         if (can_partition or allow_rejoining) and not settings.hollow:
             staged, staged_decline = _prepare_primary_attachment_layout(
                 chunk, settings, audit, allow_partition, shared_continuation=allow_rejoining and not can_partition)
@@ -516,7 +534,7 @@ def _write_chunk(chunk, settings, audit, target, *, paths=None, publish_layers=T
                 if mapped.thickness_scales is not None:
                     arrays['thickness_scales'] = mapped.thickness_scales
                 meta = {'layer': path.layer, 'role': path.role, 'height': path.height,
-                        'thickness': path.thickness, 'front': path.front, 'arrays': list(arrays)}
+                        'thickness': path.thickness, 'front': path.front, 'annular_axis': path.annular_axis, 'arrays': list(arrays)}
                 write_record(archive, index, arrays, meta)
                 if layered:
                     if layer_number != path.layer:
@@ -568,7 +586,7 @@ def read_paths(path):
             meta = json.loads(archive.read(f"{index}/meta.json"))
             arrays = {name: np.load(io.BytesIO(archive.read(f"{index}/{name}.npy")), allow_pickle=False) for name in meta["arrays"]}
             front = tuple(meta['front']) if meta.get('front') is not None else None
-            yield (PathSegment(arrays["source"], meta["layer"], meta["role"], meta["height"], arrays.get("extrusion"), meta["thickness"],widths=arrays.get('widths'), front=front),
+            yield (PathSegment(arrays["source"], meta["layer"], meta["role"], meta["height"], arrays.get("extrusion"), meta["thickness"],widths=arrays.get('widths'), front=front, annular_axis=tuple(meta['annular_axis']) if meta.get('annular_axis') is not None else None),
                    MappedPath(arrays["points"], arrays["normals"], arrays["scales"], arrays["mapped_source"],arrays.get('thickness_scales')))
 
 
@@ -1153,6 +1171,10 @@ def prepare_parallel(chunks, settings, audit, report, *, stream=False,
                      if full_machine else not (settings.fast_slicing
                                                and c.homogeneity
                                                and _can_skip_section_layers(c, settings)))]
+    if settings.instruction_shortcut_version >= 7 and settings.fast_slicing:
+        from .homogeneity import covers_whole_chunk
+        selected = [c for c in selected if not (_can_skip_section_layers(c, settings)
+                                                and covers_whole_chunk(c, settings))]
     # Even one worker can prepare a future certified domain while the owner
     # regenerates a saved prefix or routes an earlier chunk.
     minimum = 1 if full_machine or stream else 2

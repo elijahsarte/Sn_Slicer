@@ -9,18 +9,30 @@ from .math3d import unit
 
 
 def print_height_profile(p,start,end,start_normal,end_normal,tangent,rotary,extrusion,
-                         heights,volume_scales,nominal_thickness):
+                         heights,volume_scales,nominal_thickness,*,_before_piece=None):
     tolerance=min(.03,nominal_thickness*.05)*.25
     count=max(1,int(np.ceil(abs(heights[1]-heights[0])/tolerance)))
     if count>4096:
         raise PlanningError('FIELD_HEIGHT_PROFILE_LIMIT','Prepared layer spacing requires too many scalar-height intervals; machine printability remains undetermined',
                             phase='geometry_preparation',intervals=count,height_error_limit_mm=tolerance)
-    u=np.linspace(0.,1.,count+1);h=(1-u)*heights[0]+u*heights[1]
-    v0,v1=volume_scales
-    cumulative=(2*v0*u+(v1-v0)*u*u)/(v0+v1)
-    cumulative[0]=0.;cumulative[-1]=1.
-    amounts=np.diff(cumulative)*extrusion
-    amounts[-1]=extrusion-float(amounts[:-1].sum())
+    if (getattr(p,'_field_active',False)
+            and not getattr(p,'_in_edge_recovery',False)):
+        from .deposition_recovery import try_height_profile
+        if try_height_profile(p,start,end,start_normal,end_normal,tangent,rotary,extrusion,
+                              heights,volume_scales,nominal_thickness,count,print_height_profile):
+            return
+    if count==1:
+        # Most mapped edges already satisfy the scalar height bound. Their
+        # two integration limits are exactly 0/1; avoid allocating a grid,
+        # quadratic evaluation and a reduction for a single amount.
+        u=(0.,1.);h=heights;amounts=(float(extrusion),)
+    else:
+        u=np.linspace(0.,1.,count+1);h=(1-u)*heights[0]+u*heights[1]
+        v0,v1=volume_scales
+        cumulative=(2*v0*u+(v1-v0)*u*u)/(v0+v1)
+        cumulative[0]=0.;cumulative[-1]=1.
+        amounts=np.diff(cumulative)*extrusion
+        amounts[-1]=extrusion-float(amounts[:-1].sum())
     old_calculation=p._source_calculation;old_profile=getattr(p,'_height_profile',None)
     if count>1:
         p.audit.emit('height_profile','Resolved varying layer spacing into checked scalar bead heights',
@@ -29,8 +41,11 @@ def print_height_profile(p,start,end,start_normal,end_normal,tangent,rotary,extr
     try:
         for i,amount in enumerate(amounts):
             p.audit.checkpoint()
-            normal0=unit((1-u[i])*start_normal+u[i]*end_normal)
-            normal1=unit((1-u[i+1])*start_normal+u[i+1]*end_normal)
+            if count==1:
+                normal0=unit(start_normal);normal1=unit(end_normal)
+            else:
+                normal0=unit((1-u[i])*start_normal+u[i]*end_normal)
+                normal1=unit((1-u[i+1])*start_normal+u[i+1]*end_normal)
             p._target_start_normal=normal0
             p._layer_thickness=float(max(h[i],h[i+1]))
             p._height_profile={'piece':i,'pieces':count,'fraction_start':float(u[i]),'fraction_end':float(u[i+1]),
@@ -38,6 +53,9 @@ def print_height_profile(p,start,end,start_normal,end_normal,tangent,rotary,extr
                                'scalar_height_mm':p._layer_thickness,'source_edge_filament_mm':extrusion}
             if old_calculation is not None:
                 p._source_calculation={**old_calculation,'height_profile':p._height_profile,'piece_filament_mm':float(amount)}
+            if _before_piece is not None:
+                _before_piece(start if i==0 else (1-u[i])*start+u[i]*end,
+                              end if i+1==count else (1-u[i+1])*start+u[i+1]*end,normal0,normal1,tangent,rotary)
             with p.audit.scope(height_piece=i,height_pieces=count):
                 p.print_segment(end if i+1==count else (1-u[i+1])*start+u[i+1]*end,
                                 end_normal if i+1==count else normal1,tangent,rotary,float(amount))

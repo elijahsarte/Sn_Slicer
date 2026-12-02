@@ -161,3 +161,49 @@ def rigid_tool_elevation_obstruction(kin, world, point, low_elevation, high_elev
                     'maximum_sphere_bottom_mm':float(bottom), 'minimum_sphere_top_mm':float(top),
                     'scope':'all headings and allowed TCP errors; rigid attachment inscribed sphere'}
     return None
+
+
+@timed('kinematics.material_sector_bound')
+def axial_material_obstruction(kin, world, point, normal, tolerance):
+    """Prove an entire nominal IK family hits already deposited material.
+
+    For an axisymmetric tool an axial inscribed ball belongs to *every* roll.
+    Erode it by the maximum permitted TCP and angular errors. Require an
+    occupied sphere center in that common volume that is not contact exempt,
+    and (when the complete bead model is active) an actual bead center in the
+    same volume. The original narrow phase must therefore reject any member
+    of this family. A failed proof is not clearance or infeasibility.
+    """
+    if not getattr(world,'centers',None) or getattr(world,'assumed_solids',None):return None
+    tool=kin.components[kin.machine.tool];g=tool.geometry
+    tcp=np.asarray(kin.machine.tcp,dtype=float);offset=np.asarray(g.offset,dtype=float)
+    if (not tool.collision or g.kind not in ('sphere','cylinder','cone')
+            or tuple(kin.machine.tool_up)!=(0.,0.,1.) or np.any(tcp[:2]!=0.) or np.any(offset[:2]!=0.)):
+        return None
+    # The earlier obstruction certificate assumes the legacy whole-sphere
+    # contact predicate. Strict cone clearance uses full-pose real-bead proof.
+    if g.kind=='cone' and getattr(getattr(world,'settings',None),'strict_cone_tip_clearance',False):return None
+    radius=g.radius
+    if g.kind=='cylinder':radius=min(radius,g.height/2.)
+    elif g.kind=='cone':radius=radius*g.height/(radius+np.hypot(radius,g.height))
+    axial=float(offset[2]-tcp[2]-(radius if g.kind=='cone' else 0.))
+    p=np.asarray(point,dtype=float);n=unit(normal)
+    center=p+axial*n
+    if not np.isfinite(center).all():return None
+    guard=1e-7+64*np.finfo(float).eps*(float(np.linalg.norm(p))+abs(axial)+radius)
+    shrunk=radius-world.settings.position_tolerance-2*abs(axial)*np.sin(np.deg2rad(min(180.,float(tolerance)))/2)-guard
+    if shrunk<=guard:return None
+    nearby,radii=world._nearby(center,shrunk)
+    if not len(nearby):return None
+    # check_pose's contact exemption uses the source target (not actual TCP).
+    # Use strict exclusion and a strict inside test, retaining boundary cases.
+    witness=(np.linalg.norm(nearby-center,axis=1)<shrunk-guard)&(np.linalg.norm(nearby-p,axis=1)>kin.machine.contact_allowance+radii+guard)
+    if not witness.any():return None
+    if world.has_material_geometry():
+        material=world.material_geometry
+        ids=list(material.index.intersection(tuple(center-shrunk)+tuple(center+shrunk)))
+        if not ids:return None
+        centers=material.geometry_arrays(ids)[0]
+        if not np.any(np.linalg.norm(centers-center,axis=1)<shrunk-guard):return None
+    return {'pair':(tool.name,'printed_material'),'scope':'all rolls and allowed TCP/normal errors',
+            'inscribed_radius_mm':float(radius),'common_radius_mm':float(shrunk),'sphere_center':center.tolist()}

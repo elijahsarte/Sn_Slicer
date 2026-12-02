@@ -533,8 +533,18 @@ class GenericIK:
         if not rotations or not any(i in self.affine_translation_axes for i in active):
             return None
         point = np.asarray(point, dtype=float)
-        normal = np.asarray(normal, dtype=float)
+        normal = unit(normal)
         tangent = np.asarray(tangent, dtype=float)
+        if rotary:
+            # The two rigid tool axes are perpendicular. The physical source
+            # chord need not be tangent to the interpolated field normal.
+            # Match Kinematics.solve's projected heading for direct calls
+            # from arrival, clearance and local motion as well as numeric IK.
+            tangent = tangent-normal*np.dot(normal,tangent)
+            if np.linalg.norm(tangent)<1e-10:
+                helper=[1.,0.,0.] if abs(normal[0])<.8 else [0.,1.,0.]
+                tangent=np.cross(normal,helper)
+            tangent=unit(tangent)
         # Small angular target for contour fidelity, but never relax the
         # user-requested orientation tolerance to get a 'fast' result.
         target_angle = min(float(settings.orientation_tolerance), 1e-5 if upright else .1)
@@ -585,6 +595,36 @@ class GenericIK:
             target = point if world else transform_points(result.pose.frames[self.machine.bed], point)
             result.score = pose_quality(self.kin, result.pose, target, current)
         return result
+
+    def upright_arrival_candidates(self,point,normal,tangent,current,settings,audit,*,rotary):
+        """Independent upright endpoint basins, in continuity-first order.
+
+        A local bed alignment seeded at the accepted posture can stall at a
+        singularity or a joint limit even when an exact upright orientation
+        exists. Retry with configured home *orientation* coordinates only;
+        preserve unrelated joints and use affine TCP placement. A candidate
+        is a kinematic witness, not a travel or deposition certificate.
+        """
+        from .quality import ideal_geometry,pose_quality
+        from .math3d import transform_points
+        current=np.asarray(current,dtype=float)
+        seed=current.copy()
+        active=[i for i in self.active_indices(False) if i in self.orientation_axes]
+        seed[active]=self.kin.home[active]
+        seen_seeds=set();seen_endpoints=set()
+        for initial in (current,seed):
+            key=initial.tobytes()
+            if key in seen_seeds:continue
+            seen_seeds.add(key);audit.checkpoint()
+            c=self.rotary_orientation_continuation(point,normal,tangent,initial,settings,
+                                                   rotary=rotary,upright=True)
+            if c is None:continue
+            target=transform_points(c.pose.frames[self.machine.bed],point)
+            c.score=pose_quality(self.kin,c.pose,target,current)
+            key=c.pose.q.tobytes()
+            if key in seen_endpoints or not ideal_geometry(c):continue
+            seen_endpoints.add(key)
+            yield c
 
     def _make_plan(self, world):
         names = set()
@@ -749,6 +789,9 @@ class GenericIK:
 
     def _endpoint_action(self, endpoint, q, vectors, factors):
         steps=self._endpoint_steps[endpoint];prefix=self._identity;records=[]
+        # Only a private prefix may be edited before any derivative record
+        # has retained it. Cached/static matrices are never modified.
+        private_prefix=False
         jac=np.zeros((self.count,3,vectors.shape[1]));columns=self._endpoint_coordinate_columns
         # Static and pure-coordinate factors need no downstream vector work
         # unless an earlier general derivative depends on their action.
@@ -761,9 +804,9 @@ class GenericIK:
                 # derivative changes only the last column. No downstream
                 # derivative record needs this factor's allocated matrix.
                 if not records and abs(q[i])<=1e9:
-                    updated=prefix.copy()
-                    updated[:3,3]+=prefix[:3,col]*q[i]
-                    prefix=updated
+                    if not private_prefix:
+                        prefix=prefix.copy();private_prefix=True
+                    prefix[:3,3]+=prefix[:3,col]*q[i]
                     continue
                 matrix=self._axis_matrix(i,q[i]);derivative=None
             else:
@@ -771,7 +814,10 @@ class GenericIK:
                 matrix,derivative=factors[i]
             if derivative is not None or records:
                 records.append((i,prefix,matrix,derivative))
-            prefix=matrix if prefix is self._identity else prefix@matrix
+            if prefix is self._identity:
+                prefix=matrix;private_prefix=False
+            else:
+                prefix=prefix@matrix;private_prefix=True
         suffix=vectors
         for j in range(len(records)-1,-1,-1):
             i,before,matrix,derivative=records[j]
@@ -788,32 +834,34 @@ class GenericIK:
         # Hold identical coordinates once per batch. Other coordinates still
         # use the compiled user expression and original axis operation order.
         bits = joints.view(np.uint64)
-        frames = {'world': np.eye(4)}
-        for name in self._plans[False][0]:
-            local = self._origins[name]
-            for index in self._axis_by_component[name]:
+        frames = {'world': self._identity}
+        for name,parent,origin,zero_origin,indices,_,_active in self._frame_steps[False]:
+            local = self._identity if zero_origin else origin
+            for index in indices:
                 values = joints[:, index]
                 axis_bits = bits[:, index]
-                if len(values) and np.all(axis_bits == axis_bits[0]):
-                    matrices = self._axis_matrix(index, values[0])
-                elif index in self._constant_axis:
+                if index in self._constant_axis:
                     matrices = self._constant_axis[index]
-                elif index in self._simple_translation and np.isfinite(values).all() and np.max(np.abs(values),initial=0.)<=1e9:
+                elif len(values) and np.all(axis_bits == axis_bits[0]):
+                    matrices = self._axis_matrix(index, values[0])
+                elif index in self._simple_translation and np.max(np.abs(values),initial=0.)<=1e9:
                     spec = self._simple_translation[index]
-                    if spec.count(None) == 1 and all(v is None or v == 0. for v in spec):
+                    column = self._endpoint_coordinate_columns.get(index)
+                    if column is not None:
                         # Ordered coordinate translation: only t changes.
-                        column = spec.index(None)
-                        updated = np.broadcast_to(local, (len(values),4,4)).copy()
-                        updated[:,:3,3] += local[..., :3,column]*values[:,None]
-                        local = updated
+                        # The first varying joint allocates a private batch;
+                        # consecutive translations may reuse that storage.
+                        if local.ndim==2 or not local.flags.writeable:
+                            local=np.broadcast_to(local,(len(values),4,4)).copy()
+                        local[:,:3,3] += local[:,:3,column]*values[:,None]
                         continue
                     matrices = np.broadcast_to(self._identity,(len(values),4,4)).copy()
                     for column,value in enumerate(spec):
                         matrices[:,column,3]=values if value is None else value
                 else:
                     matrices = self._batch_axis(index,values)
-                local = local @ matrices
-            frames[name] = frames[self._components[name].parent] @ local
+                local = matrices if local is self._identity else local @ matrices
+            frames[name] = frames[parent] if local is self._identity else local if parent=='world' else frames[parent] @ local
         # A fixed chain may never have needed a batch dimension.
         tool = np.broadcast_to(frames[self.machine.tool], (len(joints), 4, 4))
         bed = np.broadcast_to(frames[self.machine.bed], tool.shape)

@@ -95,6 +95,8 @@ class AffineProof:
     joint_axis:np.ndarray
     paths:list
     material_traces:dict|None=None
+    terminal_prefix:int=0
+    fallback_parities:tuple=(0,0)
 
 
 class _NeedsLift(ValueError):
@@ -104,20 +106,20 @@ class _NeedsLift(ValueError):
 
 
 def _cone_contact_bound(planner,radius,margin):
-    """Bound exactly the same stepped cone/contact exemption as collision.py.
+    """Bound the continuous cone under the legacy contact policy.
 
-    For a cylinder with bottom z>=0, radius r and an expanded sphere radius S,
-    a potentially colliding centre at/below the tip lies within the origin
-    disk of radius r+sqrt(S²-z²). The maximum minus bead radius is monotone in
-    bead radius, so its value at the maximum radius bounds every earlier bead.
+    For an axial position z and expanded sphere radius S, the lateral reach
+    is R*z/H+sqrt(S²-z²). Maximize analytically on the finite cone. The
+    maximum minus bead radius is monotone in bead radius, so its value at
+    the maximum radius bounds every earlier bead.
     """
     p=planner;g=p.kinematics.components[p.machine.tool].geometry;tcp=np.asarray(p.machine.tcp)
     if (g.kind!='cone' or np.linalg.norm(np.asarray(g.offset)[:2]-tcp[:2])>1e-12
             or abs(g.offset[2]-g.height-tcp[2])>1e-12):return None
     s=radius+p.machine.clearance+margin
-    planes=np.linspace(0.,g.height,25);lo,hi=planes[:-1],planes[1:]
-    eligible=lo<=s
-    bound=float(np.max(g.radius*hi[eligible]/g.height+np.sqrt(np.maximum(0.,s*s-lo[eligible]**2)))-radius)
+    if getattr(p.settings,'strict_cone_tip_clearance',False):return None
+    z=min(g.height,s*g.radius/np.hypot(g.radius,g.height))
+    bound=float(g.radius*z/g.height+np.sqrt(max(0.,s*s-z*z))-radius)
     return bound if bound+margin<p.machine.contact_allowance else None
 
 
@@ -145,8 +147,14 @@ def prove(planner,chunk,region,items,lift_keys=frozenset()):
     if not np.array_equal(p.current_point,transform_points(np.linalg.inv(bed),base_pose.tip)):
         if np.linalg.norm(p.current_point-transform_points(np.linalg.inv(bed),base_pose.tip))>1e-9:
             raise ValueError('Arrival differs from its actual TCP')
-    copies=(region.last_layer-region.first_layer+1)//2
+    layers=region.last_layer-region.first_layer+1
+    copies=layers//2
+    terminal = bool(s.instruction_shortcut_version>=7 and layers%2)
     if copies<2:raise ValueError('Too few layers for a whole-template proof')
+    # Certify an entire extra period when there is an unmatched final parity.
+    # Only its first layer will be published; a failing stronger certificate
+    # falls back to the ordinary even-layer proof below the call site.
+    checked_copies = copies+int(terminal)
     height=2*s.layer_height
     joint_axis=np.zeros(len(p.q));joint_axis[:3]=bed[:3,:3]@axis
     commands=[];traces={};q=p.q.copy();point=p.current_point.copy();retracted=p._retracted
@@ -155,6 +163,7 @@ def prove(planner,chunk,region,items,lift_keys=frozenset()):
     entry_level=float(transform_points(chunk.to_part,[0.,0.,entry_local])@axis)
     groups={region.first_layer:[],region.first_layer+1:[]}
     local_paths={key:[] for key in groups}
+    fallback_parities=[0,0]
     margin=1e-6
     travel_keys={}
     lift_distance=max(p.world.maximum_bead_radius,float(np.sqrt((s.line_width/2)**2+(s.layer_height/2)**2+((p.support.spacing+margin)/2)**2)))+p.machine.clearance+3*margin
@@ -188,9 +197,18 @@ def prove(planner,chunk,region,items,lift_keys=frozenset()):
                 or not np.array_equal(mapped.volume_scales,np.ones(len(path.points)))
                 or not np.array_equal(mapped.normals,np.tile([0.,0.,1.],(len(path.points),1)))):
             raise ValueError('The template changes mapping, width, height, flow or role')
-        if (s.intent=='curved' or (path.role=='wall' and classify_contour(path.points,s.intent,s.chord_tolerance,
-                                                                        s.smoothing,s.smoothing_length).curved)):
+        curved = (path.role=='wall' and classify_contour(path.points,s.intent,s.chord_tolerance,
+                                                          s.smoothing,s.smoothing_length).curved)
+        # In automatic mode a fixed upright posture already attains all three
+        # golden bounds and the exact nominal normal. Preserve the source
+        # polygon and label free-heading curved moves as planar fallback.
+        # Explicit rotary intent and disabled fallback retain the old proof.
+        if (s.intent=='curved' or (curved and not (s.instruction_shortcut_version>=7
+                and s.intent=='auto' and s.allow_planar_fallback and geometric_optimum))):
             raise ValueError('The contour requires tangent-following rotations')
+        mode = 'planar_fallback' if curved else 'conventional'
+        if curved:
+            fallback_parities[path.layer-region.first_layer]+=1
         source=_compact(path.points)
         if not np.isfinite(source).all() or np.ptp(source[:,2])>1e-9:raise ValueError('Nonplanar template')
         local_paths[path.layer].append(LineString(source[:,:2]))
@@ -208,7 +226,7 @@ def prove(planner,chunk,region,items,lift_keys=frozenset()):
         for end in points[1:]:
             distance=float(np.linalg.norm(end-point))
             destination=q.copy();destination[:3]=transform_points(bed,end)-base_pose.frames[p.machine.tool][:3,:3]@np.asarray(p.machine.tcp)
-            append(destination,end,'extrude','conventional',path.role,path.layer,
+            append(destination,end,'extrude',mode,path.role,path.layer,
                    distance*s.line_width*s.layer_height/area,distance/s.print_speed)
     if any(not paths for paths in groups.values()):raise ValueError('Missing template parity')
     last=commands[-1]
@@ -220,7 +238,7 @@ def prove(planner,chunk,region,items,lift_keys=frozenset()):
         append(q,point,'unretract','transition',last.role,last.layer,s.retraction,s.retraction/20)
 
     joints=np.array([p.q,*[c.joints for c in commands]])
-    shifted=joints+(copies-1)*height*joint_axis
+    shifted=joints+(checked_copies-1)*height*joint_axis
     if (np.any(np.minimum(joints,shifted)<kin.minimum) or np.any(np.maximum(joints,shifted)>kin.maximum)):
         raise ValueError('A template or repeated coordinate exceeds its joint limit')
     points=np.array([p.current_point,*[c.point for c in commands]])
@@ -252,7 +270,7 @@ def prove(planner,chunk,region,items,lift_keys=frozenset()):
     prefix_below=prefix_top<=float(np.min(points@axis))+1e-9
     all_material=np.array([point for ends in traces.values() for point in ends])
     material_bounds=np.array([all_material.min(axis=0)-max_radius,all_material.max(axis=0)+max_radius])
-    future_material=_translated(material_bounds,(copies-1)*height*axis)
+    future_material=_translated(material_bounds,(checked_copies-1)*height*axis)
     clearance=p.machine.clearance+margin
     if not p.world.check_pose(base_pose,p.current_point).clear:raise ValueError('The template starts in collision')
     for c in components:
@@ -260,7 +278,7 @@ def prove(planner,chunk,region,items,lift_keys=frozenset()):
         center=transform_points(matrix,bounds.mean(axis=0));extent=abs(matrix[:3,:3])@((bounds[1]-bounds[0])/2)
         centers=center+(joints[:,:3]-p.q[:3])@jacobians[c.name].T
         envelope=np.array([centers.min(axis=0)-extent,centers.max(axis=0)+extent])
-        shift=(copies-1)*height*(jacobians[c.name]@joint_axis[:3])
+        shift=(checked_copies-1)*height*(jacobians[c.name]@joint_axis[:3])
         boxes[c.name]=_translated(envelope,shift);shifts[c.name]=shift
         if c.name==p.machine.bed:continue
         tool_contact=(c.name==p.machine.tool and tip_bound is not None)
@@ -299,8 +317,12 @@ def prove(planner,chunk,region,items,lift_keys=frozenset()):
         p.audit.checkpoint()
         if not substrate.buffer(allowance,quad_segs=64).covers(target):
             raise ValueError('Complete mathematical layer footprints do not establish direct support')
-    if len(commands)*copies>1_000_000:raise ValueError('Affine block exceeds the output bound')
+    if len(commands)*checked_copies>1_000_000:raise ValueError('Affine block exceeds the output bound')
     proof=AffineProof(commands,traces,copies,height,axis,joint_axis,items)
+    proof.fallback_parities=tuple(fallback_parities)
+    if terminal:
+        from .instruction_shortcuts import terminal_cycle_prefix
+        proof.terminal_prefix = terminal_cycle_prefix(commands, region.first_layer)
     if tip_bound is not None:
         long_travels=[i for i,c in enumerate(commands) if c.kind=='travel'
                       and tip_bound+np.linalg.norm(points[i+1]-points[i])*.5+margin>=p.machine.contact_allowance]
@@ -335,7 +357,7 @@ def prove(planner,chunk,region,items,lift_keys=frozenset()):
 @timed('shortcut.affine_commit')
 def commit(planner,chunk,region,proof):
     """Commit only a proven block. Storage failures propagate without fallback."""
-    from .instruction_shortcuts import CopyResult,_trace
+    from .instruction_shortcuts import CopyResult,_trace,append_terminal_copy
     from .planner import Instruction
     p=planner;start=len(p.plan.instructions)
     block=recipe(proof.commands,proof.copies,proof.height,0,2,timing_guard=True,
@@ -344,6 +366,7 @@ def commit(planner,chunk,region,proof):
     material_start=len(p.world.centers);support_start=len(p.support.beads)
     previous=p.q.copy()
     shapes=[]
+    tail_traces={}
     for index,command in enumerate(proof.commands):
         p.audit.checkpoint()
         if index in proof.traces:
@@ -352,10 +375,14 @@ def commit(planner,chunk,region,proof):
                             else _trace(p,previous,np.asarray(command.joints),a,b))
             p._deposit_trace(points,normals,p.settings.layer_height,p.settings.line_width,affine=True)
             shapes.append((index,p.settings.layer_height,p.settings.line_width))
+            if index < proof.terminal_prefix:
+                tail_traces[index]=(points,normals)
         previous=np.asarray(command.joints)
     offsets=np.arange(1,proof.copies)[:,None]*proof.height*proof.axis
     if len(offsets):
         p.world.copy_material(material_start,offsets);p.support.copy_material(support_start,offsets)
+        if p.settings.instruction_shortcut_version>=7 and p.world.material_geometry is p.support:
+            p.world.register_material_geometry(p.support)
     final=p.plan.instructions[-1]
     p.q,p.current_point=np.asarray(final.joints),np.asarray(final.point)
     p._context.update(layer=final.layer,role=final.role)
@@ -379,6 +406,16 @@ def commit(planner,chunk,region,proof):
                 'previous':(proof.paths[-1][1][0].points[-1]+[0.,0.,(proof.copies-1)*proof.height]).tolist(),
                 'last_role':proof.paths[-1][1][0].role}
     beads=[[start+copy*len(proof.commands)+index,h,w] for copy in range(proof.copies) for index,h,w in shapes]
+    if proof.terminal_prefix:
+        first_items=[item for item in proof.paths if item[1][0].layer==region.first_layer]
+        end_path=first_items[-1][1][0]
+        beads.extend(append_terminal_copy(p,proof.commands[:proof.terminal_prefix],tail_traces,
+                                          {i:(h,w) for i,h,w in shapes},proof.copies,proof.height,
+                                          proof.axis,proof.joint_axis,affine=True))
+        path_block.update(last_layer=last_layer+1,last_contour=path_block['last_contour']+len(first_items),
+                          path_count=count+len(first_items),
+                          previous=(end_path.points[-1]+[0.,0.,proof.copies*proof.height]).tolist(),
+                          last_role=end_path.role)
     return CopyResult([],beads,path_block)
 
 
@@ -482,7 +519,8 @@ def try_block(shortcuts,current,cursor):
         last=int(np.floor((original.top-low)/h+1e-9))-1
         # Retain the final epsilon-offset/partial layer exactly as ordinary
         # slicing commands it. All other included slabs lie within the proof.
-        last=min(last,int(np.ceil((high-low)/h))-2)
+        if (p.settings.instruction_shortcut_version < 7 or p.settings.hollow or p.settings.infill != 1):
+            last=min(last,int(np.ceil((high-low)/h))-2)
         # A background certificate may arrive after earlier layers have
         # already been committed.  Never revisit the accepted prefix even
         # when hollow mode is OFF; begin at the first untouched full layer.
@@ -495,25 +533,46 @@ def try_block(shortcuts,current,cursor):
             break
     if region is None:return None
     collected=[current];extra=[]
+    complete_template=False
     try:
         while True:
             p.audit.checkpoint()
             item=next(cursor)
             if item[1][0].layer>=region.first_layer+2:
-                extra=[item];break
+                extra=[item];complete_template=True;break
             collected.append(item)
             if len(collected)>4000:raise ValueError('Affine template exceeds the bounded path count')
         # Select the actual configured bed/head arrival once. This is a
         # read-only speculative planner; no commands/material enter the real
         # plan unless the complete block proof subsequently succeeds.
         with p.audit.deadline(p.settings.arrival_time_limit,operation='affine_instruction_certificate'):
-            arrival,proof=_prepare_candidate(p,shortcuts.chunk,region,collected)
+            try:
+                arrival,proof=_prepare_candidate(p,shortcuts.chunk,region,collected)
+            except (ValueError,PlanningError) as exc:
+                if isinstance(exc,PlanningError) and exc.code in ('CANCELLED','LOG_STORAGE','DISPLAY_STORAGE'):
+                    raise
+                if p.settings.instruction_shortcut_version<7 or (region.last_layer-region.first_layer+1)%2==0:
+                    raise
+                # Avoid losing a valid even block because the additional,
+                # conservative full-period bound is inconclusive.
+                even=copy.copy(region);even.last_layer-=1
+                arrival,proof=_prepare_candidate(p,shortcuts.chunk,even,collected)
     except (ValueError,PlanningError,StopIteration) as exc:
-        cursor.restore(collected[1:]+extra)
         if isinstance(exc,PlanningError) and exc.code in ('CANCELLED','LOG_STORAGE','DISPLAY_STORAGE'):raise
-        shortcuts.retry_after_material_collision(region, str(exc), next_layer=region.first_layer+2)
-        p.audit.emit('affine_shortcut_declined','Whole-template proof needs the ordinary planner',level='DEBUG',
+        p.audit.emit('affine_shortcut_declined','Whole-template affine proof declined',level='DEBUG',
                      data={'chunk':shortcuts.chunk.id,'reason':str(exc)})
+        if (p.settings.instruction_shortcut_version>=7 and complete_template and cursor.can_skip
+                and shortcuts.eligible() and not p._retracted
+                and certified_xyz_carriage_equivariance(p.kinematics)
+                and region.last_layer-region.first_layer+1>=4
+                and region.first_layer not in shortcuts.speculative_attempted):
+            # The first path can be straight even when another path in the
+            # same template requires rotary motion. Try the complete normal
+            # motion proof at this very boundary, not two live layers later.
+            from .speculative_cycle import try_speculative
+            return try_speculative(shortcuts,current,cursor,template=(collected,extra),region_override=region)
+        cursor.restore(collected[1:]+extra)
+        shortcuts.retry_after_material_collision(region, str(exc), next_layer=region.first_layer+2)
         return None
     with p.audit.transaction():
         p._context.update(layer=region.first_layer,role=collected[0][1][0].role)

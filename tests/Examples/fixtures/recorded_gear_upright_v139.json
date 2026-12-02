@@ -1,0 +1,209 @@
+{
+  "run": "20261129T061147-628354e1",
+  "worker": "20261129T062453-87429cd1",
+  "revision": "2026-11-28.138",
+  "failure_code": "MOTION_REUSE_DECLINED",
+  "context": {
+    "evaluation": "pose_and_collision",
+    "chunk": "chunk-002",
+    "chunk_frame": [
+      [
+        0.0007714695531283539,
+        0.017426062103972698,
+        -0.9998478570233957,
+        -0.6910712849829683
+      ],
+      [
+        0.0,
+        0.999848154560889,
+        0.017426067289668504,
+        0.0007492253731123682
+      ],
+      [
+        0.99999970241732,
+        -1.3443680344745186e-05,
+        0.0007713524089952986,
+        55.3631257593107
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "shortcut_chunk": false,
+    "certified_shortcut_available": false,
+    "layer": 26,
+    "contour": 582,
+    "instruction": 7255,
+    "point": 4,
+    "height_piece": 0,
+    "height_pieces": 1
+  },
+  "current_q": [
+    -54.63992887273598,
+    19.154440759044846,
+    7.202372151345642,
+    -92.87174864082813,
+    -62.96438984848388,
+    185.26500844665213,
+    5.137036426201411,
+    -3.2864041032188873
+  ],
+  "axis_names": [
+    "X",
+    "Y",
+    "Z",
+    "A",
+    "B",
+    "C",
+    "arm_rotate_1",
+    "arm_rotate_2"
+  ],
+  "axis_limits": [
+    [
+      -180.0,
+      180.0
+    ],
+    [
+      -180.0,
+      180.0
+    ],
+    [
+      -180.0,
+      350.0
+    ],
+    [
+      -110.0,
+      110.0
+    ],
+    [
+      -110.0,
+      110.0
+    ],
+    [
+      -360.0,
+      360.0
+    ],
+    [
+      -180.0,
+      180.0
+    ],
+    [
+      -180.0,
+      180.0
+    ]
+  ],
+  "point": [
+    8.058520868676165,
+    10.635349366373118,
+    55.049542826318806
+  ],
+  "start": [
+    8.062362401548336,
+    10.63712497797998,
+    56.4122739337667
+  ],
+  "normal": [
+    0.02535089589790727,
+    0.9996786118298595,
+    -7.160375942884e-05
+  ],
+  "tangent": [
+    -0.002818981915427698,
+    -0.001302973884416471,
+    -0.9999951777883817
+  ],
+  "settings": {
+    "fast_slicing": false,
+    "layer_section_version": 3,
+    "instruction_shortcut_version": 9,
+    "allow_fatal_configurations": false,
+    "layer_height": 0.4,
+    "line_width": 0.45,
+    "walls": 2,
+    "hollow": false,
+    "hollow_thickness": null,
+    "infill": 1.0,
+    "solid_layers": 3,
+    "print_speed": 30.0,
+    "travel_speed": 100.0,
+    "segment_length": 2,
+    "chord_tolerance": 0.04,
+    "intent": "auto",
+    "intent_regions": [],
+    "smoothing": true,
+    "smoothing_length": 1.5,
+    "adaptive_gap_fill": true,
+    "gap_min_width_ratio": 0.5,
+    "parallel_slicing": false,
+    "geometry_preflight": false,
+    "interleave_siblings": false,
+    "schedule_version": 2,
+    "schedule_lookahead_layers": 2,
+    "schedule_pose_samples": 2,
+    "schedule_clearance_mm": 2.0,
+    "schedule_choice_seconds": 2.0,
+    "parallel_workers": 2,
+    "backend": "builtin",
+    "slicer_executable": "",
+    "slicer_profile": "",
+    "external_timeout": 300,
+    "field_enabled": true,
+    "prefer_geodesic_fields": false,
+    "field_smoothing": 20,
+    "field_multiplier": 2,
+    "field_initial_smoothing": 30,
+    "field_angle": 120,
+    "field_max_cells": 50000,
+    "field_meshing_time_limit": 120,
+    "field_max_steiner_points": 10000,
+    "max_overhang": 45,
+    "max_bridge_span": 5,
+    "support_spacing": 2,
+    "chunking": true,
+    "max_chunk_depth": 3,
+    "minimum_chunk_volume": 1,
+    "position_tolerance": 0.08,
+    "segment_position_tolerance_factor": 0.005,
+    "minimum_deposition_segment_mm": 0.005,
+    "minimum_deposition_tolerance_mm": 2.5e-05,
+    "orientation_tolerance": 3,
+    "quality_fallback": true,
+    "normal_degradation_limit_deg": 12.0,
+    "override_quality_limit": false,
+    "override_normal_deviation_deg": 60.0,
+    "ik_evaluations": 80,
+    "ik_seeds": 8,
+    "route_samples": 160,
+    "segment_work_limit": 96,
+    "segment_time_limit": 30,
+    "arrival_time_limit": 60,
+    "allow_planar_fallback": true,
+    "strict_cone_tip_clearance": false,
+    "collision_step_mm": 1.5,
+    "collision_step_deg": 3,
+    "retraction": 0.8,
+    "travel_lift": 3,
+    "gpu_mode": "auto",
+    "visual_enabled": false,
+    "record_replay": false,
+    "performance_profiling": true,
+    "background_logging": true,
+    "record_state": false,
+    "run_directory": "C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\runs\\20261129T061147-628354e1\\isolated_motion",
+    "output_directory": "C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\runs\\20261129T061147-628354e1\\isolated_motion",
+    "fill_layout_version": 2,
+    "state_solver_iterations": false,
+    "visual_segment_limit": 50000,
+    "log_steps": false,
+    "text_log_detail": "summary",
+    "log_math": false,
+    "instruction_math": false,
+    "log_solver_iterations": false,
+    "log_level": "INFO"
+  },
+  "machine_fixture": "tests/fixtures/recorded_eight_axis_machine_v23.json",
+  "limitations": "Worker solver current_q is a trial seed, not an accepted main-thread trajectory. The latest main session database was omitted. Existing machine fixture matches logged axis names and limits; full machine configuration is not present in latest ZIP."
+}

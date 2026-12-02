@@ -7,6 +7,7 @@ import numpy as np
 from .audit import PlanningError
 from .math3d import frame,transform_points,unit
 from .field import RotationField,MappedPath,IdentityField
+from shapely.errors import GEOSException
 
 
 RECOVERABLE=frozenset({'FIELD_DOMAIN_CONDITIONING','FIELD_FOLD','FIELD_NORMAL_CHART',
@@ -157,6 +158,12 @@ def planar_chart(chunk, settings, audit, proposals, *, start_number=0):
         parent.metadata.pop('native_section',None)
         try:
             if not planar_layer_order(mesh,parent,settings,audit):continue
+        except GEOSException as exc:
+            # An overlay failure invalidates this proposal, not every other
+            # rigid orientation of the unchanged source and parent.
+            audit.emit('field_planar_rejected','Rejected a planar chart with an unresolved area overlay',
+                       data={'proposal':number,'reason':str(exc)})
+            continue
         except PlanningError as exc:
             if exc.code!='OPEN_CONTOUR':raise
             audit.emit('field_planar_rejected','Rejected a planar chart with an open section',level='DEBUG',data={'proposal':number})

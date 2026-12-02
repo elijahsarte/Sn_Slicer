@@ -100,6 +100,16 @@ class Kinematics:
         self._axis_limits = np.column_stack((self.minimum, self.maximum))
         self._lower_tol = self.minimum-1e-7
         self._upper_tol = self.maximum+1e-7
+        self._seed_lower = self.minimum+1e-8
+        self._seed_upper = self.maximum-1e-8
+        self._unwind_lower = self.minimum+1e-6
+        self._unwind_upper = self.maximum-1e-6
+        self._rotary_indices = tuple(np.flatnonzero(self.rotary))
+        self._rotary_lower = self.minimum[self.rotary]
+        self._rotary_upper = self.maximum[self.rotary]
+        self._standard_seed_targets=tuple((i,target) for target in (0,-90,90,-180,180)
+                                          for i in self._rotary_indices
+                                          if self.minimum[i]<target<self.maximum[i])
         tool_up = unit(machine.tool_up)
         helper = [1., 0, 0] if abs(tool_up[0]) < .8 else [0., 1, 0]
         self.tool_tangent = unit(np.cross(tool_up, helper))
@@ -282,13 +292,15 @@ class Kinematics:
     @timed('kinematics.forward')
     def forward(self, q):
         q = np.asarray(q, dtype=float)
-        if q.shape != self.home.shape or not np.isfinite(q).all():
+        if q.shape != self.home.shape:
             raise ValueError("Invalid joint vector")
         key = q.tobytes()
         cached = self._forward_cache.get(key)
         if cached is not None:
             self._forward_cache.move_to_end(key)
             return cached
+        if not np.isfinite(q).all():
+            raise ValueError("Invalid joint vector")
         if getattr(self,'analytic_cartesian',False) or getattr(self,'wrist_sequence',None):
             # This topology was proven by _is_cartesian_bed(). Evaluate its
             # rigid transforms directly, including additional static children.
@@ -456,32 +468,34 @@ class Kinematics:
         return float(np.count_nonzero(changed))
 
     def seed_states(self, current, count):
-        seeds = [np.clip(current, self.minimum+1e-8, self.maximum-1e-8)]
+        seeds = [np.clip(current, self._seed_lower, self._seed_upper)]
         if count <= 1: return seeds[:count]
         # Unwinding alternatives must be considered before spending the seed
         # budget on the first rotary axis. This matters on successive loops.
-        rotary_indices = np.flatnonzero(self.rotary)
+        rotary_indices = self._rotary_indices
         for i in rotary_indices:
             for target in (current[i]-360, current[i]+360):
-                if self.minimum[i]+1e-6 < target < self.maximum[i]-1e-6:
+                if self._unwind_lower[i] < target < self._unwind_upper[i]:
                     q = np.array(current, copy=True); q[i] = target; seeds.append(q)
                     if len(seeds) >= count: return seeds
         seeds.append(self.home.copy())
         if len(seeds) >= count: return seeds
         # Put the head translation seed near its current state, varying rotary
         # alternatives first. This covers ±90° side-build routes explicitly.
-        for target in (0, -90, 90, -180, 180):
-            for i in rotary_indices:
-                if self.minimum[i] < target < self.maximum[i] and abs(target-current[i]) > 1:
-                    q = np.array(current, copy=True); q[i] = target
-                    seeds.append(q)
-                    if len(seeds) >= count: return seeds
+        for i,target in self._standard_seed_targets:
+            if abs(target-current[i]) > 1:
+                q = np.array(current, copy=True); q[i] = target
+                seeds.append(q)
+                if len(seeds) >= count: return seeds
         # Fixed seed guarantees reproducible bounded multistart search.
         random = np.random.default_rng(307)
-        lower, upper = self.minimum[self.rotary], self.maximum[self.rotary]
-        while len(seeds) < count:
+        lower, upper = self._rotary_lower, self._rotary_upper
+        remaining=count-len(seeds)
+        # Generator's contiguous row order is the same as sequential uniform
+        # draws. Keep exact seed order and full inactive coordinates.
+        for values in random.uniform(lower,upper,size=(remaining,len(lower))):
             q = np.array(current, copy=True)
-            q[self.rotary] = random.uniform(lower, upper)
+            q[self.rotary] = values
             seeds.append(q)
         return seeds[:count]
 
@@ -655,25 +669,39 @@ class Kinematics:
             # the latter: it remains available if a rotating route is absent
             # or is subsequently rejected by the planner's physical checks.
             rotated = None
+            preferred = None
+            def with_preferred(option):
+                # A remote upright endpoint might require a checked travel
+                # rather than one joint-linear bead. Preserve the ordinary
+                # continuation for the planner's independent motion gates.
+                if preferred is None:return [option]
+                if np.array_equal(preferred.pose.q,option.pose.q):return [preferred]
+                from .quality import candidate_quality
+                return sorted([preferred,option],key=candidate_quality)
             if rotary:
-                if angle(self.forward(current).up, [0.,0.,1.]) <= 1e-5:
-                    rotated = self.generic_ik.rotary_orientation_continuation(
+                already_upright=angle(self.forward(current).up,[0.,0.,1.])<=1e-5
+                if already_upright or not world:
+                    upright = self.generic_ik.rotary_orientation_continuation(
                         point, normal, tangent, current, settings, world,
                         rotary=True, upright=True)
-                    if rotated is not None and np.any(
-                            np.abs(rotated.pose.q-current)[self.rotary] > 1e-7):
-                        return remember([rotated])
+                    if upright is not None and np.any(
+                            np.abs(upright.pose.q-current)[self.rotary] > 1e-7):
+                        if already_upright:return remember([upright])
+                        from .quality import ideal_geometry
+                        if ideal_geometry(upright):preferred=upright
                 rotated = self.generic_ik.rotary_orientation_continuation(
                     point, normal, tangent, current, settings, world, rotary=True)
                 if rotated is not None and np.any(
                         np.abs(rotated.pose.q-current)[self.rotary] > 1e-7):
-                    return remember([rotated])
+                    return remember(with_preferred(rotated))
             affine = self.generic_ik.affine_continuation(
                 point, normal, tangent, current, settings, rotary, world)
             if affine is not None:
-                return remember([affine])
+                return remember(with_preferred(affine))
             if rotated is not None:
-                return remember([rotated])
+                return remember(with_preferred(rotated))
+            if preferred is not None:
+                return remember([preferred])
             # Conventional contours still benefit from the general local
             # orientation continuation when the held translation is invalid.
             if not rotary:
@@ -782,7 +810,7 @@ class Kinematics:
         point, normal, tangent, current, rotary, world, stop_at_geometric_solution = target
         audit.checkpoint()
         evaluations = 0
-        last_numeric = {"x": None, "result": None}
+        last_numeric = {"x": None, "result": None, "q": None}
         endpoint_vectors=self.generic_ik.endpoint_vectors(point,normal,tangent,rotary)
 
         def full_joints(x):
@@ -794,8 +822,9 @@ class Kinematics:
             key = np.asarray(x, dtype=float).tobytes()
             if last_numeric["x"] != key:
                 last_numeric["x"] = key
+                last_numeric["q"] = full_joints(x)
                 last_numeric["result"] = self.generic_ik.calculate(
-                    full_joints(x), point, normal, tangent, current,
+                    last_numeric["q"], point, normal, tangent, current,
                     rotary=rotary, world=world, derivatives=True, endpoint_vectors=endpoint_vectors)
             return last_numeric["result"]
 
@@ -811,7 +840,7 @@ class Kinematics:
             result, _, geometry = fast_evaluation(x)
             evaluations += 1
             if record_evaluation is not None or detailed:
-                q = full_joints(x)
+                q = last_numeric["q"].copy()
                 target = geometry["target_world"]
                 up = geometry["normal_world"]
                 tip = geometry["tcp_world"]
@@ -856,8 +885,8 @@ class Kinematics:
                 raise _GeometricConvergence(full_joints(x))
             return result
         if len(influencing):
-            initial = np.clip(seed[influencing], self.minimum[influencing]+1e-8,
-                              self.maximum[influencing]-1e-8)
+            initial = np.clip(seed[influencing], self._seed_lower[influencing],
+                              self._seed_upper[influencing])
             # Supply the machine-derived Jacobian directly. Its columns
             # account for the full ordered transforms and parent chains.
             try:

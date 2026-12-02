@@ -1,0 +1,531 @@
+{
+  "schema": 1,
+  "machine": {
+    "name": "Cartesian head / three-axis rotary bed",
+    "components": [
+      {
+        "name": "bed",
+        "parent": "world",
+        "attachments": [],
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "geometry": {
+          "kind": "box",
+          "size": [
+            220.0,
+            220.0,
+            8.0
+          ],
+          "radius": 5.0,
+          "height": 10.0,
+          "offset": [
+            0.0,
+            0.0,
+            -4.0
+          ],
+          "mesh_path": ""
+        },
+        "collision": true,
+        "color": "#dce5ee",
+        "ignore_collisions_with": []
+      },
+      {
+        "name": "carriage_x",
+        "parent": "world",
+        "attachments": [],
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "geometry": {
+          "kind": "none",
+          "size": [
+            20.0,
+            20.0,
+            20.0
+          ],
+          "radius": 5.0,
+          "height": 10.0,
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "mesh_path": ""
+        },
+        "collision": false,
+        "color": "#627586",
+        "ignore_collisions_with": []
+      },
+      {
+        "name": "carriage_y",
+        "parent": "carriage_x",
+        "attachments": [],
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "geometry": {
+          "kind": "none",
+          "size": [
+            20.0,
+            20.0,
+            20.0
+          ],
+          "radius": 5.0,
+          "height": 10.0,
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "mesh_path": ""
+        },
+        "collision": false,
+        "color": "#627586",
+        "ignore_collisions_with": []
+      },
+      {
+        "name": "carriage_z",
+        "parent": "carriage_y",
+        "attachments": [],
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "geometry": {
+          "kind": "none",
+          "size": [
+            20.0,
+            20.0,
+            20.0
+          ],
+          "radius": 5.0,
+          "height": 10.0,
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "mesh_path": ""
+        },
+        "collision": false,
+        "color": "#627586",
+        "ignore_collisions_with": []
+      },
+      {
+        "name": "nozzle",
+        "parent": "arm",
+        "attachments": [
+          "arm"
+        ],
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "geometry": {
+          "kind": "cone",
+          "size": [
+            20.0,
+            20.0,
+            20.0
+          ],
+          "radius": 3.0,
+          "height": 12.0,
+          "offset": [
+            0.0,
+            0.0,
+            12.0
+          ],
+          "mesh_path": ""
+        },
+        "collision": true,
+        "color": "#eab66d",
+        "ignore_collisions_with": [
+          "arm"
+        ]
+      },
+      {
+        "name": "arm",
+        "parent": "carriage_z",
+        "attachments": [],
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "geometry": {
+          "kind": "box",
+          "size": [
+            18.0,
+            18.0,
+            28.0
+          ],
+          "radius": 5.0,
+          "height": 10.0,
+          "offset": [
+            0.0,
+            0.0,
+            26.0
+          ],
+          "mesh_path": ""
+        },
+        "collision": true,
+        "color": "#7a94a8",
+        "ignore_collisions_with": [
+          "nozzle"
+        ]
+      }
+    ],
+    "axes": [
+      {
+        "name": "X",
+        "component": "carriage_x",
+        "letter": "X",
+        "unit": "mm",
+        "minimum": -180.0,
+        "maximum": 180.0,
+        "home": 0.0,
+        "speed": 100.0,
+        "acceleration": null,
+        "setup_seconds": 0.0,
+        "transforms": [
+          {
+            "kind": "translate",
+            "vector": [
+              "q",
+              "0",
+              "0"
+            ],
+            "origin": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "amount": "q"
+          }
+        ]
+      },
+      {
+        "name": "Y",
+        "component": "carriage_y",
+        "letter": "Y",
+        "unit": "mm",
+        "minimum": -180.0,
+        "maximum": 180.0,
+        "home": 0.0,
+        "speed": 100.0,
+        "acceleration": null,
+        "setup_seconds": 0.0,
+        "transforms": [
+          {
+            "kind": "translate",
+            "vector": [
+              "0",
+              "q",
+              "0"
+            ],
+            "origin": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "amount": "q"
+          }
+        ]
+      },
+      {
+        "name": "Z",
+        "component": "carriage_z",
+        "letter": "Z",
+        "unit": "mm",
+        "minimum": -180.0,
+        "maximum": 350.0,
+        "home": 120.0,
+        "speed": 100.0,
+        "acceleration": null,
+        "setup_seconds": 0.0,
+        "transforms": [
+          {
+            "kind": "translate",
+            "vector": [
+              "0",
+              "0",
+              "q"
+            ],
+            "origin": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "amount": "q"
+          }
+        ]
+      },
+      {
+        "name": "A",
+        "component": "bed",
+        "letter": "A",
+        "unit": "deg",
+        "minimum": -110.0,
+        "maximum": 110.0,
+        "home": 0.0,
+        "speed": 40.0,
+        "acceleration": null,
+        "setup_seconds": 0.0,
+        "transforms": [
+          {
+            "kind": "rotate",
+            "vector": [
+              "1",
+              "0",
+              "0"
+            ],
+            "origin": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "amount": "q"
+          }
+        ]
+      },
+      {
+        "name": "B",
+        "component": "bed",
+        "letter": "B",
+        "unit": "deg",
+        "minimum": -110.0,
+        "maximum": 110.0,
+        "home": 0.0,
+        "speed": 40.0,
+        "acceleration": null,
+        "setup_seconds": 0.0,
+        "transforms": [
+          {
+            "kind": "rotate",
+            "vector": [
+              "0",
+              "1",
+              "0"
+            ],
+            "origin": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "amount": "q"
+          }
+        ]
+      },
+      {
+        "name": "C",
+        "component": "bed",
+        "letter": "C",
+        "unit": "deg",
+        "minimum": -360.0,
+        "maximum": 360.0,
+        "home": 0.0,
+        "speed": 40.0,
+        "acceleration": null,
+        "setup_seconds": 0.0,
+        "transforms": [
+          {
+            "kind": "rotate",
+            "vector": [
+              "0",
+              "0",
+              "1"
+            ],
+            "origin": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "amount": "q"
+          }
+        ]
+      },
+      {
+        "name": "arm_rotate_1",
+        "component": "arm",
+        "letter": "",
+        "unit": "deg",
+        "minimum": -180.0,
+        "maximum": 180.0,
+        "home": 0.0,
+        "speed": null,
+        "acceleration": null,
+        "setup_seconds": 0.0,
+        "transforms": [
+          {
+            "kind": "rotate",
+            "vector": [
+              "1",
+              "0",
+              "0"
+            ],
+            "origin": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "amount": "q"
+          }
+        ]
+      },
+      {
+        "name": "arm_rotate_2",
+        "component": "arm",
+        "letter": "",
+        "unit": "deg",
+        "minimum": -180.0,
+        "maximum": 180.0,
+        "home": 0.0,
+        "speed": null,
+        "acceleration": null,
+        "setup_seconds": 0.0,
+        "transforms": [
+          {
+            "kind": "rotate",
+            "vector": [
+              "0",
+              "1",
+              "0"
+            ],
+            "origin": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "amount": "q"
+          }
+        ]
+      }
+    ],
+    "bed": "bed",
+    "tool": "nozzle",
+    "tcp": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "tool_up": [
+      0.0,
+      0.0,
+      1.0
+    ],
+    "nozzle_diameter": 0.4,
+    "filament_diameter": 1.75,
+    "clearance": 0.15,
+    "contact_allowance": 0.6,
+    "start_gcode": "",
+    "end_gcode": ""
+  },
+  "settings": {
+    "fast_slicing": true,
+    "layer_section_version": 3,
+    "instruction_shortcut_version": 9,
+    "allow_fatal_configurations": false,
+    "layer_height": 0.4,
+    "line_width": 0.45,
+    "walls": 2,
+    "hollow": false,
+    "hollow_thickness": null,
+    "infill": 1.0,
+    "solid_layers": 3,
+    "print_speed": 30.0,
+    "travel_speed": 100.0,
+    "segment_length": 2,
+    "chord_tolerance": 0.04,
+    "intent": "auto",
+    "intent_regions": [],
+    "smoothing": true,
+    "smoothing_length": 1.5,
+    "adaptive_gap_fill": true,
+    "gap_min_width_ratio": 0.5,
+    "parallel_slicing": true,
+    "geometry_preflight": false,
+    "interleave_siblings": true,
+    "schedule_version": 2,
+    "schedule_lookahead_layers": 2,
+    "schedule_pose_samples": 2,
+    "schedule_clearance_mm": 2.0,
+    "schedule_choice_seconds": 2.0,
+    "parallel_workers": 2,
+    "backend": "builtin",
+    "slicer_executable": "",
+    "slicer_profile": "",
+    "external_timeout": 300,
+    "field_enabled": true,
+    "prefer_geodesic_fields": false,
+    "field_smoothing": 20,
+    "field_multiplier": 2,
+    "field_initial_smoothing": 30,
+    "field_angle": 120,
+    "field_max_cells": 50000,
+    "field_meshing_time_limit": 120,
+    "field_max_steiner_points": 10000,
+    "max_overhang": 45,
+    "max_bridge_span": 5,
+    "support_spacing": 2,
+    "chunking": true,
+    "max_chunk_depth": 3,
+    "minimum_chunk_volume": 1,
+    "position_tolerance": 0.08,
+    "segment_position_tolerance_factor": 0.005,
+    "minimum_deposition_segment_mm": 0.005,
+    "minimum_deposition_tolerance_mm": 2.5e-05,
+    "orientation_tolerance": 3,
+    "quality_fallback": true,
+    "normal_degradation_limit_deg": 12.0,
+    "override_quality_limit": false,
+    "override_normal_deviation_deg": 60.0,
+    "ik_evaluations": 80,
+    "ik_seeds": 8,
+    "route_samples": 160,
+    "segment_work_limit": 96,
+    "segment_time_limit": 30,
+    "arrival_time_limit": 60,
+    "allow_planar_fallback": true,
+    "strict_cone_tip_clearance": false,
+    "collision_step_mm": 1.5,
+    "collision_step_deg": 3,
+    "retraction": 0.8,
+    "travel_lift": 3,
+    "gpu_mode": "auto",
+    "visual_enabled": true,
+    "record_replay": true,
+    "performance_profiling": true,
+    "background_logging": true,
+    "record_state": true,
+    "run_directory": "runs",
+    "output_directory": "sliced_models",
+    "fill_layout_version": 2,
+    "state_solver_iterations": true,
+    "visual_segment_limit": 50000,
+    "log_steps": true,
+    "text_log_detail": "summary",
+    "log_math": false,
+    "instruction_math": false,
+    "log_solver_iterations": false,
+    "log_level": "INFO"
+  },
+  "source": "C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\examples\\stress_15\\06.stl",
+  "source_sha256": "9cb40f2d3588c1b3eba3c6900c2731daf096cc6bed8136d080e0ea09dc640fa8",
+  "complete": true,
+  "run": "20261130T211127-fd56231f",
+  "algorithm_revision": "2026-11-30.145",
+  "chunk": "chunk-002",
+  "contour": 0,
+  "mesh_fixture": "recorded_annular_v143.npz",
+  "mesh_provenance": "Both mesh arrays verified byte-identical to the successful replay. The prepared contour is from the current archive.",
+  "archive_modified": "2026-12-02T21:31:38.507Z"
+}

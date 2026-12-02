@@ -8,7 +8,8 @@ import numpy as np
 import trimesh
 from shapely import make_valid
 from shapely.affinity import affine_transform
-from shapely.geometry import GeometryCollection, Polygon
+from shapely.geometry import Polygon
+from shapely.ops import unary_union
 
 from .audit import PlanningError
 from .config import Geometry
@@ -96,6 +97,22 @@ def polygons(geometry):
     return [p for g in getattr(geometry, "geoms", []) for p in polygons(g)]
 
 
+def area_region(geometry):
+    """Regular closed 2-D material only: discard isolated zero-area linework.
+
+    make_valid may return a mixed Polygon/LineString collection for a closed
+    ring with a retraced edge. Such lines have no cross-sectional material;
+    carrying them into an area overlay can crash GEOS (even against EMPTY).
+    Do not buffer or snap: preserve all positive-area polygons and holes.
+    """
+    if geometry.is_empty:
+        return Polygon()
+    if geometry.geom_type in ('Polygon', 'MultiPolygon') and geometry.is_valid:
+        return geometry
+    parts = polygons(make_valid(geometry) if not geometry.is_valid else geometry)
+    return unary_union(parts) if parts else Polygon()
+
+
 class HorizontalSections:
     """Reuse triangle heights while sampling one immutable mesh."""
 
@@ -127,12 +144,12 @@ def section(mesh, height, *, _depths=None):
             # into the source CAD coordinate system before curve sampling.
             exact=native_section(native['path'],z,chord_tolerance=max(1e-7,
                                  float(mesh.metadata.get('cad_chord_tolerance',.02))/native['scale']))
-            result=GeometryCollection()
+            result=Polygon()
             for poly in exact:
                 scaled=affine_transform(
                     poly,(native['scale'],0,0,native['scale'],
                           native['translation'][0],native['translation'][1]))
-                result=result.symmetric_difference(scaled)
+                result=area_region(result.symmetric_difference(area_region(scaled)))
             return result
     options = {}
     if _depths is not None and np.isfinite(height):
@@ -145,13 +162,13 @@ def section(mesh, height, *, _depths=None):
         options = {'local_faces': np.flatnonzero(active), 'cached_dots': z-height}
     path = mesh.section(plane_origin=(0, 0, height), plane_normal=(0, 0, 1), **options)
     if path is None:
-        return GeometryCollection()
-    result = GeometryCollection()
+        return Polygon()
+    result = Polygon()
     for ring in path.discrete:
         if len(ring) < 4 or np.linalg.norm(ring[0]-ring[-1]) > 1e-5:
             raise PlanningError("OPEN_CONTOUR", "Cross section has an open contour", height=height)
-        poly = make_valid(Polygon(ring[:, :2]))
-        result = result.symmetric_difference(poly)
+        poly = area_region(make_valid(Polygon(ring[:, :2])))
+        result = area_region(result.symmetric_difference(poly))
     return result
 
 

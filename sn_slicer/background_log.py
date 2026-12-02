@@ -57,8 +57,9 @@ def _wire_pairs(pairs):
 
 def decode_packet(packet):
     if packet[:1]==b'M':
-        try:return msgpack.unpackb(packet[1:],raw=False,strict_map_key=False,ext_hook=_wire_ext)
-        except TypeError:return msgpack.unpackb(packet[1:],raw=False,strict_map_key=False,ext_hook=_wire_ext,object_pairs_hook=_wire_pairs)
+        payload=memoryview(packet)[1:]
+        try:return msgpack.unpackb(payload,raw=False,strict_map_key=False,ext_hook=_wire_ext)
+        except TypeError:return msgpack.unpackb(payload,raw=False,strict_map_key=False,ext_hook=_wire_ext,object_pairs_hook=_wire_pairs)
     # Only locally generated in-memory packets use pickle for uncommon Python
     # values. Nothing from disk or an external source is unpickled.
     return pickle.loads(packet[1:])
@@ -85,7 +86,8 @@ def last_event(packet):
 
 def project_event(raw, use_math, use_visual):
     from .audit import json_value
-    projected = {k:v for k,v in raw.items() if k not in ('data','math','visual')}
+    projected = dict(raw)
+    for key in ('data','math','visual'):projected.pop(key,None)
     if 'data' in raw: projected['data'] = json_value(raw['data'])
     if use_math and 'math' in raw: projected['math'] = json_value(raw['math'])
     if use_visual and 'visual' in raw: projected['visual'] = json_value(raw['visual'])
@@ -245,7 +247,7 @@ class BackgroundLog:
         self._capture_s=0.; self._capture_count=0; self._fallback_count=0
         self._seq=0; self._ack=0; self._results={}; self._stats={}; self._ready=False
         self._last_send=time.monotonic(); self._wait=0.; self._peak=0; self._submitted=0; self._drain=0.
-        self._backpressure_s=0.;self._backpressure_count=0;self._callback_cpu_s=0.
+        self._backpressure_s=0.;self._backpressure_max_s=0.;self._backpressure_count=0;self._callback_cpu_s=0.
         self._batch_limit_waits=0;self._byte_limit_waits=0;self._peak_batches=0
         self._send_queue=queue.SimpleQueue(); self._out=queue.SimpleQueue()
         self._stop=threading.Event(); self._closing=False
@@ -338,7 +340,10 @@ class BackgroundLog:
                     self._batch_limit_waits+=int(len(self._pending)>=MAX_BATCHES)
                     self._byte_limit_waits+=int(self._pending_bytes+size>BACKLOG_BYTES)
                 self._check();self._cv.wait(.1)
-            if blocked is not None:self._backpressure_s+=time.perf_counter()-blocked
+            if blocked is not None:
+                waited=time.perf_counter()-blocked
+                self._backpressure_s+=waited
+                self._backpressure_max_s=max(self._backpressure_max_s,waited)
             self._check()
             self._seq+=1; ident=self._seq
             self._pending[ident]=size;self._pending_bytes+=size
@@ -364,12 +369,17 @@ class BackgroundLog:
         self.check()
         if self.needs_publish():self.publish()
 
+    @property
+    def backpressure_seconds(self):
+        """Producer-only measured completed queue-capacity waits (seconds)."""
+        return self._backpressure_s
+
     def logging_statistics(self):
         with self._cv:
             return dict(self._stats,producer_publish_s=self._wait,queued_bytes_estimate=self._pending_bytes+self._batch_bytes,
                         peak_queued_bytes_estimate=self._peak,backlog_byte_limit=BACKLOG_BYTES,
                         capture_s=self._capture_s,capture_count=self._capture_count,capture_fallback_count=self._fallback_count,ipc_fallback_count=0,
-                        backpressure_wait_s=self._backpressure_s,backpressure_count=self._backpressure_count,
+                        backpressure_wait_s=self._backpressure_s,backpressure_max_wait_s=self._backpressure_max_s,backpressure_count=self._backpressure_count,
                         batch_limit_waits=self._batch_limit_waits,byte_limit_waits=self._byte_limit_waits,
                         peak_pending_batches=self._peak_batches,backlog_batch_limit=MAX_BATCHES,
                         ipc_sender_cpu_s=0.,writer_backend="thread",callback_cpu_s=self._callback_cpu_s,callback_error=self.callback_error,

@@ -35,7 +35,7 @@ class SettingsDialog(ResponsiveDialog):
         layout.addWidget(tabs, 1)
         groups = {
             "Deposition": ["layer_height", "line_width", "walls", "hollow", "hollow_thickness", "infill", "solid_layers", "print_speed", "travel_speed", "segment_length", "chord_tolerance", "retraction", "travel_lift", "intent", "smoothing", "smoothing_length", "adaptive_gap_fill", "gap_min_width_ratio"],
-            "Geometry and routing": ["field_enabled", "field_smoothing", "field_multiplier", "field_initial_smoothing", "field_angle", "field_max_cells", "field_meshing_time_limit", "field_max_steiner_points", "max_overhang", "max_bridge_span", "support_spacing", "chunking", "max_chunk_depth", "minimum_chunk_volume", "fast_slicing", "parallel_slicing", "parallel_workers", "geometry_preflight", "position_tolerance", "orientation_tolerance", "ik_evaluations", "ik_seeds", "route_samples", "segment_work_limit", "segment_time_limit", "arrival_time_limit", "allow_planar_fallback", "collision_step_mm", "collision_step_deg"],
+            "Geometry and routing": ["field_enabled", "field_smoothing", "field_multiplier", "field_initial_smoothing", "field_angle", "field_max_cells", "field_meshing_time_limit", "field_max_steiner_points", "max_overhang", "max_bridge_span", "support_spacing", "chunking", "max_chunk_depth", "minimum_chunk_volume", "fast_slicing", "parallel_slicing", "parallel_workers", "geometry_preflight", "position_tolerance", "segment_position_tolerance_factor", "minimum_deposition_segment_mm", "minimum_deposition_tolerance_mm", "orientation_tolerance", "ik_evaluations", "ik_seeds", "route_samples", "segment_work_limit", "segment_time_limit", "arrival_time_limit", "allow_planar_fallback", "strict_cone_tip_clearance", "collision_step_mm", "collision_step_deg"],
             "Conventional engine": ["backend", "slicer_executable", "slicer_profile", "external_timeout"],
             "Access and posture": ['interleave_siblings','schedule_lookahead_layers','schedule_pose_samples',
                 'schedule_clearance_mm','schedule_choice_seconds'],
@@ -80,6 +80,16 @@ class SettingsDialog(ResponsiveDialog):
                 if name == "gpu_mode":
                     label = "Large-grid CUDA acceleration"
                     widget.setToolTip("auto: try CuPy/CUDA when the operation is large and VRAM suffices; fall back to CPU safely. off: do not use CUDA. Both 3D viewports use VTK/OpenGL whenever your GPU driver supports it.")
+                if name == "segment_position_tolerance_factor":
+                    label = "Deposition position tolerance / movement length"
+                    widget.setRange(0.,.5); widget.setDecimals(5); widget.setSingleStep(.005)
+                    widget.setToolTip("Dimensionless factor: 0.005 means 0.5% of each intended movement, bounded by the deposition tolerance floor and absolute position tolerance. Zero selects legacy fixed tolerance.")
+                if name in ("minimum_deposition_segment_mm", "minimum_deposition_tolerance_mm"):
+                    widget.setDecimals(6); widget.setRange(.000001, 1.); widget.setSingleStep(.001 if name.endswith("segment_mm") else .000025); widget.setSuffix(" mm")
+                    widget.setToolTip("Preferred smallest geometric movement; redundant samples are coalesced only within geometry and flow bounds." if name.endswith("segment_mm") else "Absolute floor of the length-scaled deposition tolerance, bounded by the absolute position tolerance.")
+                if name == "strict_cone_tip_clearance":
+                    label = "Strict cone tip clearance (experimental)"
+                    widget.setToolTip("Use full clearance on the continuous cone above its outlet-sized contact region. Existing material planned with the legacy exception can be incompatible. No automatic fallback to legacy contact. Applies to the next run.")
                 if name == "fast_slicing":
                     label = "Shortcut slicing"
                     widget.setToolTip("Reuse certified sections and printer instructions for repeating layers.")
@@ -123,7 +133,7 @@ class SettingsDialog(ResponsiveDialog):
                 browse.clicked.connect(lambda: self.browse("run_directory")); form.addRow(browse)
                 output = W.QPushButton("Choose sliced-model output directory…")
                 output.clicked.connect(lambda: self.browse("output_directory")); form.addRow(output)
-                note = W.QLabel("Record state creates one session.snlog file containing the model, machine, current field, every instruction, evaluations, mathematics and material state. Solver iterations can be disabled to reduce file size. Visual segment limit bounds display memory; full history remains on disk.")
+                note = W.QLabel("Record state creates one session.snlog file containing the model, machine, current field, every instruction, evaluations, mathematics and material state. Solver iterations can be disabled to reduce file size. Visual segment limit bounds recent solid-bead detail; older paths remain visible as lightweight centerlines. Full history remains on disk.")
                 note.hide()
             scroll = W.QScrollArea(); scroll.setWidgetResizable(True); scroll.setWidget(container)
             tabs.addTab(scroll, title)

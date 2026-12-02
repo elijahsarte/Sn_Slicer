@@ -1,0 +1,2687 @@
+{
+  "run_id": "20261130T020457-f6fb03af",
+  "failure": {
+    "type": "AttributeError",
+    "code": "UNEXPECTED_ERROR",
+    "error": "'EdgeTrial' object has no attribute 'audit'",
+    "context": {
+      "evaluation": "pose_and_collision",
+      "chunk": "chunk-002",
+      "chunk_frame": [
+        [
+          0.0007714695531283539,
+          0.017426062103972698,
+          -0.9998478570233957,
+          -0.6910712849829683
+        ],
+        [
+          0.0,
+          0.999848154560889,
+          0.017426067289668504,
+          0.0007492253731123682
+        ],
+        [
+          0.99999970241732,
+          -1.3443680344745186e-05,
+          0.0007713524089952986,
+          55.3631257593107
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "shortcut_chunk": false,
+      "certified_shortcut_available": false,
+      "layer": 44,
+      "contour": 878,
+      "instruction": 184391,
+      "point": 136,
+      "height_piece": 0,
+      "height_pieces": 2
+    },
+    "traceback": "Traceback (most recent call last):\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\deposition_recovery.py\", line 449, in try_upright_segment\n    t.print_segment(point,normal,tangent,rotary,extrusion,depth)\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\planner.py\", line 1152, in print_segment\n    return self._print_segment(point, normal, tangent, rotary, extrusion, depth, budget)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\planner.py\", line 2063, in _print_segment\n    return self._print_segment_with_budget(point, normal, tangent, rotary, extrusion, depth, budget)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\performance.py\", line 187, in wrapped\n    try: return fn(*args, **kwargs)\n                ^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\planner.py\", line 2177, in _print_segment_with_budget\n    options,group_mode=next(group_iterator)\n                       ^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\performance.py\", line 167, in generate\n    item=method(*arguments)\n         ^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\planner.py\", line 1997, in _deposition_candidate_groups\n    self.audit.checkpoint()\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\deposition_recovery.py\", line 62, in checkpoint\n    self.owner.checkpoint()\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\audit.py\", line 272, in checkpoint\n    raise PlanningError(\"SEGMENT_TIME_LIMIT\", \"Slicing timed out because this segment took too long.\", **self._deadline_details)\nsn_slicer.audit.PlanningError: Slicing timed out because this segment took too long.\n\nDuring handling of the above exception, another exception occurred:\n\nTraceback (most recent call last):\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\audit.py\", line 479, in scope\n    yield\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\height_profile.py\", line 60, in print_height_profile\n    p.print_segment(end if i+1==count else (1-u[i+1])*start+u[i+1]*end,\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\planner.py\", line 1129, in print_segment\n    if try_upright_segment(self,point,normal,tangent,rotary,extrusion,depth):return\n       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\deposition_recovery.py\", line 467, in try_upright_segment\n    trial.audit.reject(exc)\n    ^^^^^^^^^^^\nAttributeError: 'EdgeTrial' object has no attribute 'audit'\n"
+  },
+  "current_segment": {
+    "start": [
+      10.705611234606042,
+      5.1780513435801305,
+      55.70104312440777
+    ],
+    "end": [
+      10.657123906524577,
+      5.237111223996679,
+      55.717579838763136
+    ],
+    "point": [
+      10.657123906524577,
+      5.237111223996679,
+      55.717579838763136
+    ],
+    "normal": [
+      0.6326178822720673,
+      0.4383615056185471,
+      0.6384620626328905
+    ],
+    "tangent": [
+      -0.6201788056696135,
+      0.7554073930034911,
+      0.21151340287055279
+    ],
+    "depth": 0,
+    "remaining_work": 96,
+    "midpoint": null,
+    "context": {
+      "evaluation": "pose_and_collision",
+      "chunk": "chunk-002",
+      "chunk_frame": [
+        [
+          0.0007714695531283539,
+          0.017426062103972698,
+          -0.9998478570233957,
+          -0.6910712849829683
+        ],
+        [
+          0.0,
+          0.999848154560889,
+          0.017426067289668504,
+          0.0007492253731123682
+        ],
+        [
+          0.99999970241732,
+          -1.3443680344745186e-05,
+          0.0007713524089952986,
+          55.3631257593107
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "shortcut_chunk": false,
+      "certified_shortcut_available": false,
+      "layer": 44,
+      "contour": 878,
+      "instruction": 184390,
+      "point": 135,
+      "height_piece": 0,
+      "height_pieces": 1
+    }
+  },
+  "recent_segments": [
+    {
+      "start": [
+        10.98914271568584,
+        4.75049971802612,
+        55.74997782110907
+      ],
+      "end": [
+        10.988579872481173,
+        4.754384480631624,
+        55.73884239371894
+      ],
+      "point": [
+        10.988579872481173,
+        4.754384480631624,
+        55.73884239371894
+      ],
+      "normal": [
+        0.5763107065480301,
+        0.46983366996779663,
+        0.6686720362649404
+      ],
+      "tangent": [
+        -0.04767018361196919,
+        0.32902120014532804,
+        -0.9431185521711092
+      ],
+      "depth": 0,
+      "remaining_work": 96,
+      "midpoint": null,
+      "context": {
+        "evaluation": "pose_and_collision",
+        "chunk": "chunk-002",
+        "chunk_frame": [
+          [
+            0.0007714695531283539,
+            0.017426062103972698,
+            -0.9998478570233957,
+            -0.6910712849829683
+          ],
+          [
+            0.0,
+            0.999848154560889,
+            0.017426067289668504,
+            0.0007492253731123682
+          ],
+          [
+            0.99999970241732,
+            -1.3443680344745186e-05,
+            0.0007713524089952986,
+            55.3631257593107
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 44,
+        "contour": 878,
+        "instruction": 184378,
+        "point": 126,
+        "height_piece": 1,
+        "height_pieces": 2
+      }
+    },
+    {
+      "start": [
+        10.988579872481173,
+        4.754384480631624,
+        55.73884239371894
+      ],
+      "end": [
+        10.986162167114232,
+        4.760793167920178,
+        55.72985173824484
+      ],
+      "point": [
+        10.986162167114232,
+        4.760793167920178,
+        55.72985173824484
+      ],
+      "normal": [
+        0.5918948125637196,
+        0.45028869103271757,
+        0.6685062644345233
+      ],
+      "tangent": [
+        -0.21390726823971823,
+        0.5670106910634372,
+        -0.7954511655745968
+      ],
+      "depth": 0,
+      "remaining_work": 96,
+      "midpoint": null,
+      "context": {
+        "evaluation": "pose_and_collision",
+        "chunk": "chunk-002",
+        "chunk_frame": [
+          [
+            0.0007714695531283539,
+            0.017426062103972698,
+            -0.9998478570233957,
+            -0.6910712849829683
+          ],
+          [
+            0.0,
+            0.999848154560889,
+            0.017426067289668504,
+            0.0007492253731123682
+          ],
+          [
+            0.99999970241732,
+            -1.3443680344745186e-05,
+            0.0007713524089952986,
+            55.3631257593107
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 44,
+        "contour": 878,
+        "instruction": 184380,
+        "point": 127,
+        "height_piece": 0,
+        "height_pieces": 1
+      }
+    },
+    {
+      "start": [
+        10.986162167114232,
+        4.760793167920178,
+        55.72985173824484
+      ],
+      "end": [
+        10.931275210661102,
+        4.853456204988243,
+        55.72294789744624
+      ],
+      "point": [
+        10.931275210661102,
+        4.853456204988243,
+        55.72294789744624
+      ],
+      "normal": [
+        0.6130756671208456,
+        0.42907737687983727,
+        0.6633481974304656
+      ],
+      "tangent": [
+        -0.5085903177761567,
+        0.8586288348634357,
+        -0.06397196734044322
+      ],
+      "depth": 0,
+      "remaining_work": 96,
+      "midpoint": null,
+      "context": {
+        "evaluation": "pose_and_collision",
+        "chunk": "chunk-002",
+        "chunk_frame": [
+          [
+            0.0007714695531283539,
+            0.017426062103972698,
+            -0.9998478570233957,
+            -0.6910712849829683
+          ],
+          [
+            0.0,
+            0.999848154560889,
+            0.017426067289668504,
+            0.0007492253731123682
+          ],
+          [
+            0.99999970241732,
+            -1.3443680344745186e-05,
+            0.0007713524089952986,
+            55.3631257593107
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 44,
+        "contour": 878,
+        "instruction": 184381,
+        "point": 128,
+        "height_piece": 0,
+        "height_pieces": 1
+      }
+    },
+    {
+      "start": [
+        10.931275210661102,
+        4.853456204988243,
+        55.72294789744624
+      ],
+      "end": [
+        10.89181637544891,
+        4.918697212962981,
+        55.70887505387678
+      ],
+      "point": [
+        10.89181637544891,
+        4.918697212962981,
+        55.70887505387678
+      ],
+      "normal": [
+        0.60966290184305,
+        0.4351800697249602,
+        0.6625175114896887
+      ],
+      "tangent": [
+        -0.5089266923082278,
+        0.8414564244709111,
+        -0.1815067700468396
+      ],
+      "depth": 0,
+      "remaining_work": 96,
+      "midpoint": null,
+      "context": {
+        "evaluation": "pose_and_collision",
+        "chunk": "chunk-002",
+        "chunk_frame": [
+          [
+            0.0007714695531283539,
+            0.017426062103972698,
+            -0.9998478570233957,
+            -0.6910712849829683
+          ],
+          [
+            0.0,
+            0.999848154560889,
+            0.017426067289668504,
+            0.0007492253731123682
+          ],
+          [
+            0.99999970241732,
+            -1.3443680344745186e-05,
+            0.0007713524089952986,
+            55.3631257593107
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 44,
+        "contour": 878,
+        "instruction": 184382,
+        "point": 129,
+        "height_piece": 0,
+        "height_pieces": 1
+      }
+    },
+    {
+      "start": [
+        10.89181637544891,
+        4.918697212962981,
+        55.70887505387678
+      ],
+      "end": [
+        10.87844807683436,
+        4.941891242487824,
+        55.696447138046295
+      ],
+      "point": [
+        10.87844807683436,
+        4.941891242487824,
+        55.696447138046295
+      ],
+      "normal": [
+        0.6086571392144212,
+        0.4382275710073254,
+        0.661432598903574
+      ],
+      "tangent": [
+        -0.45293436717899466,
+        0.7858421918949838,
+        -0.4210730440978751
+      ],
+      "depth": 0,
+      "remaining_work": 96,
+      "midpoint": null,
+      "context": {
+        "evaluation": "pose_and_collision",
+        "chunk": "chunk-002",
+        "chunk_frame": [
+          [
+            0.0007714695531283539,
+            0.017426062103972698,
+            -0.9998478570233957,
+            -0.6910712849829683
+          ],
+          [
+            0.0,
+            0.999848154560889,
+            0.017426067289668504,
+            0.0007492253731123682
+          ],
+          [
+            0.99999970241732,
+            -1.3443680344745186e-05,
+            0.0007713524089952986,
+            55.3631257593107
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 44,
+        "contour": 878,
+        "instruction": 184383,
+        "point": 130,
+        "height_piece": 0,
+        "height_pieces": 3
+      }
+    },
+    {
+      "start": [
+        10.87844807683436,
+        4.941891242487824,
+        55.696447138046295
+      ],
+      "end": [
+        10.865079778219808,
+        4.965085272012664,
+        55.684019222215795
+      ],
+      "point": [
+        10.865079778219808,
+        4.965085272012664,
+        55.684019222215795
+      ],
+      "normal": [
+        0.6076443800605563,
+        0.44127007813910235,
+        0.6603400832297951
+      ],
+      "tangent": [
+        -0.45293436717899466,
+        0.7858421918949838,
+        -0.4210730440978751
+      ],
+      "depth": 0,
+      "remaining_work": 96,
+      "midpoint": null,
+      "context": {
+        "evaluation": "pose_and_collision",
+        "chunk": "chunk-002",
+        "chunk_frame": [
+          [
+            0.0007714695531283539,
+            0.017426062103972698,
+            -0.9998478570233957,
+            -0.6910712849829683
+          ],
+          [
+            0.0,
+            0.999848154560889,
+            0.017426067289668504,
+            0.0007492253731123682
+          ],
+          [
+            0.99999970241732,
+            -1.3443680344745186e-05,
+            0.0007713524089952986,
+            55.3631257593107
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 44,
+        "contour": 878,
+        "instruction": 184383,
+        "point": 130,
+        "height_piece": 1,
+        "height_pieces": 3
+      }
+    },
+    {
+      "start": [
+        10.865079778219808,
+        4.965085272012664,
+        55.684019222215795
+      ],
+      "end": [
+        10.851711479605259,
+        4.9882793015375055,
+        55.6715913063853
+      ],
+      "point": [
+        10.851711479605259,
+        4.9882793015375055,
+        55.6715913063853
+      ],
+      "normal": [
+        0.606624659248496,
+        0.4443074863735516,
+        0.6592400020812315
+      ],
+      "tangent": [
+        -0.45293436717899466,
+        0.7858421918949838,
+        -0.4210730440978751
+      ],
+      "depth": 0,
+      "remaining_work": 96,
+      "midpoint": null,
+      "context": {
+        "evaluation": "pose_and_collision",
+        "chunk": "chunk-002",
+        "chunk_frame": [
+          [
+            0.0007714695531283539,
+            0.017426062103972698,
+            -0.9998478570233957,
+            -0.6910712849829683
+          ],
+          [
+            0.0,
+            0.999848154560889,
+            0.017426067289668504,
+            0.0007492253731123682
+          ],
+          [
+            0.99999970241732,
+            -1.3443680344745186e-05,
+            0.0007713524089952986,
+            55.3631257593107
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 44,
+        "contour": 878,
+        "instruction": 184383,
+        "point": 130,
+        "height_piece": 2,
+        "height_pieces": 3
+      }
+    },
+    {
+      "start": [
+        10.851711479605259,
+        4.9882793015375055,
+        55.6715913063853
+      ],
+      "end": [
+        10.828681643934537,
+        5.021162747102567,
+        55.66582915330022
+      ],
+      "point": [
+        10.828681643934537,
+        5.021162747102567,
+        55.66582915330022
+      ],
+      "normal": [
+        0.6081848939353537,
+        0.4294864111608488,
+        0.6675721364893958
+      ],
+      "tangent": [
+        -0.5678341663010839,
+        0.8107892806756993,
+        -0.14207428311462592
+      ],
+      "depth": 0,
+      "remaining_work": 96,
+      "midpoint": null,
+      "context": {
+        "evaluation": "pose_and_collision",
+        "chunk": "chunk-002",
+        "chunk_frame": [
+          [
+            0.0007714695531283539,
+            0.017426062103972698,
+            -0.9998478570233957,
+            -0.6910712849829683
+          ],
+          [
+            0.0,
+            0.999848154560889,
+            0.017426067289668504,
+            0.0007492253731123682
+          ],
+          [
+            0.99999970241732,
+            -1.3443680344745186e-05,
+            0.0007713524089952986,
+            55.3631257593107
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 44,
+        "contour": 878,
+        "instruction": 184386,
+        "point": 131,
+        "height_piece": 0,
+        "height_pieces": 1
+      }
+    },
+    {
+      "start": [
+        10.828681643934537,
+        5.021162747102567,
+        55.66582915330022
+      ],
+      "end": [
+        10.804520742530014,
+        5.0532263106582045,
+        55.66979841537993
+      ],
+      "point": [
+        10.804520742530014,
+        5.0532263106582045,
+        55.66979841537993
+      ],
+      "normal": [
+        0.6127380458287872,
+        0.42460561668464736,
+        0.6665299374174944
+      ],
+      "tangent": [
+        -0.5988836458632433,
+        0.7947693473875751,
+        0.0983873120411239
+      ],
+      "depth": 0,
+      "remaining_work": 96,
+      "midpoint": null,
+      "context": {
+        "evaluation": "pose_and_collision",
+        "chunk": "chunk-002",
+        "chunk_frame": [
+          [
+            0.0007714695531283539,
+            0.017426062103972698,
+            -0.9998478570233957,
+            -0.6910712849829683
+          ],
+          [
+            0.0,
+            0.999848154560889,
+            0.017426067289668504,
+            0.0007492253731123682
+          ],
+          [
+            0.99999970241732,
+            -1.3443680344745186e-05,
+            0.0007713524089952986,
+            55.3631257593107
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 44,
+        "contour": 878,
+        "instruction": 184387,
+        "point": 132,
+        "height_piece": 0,
+        "height_pieces": 1
+      }
+    },
+    {
+      "start": [
+        10.804520742530014,
+        5.0532263106582045,
+        55.66979841537993
+      ],
+      "end": [
+        10.772678331795179,
+        5.093411830247932,
+        55.67985717392637
+      ],
+      "point": [
+        10.772678331795179,
+        5.093411830247932,
+        55.67985717392637
+      ],
+      "normal": [
+        0.617198366792013,
+        0.42772877541819243,
+        0.6603894840989861
+      ],
+      "tangent": [
+        -0.6094318047525401,
+        0.7691105404181581,
+        0.19251455003129186
+      ],
+      "depth": 0,
+      "remaining_work": 96,
+      "midpoint": null,
+      "context": {
+        "evaluation": "pose_and_collision",
+        "chunk": "chunk-002",
+        "chunk_frame": [
+          [
+            0.0007714695531283539,
+            0.017426062103972698,
+            -0.9998478570233957,
+            -0.6910712849829683
+          ],
+          [
+            0.0,
+            0.999848154560889,
+            0.017426067289668504,
+            0.0007492253731123682
+          ],
+          [
+            0.99999970241732,
+            -1.3443680344745186e-05,
+            0.0007713524089952986,
+            55.3631257593107
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 44,
+        "contour": 878,
+        "instruction": 184388,
+        "point": 133,
+        "height_piece": 0,
+        "height_pieces": 1
+      }
+    },
+    {
+      "start": [
+        10.772678331795179,
+        5.093411830247932,
+        55.67985717392637
+      ],
+      "end": [
+        10.705611234606042,
+        5.1780513435801305,
+        55.70104312440777
+      ],
+      "point": [
+        10.705611234606042,
+        5.1780513435801305,
+        55.70104312440777
+      ],
+      "normal": [
+        0.6264978626199804,
+        0.43424135546569714,
+        0.6472517851160473
+      ],
+      "tangent": [
+        -0.6094318047525038,
+        0.7691105404181768,
+        0.19251455003133208
+      ],
+      "depth": 0,
+      "remaining_work": 96,
+      "midpoint": null,
+      "context": {
+        "evaluation": "pose_and_collision",
+        "chunk": "chunk-002",
+        "chunk_frame": [
+          [
+            0.0007714695531283539,
+            0.017426062103972698,
+            -0.9998478570233957,
+            -0.6910712849829683
+          ],
+          [
+            0.0,
+            0.999848154560889,
+            0.017426067289668504,
+            0.0007492253731123682
+          ],
+          [
+            0.99999970241732,
+            -1.3443680344745186e-05,
+            0.0007713524089952986,
+            55.3631257593107
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 44,
+        "contour": 878,
+        "instruction": 184389,
+        "point": 134,
+        "height_piece": 0,
+        "height_pieces": 1
+      }
+    },
+    {
+      "start": [
+        10.705611234606042,
+        5.1780513435801305,
+        55.70104312440777
+      ],
+      "end": [
+        10.657123906524577,
+        5.237111223996679,
+        55.717579838763136
+      ],
+      "point": [
+        10.657123906524577,
+        5.237111223996679,
+        55.717579838763136
+      ],
+      "normal": [
+        0.6326178822720673,
+        0.4383615056185471,
+        0.6384620626328905
+      ],
+      "tangent": [
+        -0.6201788056696135,
+        0.7554073930034911,
+        0.21151340287055279
+      ],
+      "depth": 0,
+      "remaining_work": 96,
+      "midpoint": null,
+      "context": {
+        "evaluation": "pose_and_collision",
+        "chunk": "chunk-002",
+        "chunk_frame": [
+          [
+            0.0007714695531283539,
+            0.017426062103972698,
+            -0.9998478570233957,
+            -0.6910712849829683
+          ],
+          [
+            0.0,
+            0.999848154560889,
+            0.017426067289668504,
+            0.0007492253731123682
+          ],
+          [
+            0.99999970241732,
+            -1.3443680344745186e-05,
+            0.0007713524089952986,
+            55.3631257593107
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 44,
+        "contour": 878,
+        "instruction": 184390,
+        "point": 135,
+        "height_piece": 0,
+        "height_pieces": 1
+      }
+    }
+  ],
+  "machine": {
+    "name": "Cartesian head / three-axis rotary bed",
+    "components": [
+      {
+        "name": "bed",
+        "parent": "world",
+        "attachments": [],
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "geometry": {
+          "kind": "box",
+          "size": [
+            220.0,
+            220.0,
+            8.0
+          ],
+          "radius": 5.0,
+          "height": 10.0,
+          "offset": [
+            0.0,
+            0.0,
+            -4.0
+          ],
+          "mesh_path": ""
+        },
+        "collision": true,
+        "color": "#dce5ee",
+        "ignore_collisions_with": []
+      },
+      {
+        "name": "carriage_x",
+        "parent": "world",
+        "attachments": [],
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "geometry": {
+          "kind": "none",
+          "size": [
+            20.0,
+            20.0,
+            20.0
+          ],
+          "radius": 5.0,
+          "height": 10.0,
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "mesh_path": ""
+        },
+        "collision": false,
+        "color": "#627586",
+        "ignore_collisions_with": []
+      },
+      {
+        "name": "carriage_y",
+        "parent": "carriage_x",
+        "attachments": [],
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "geometry": {
+          "kind": "none",
+          "size": [
+            20.0,
+            20.0,
+            20.0
+          ],
+          "radius": 5.0,
+          "height": 10.0,
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "mesh_path": ""
+        },
+        "collision": false,
+        "color": "#627586",
+        "ignore_collisions_with": []
+      },
+      {
+        "name": "carriage_z",
+        "parent": "carriage_y",
+        "attachments": [],
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "geometry": {
+          "kind": "none",
+          "size": [
+            20.0,
+            20.0,
+            20.0
+          ],
+          "radius": 5.0,
+          "height": 10.0,
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "mesh_path": ""
+        },
+        "collision": false,
+        "color": "#627586",
+        "ignore_collisions_with": []
+      },
+      {
+        "name": "nozzle",
+        "parent": "arm",
+        "attachments": [
+          "arm"
+        ],
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "geometry": {
+          "kind": "cone",
+          "size": [
+            20.0,
+            20.0,
+            20.0
+          ],
+          "radius": 3.0,
+          "height": 12.0,
+          "offset": [
+            0.0,
+            0.0,
+            12.0
+          ],
+          "mesh_path": ""
+        },
+        "collision": true,
+        "color": "#eab66d",
+        "ignore_collisions_with": [
+          "arm"
+        ]
+      },
+      {
+        "name": "arm",
+        "parent": "carriage_z",
+        "attachments": [],
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "geometry": {
+          "kind": "box",
+          "size": [
+            18.0,
+            18.0,
+            28.0
+          ],
+          "radius": 5.0,
+          "height": 10.0,
+          "offset": [
+            0.0,
+            0.0,
+            26.0
+          ],
+          "mesh_path": ""
+        },
+        "collision": true,
+        "color": "#7a94a8",
+        "ignore_collisions_with": [
+          "nozzle"
+        ]
+      }
+    ],
+    "axes": [
+      {
+        "name": "X",
+        "component": "carriage_x",
+        "letter": "X",
+        "unit": "mm",
+        "minimum": -180.0,
+        "maximum": 180.0,
+        "home": 0.0,
+        "speed": 100.0,
+        "acceleration": null,
+        "setup_seconds": 0.0,
+        "transforms": [
+          {
+            "kind": "translate",
+            "vector": [
+              "q",
+              "0",
+              "0"
+            ],
+            "origin": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "amount": "q"
+          }
+        ]
+      },
+      {
+        "name": "Y",
+        "component": "carriage_y",
+        "letter": "Y",
+        "unit": "mm",
+        "minimum": -180.0,
+        "maximum": 180.0,
+        "home": 0.0,
+        "speed": 100.0,
+        "acceleration": null,
+        "setup_seconds": 0.0,
+        "transforms": [
+          {
+            "kind": "translate",
+            "vector": [
+              "0",
+              "q",
+              "0"
+            ],
+            "origin": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "amount": "q"
+          }
+        ]
+      },
+      {
+        "name": "Z",
+        "component": "carriage_z",
+        "letter": "Z",
+        "unit": "mm",
+        "minimum": -180.0,
+        "maximum": 350.0,
+        "home": 120.0,
+        "speed": 100.0,
+        "acceleration": null,
+        "setup_seconds": 0.0,
+        "transforms": [
+          {
+            "kind": "translate",
+            "vector": [
+              "0",
+              "0",
+              "q"
+            ],
+            "origin": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "amount": "q"
+          }
+        ]
+      },
+      {
+        "name": "A",
+        "component": "bed",
+        "letter": "A",
+        "unit": "deg",
+        "minimum": -110.0,
+        "maximum": 110.0,
+        "home": 0.0,
+        "speed": 40.0,
+        "acceleration": null,
+        "setup_seconds": 0.0,
+        "transforms": [
+          {
+            "kind": "rotate",
+            "vector": [
+              "1",
+              "0",
+              "0"
+            ],
+            "origin": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "amount": "q"
+          }
+        ]
+      },
+      {
+        "name": "B",
+        "component": "bed",
+        "letter": "B",
+        "unit": "deg",
+        "minimum": -110.0,
+        "maximum": 110.0,
+        "home": 0.0,
+        "speed": 40.0,
+        "acceleration": null,
+        "setup_seconds": 0.0,
+        "transforms": [
+          {
+            "kind": "rotate",
+            "vector": [
+              "0",
+              "1",
+              "0"
+            ],
+            "origin": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "amount": "q"
+          }
+        ]
+      },
+      {
+        "name": "C",
+        "component": "bed",
+        "letter": "C",
+        "unit": "deg",
+        "minimum": -360.0,
+        "maximum": 360.0,
+        "home": 0.0,
+        "speed": 40.0,
+        "acceleration": null,
+        "setup_seconds": 0.0,
+        "transforms": [
+          {
+            "kind": "rotate",
+            "vector": [
+              "0",
+              "0",
+              "1"
+            ],
+            "origin": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "amount": "q"
+          }
+        ]
+      },
+      {
+        "name": "arm_rotate_1",
+        "component": "arm",
+        "letter": "",
+        "unit": "deg",
+        "minimum": -180.0,
+        "maximum": 180.0,
+        "home": 0.0,
+        "speed": null,
+        "acceleration": null,
+        "setup_seconds": 0.0,
+        "transforms": [
+          {
+            "kind": "rotate",
+            "vector": [
+              "1",
+              "0",
+              "0"
+            ],
+            "origin": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "amount": "q"
+          }
+        ]
+      },
+      {
+        "name": "arm_rotate_2",
+        "component": "arm",
+        "letter": "",
+        "unit": "deg",
+        "minimum": -180.0,
+        "maximum": 180.0,
+        "home": 0.0,
+        "speed": null,
+        "acceleration": null,
+        "setup_seconds": 0.0,
+        "transforms": [
+          {
+            "kind": "rotate",
+            "vector": [
+              "0",
+              "1",
+              "0"
+            ],
+            "origin": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "amount": "q"
+          }
+        ]
+      }
+    ],
+    "bed": "bed",
+    "tool": "nozzle",
+    "tcp": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "tool_up": [
+      0.0,
+      0.0,
+      1.0
+    ],
+    "nozzle_diameter": 0.4,
+    "filament_diameter": 1.75,
+    "clearance": 0.15,
+    "contact_allowance": 0.6,
+    "start_gcode": "",
+    "end_gcode": ""
+  },
+  "settings": {
+    "fast_slicing": true,
+    "layer_section_version": 3,
+    "instruction_shortcut_version": 9,
+    "allow_fatal_configurations": false,
+    "layer_height": 0.4,
+    "line_width": 0.45,
+    "walls": 2,
+    "hollow": false,
+    "hollow_thickness": null,
+    "infill": 1.0,
+    "solid_layers": 3,
+    "print_speed": 30.0,
+    "travel_speed": 100.0,
+    "segment_length": 2,
+    "chord_tolerance": 0.04,
+    "intent": "auto",
+    "intent_regions": [],
+    "smoothing": true,
+    "smoothing_length": 1.5,
+    "adaptive_gap_fill": true,
+    "gap_min_width_ratio": 0.5,
+    "parallel_slicing": true,
+    "geometry_preflight": false,
+    "interleave_siblings": true,
+    "schedule_version": 2,
+    "schedule_lookahead_layers": 2,
+    "schedule_pose_samples": 2,
+    "schedule_clearance_mm": 2.0,
+    "schedule_choice_seconds": 2.0,
+    "parallel_workers": 2,
+    "backend": "builtin",
+    "slicer_executable": "",
+    "slicer_profile": "",
+    "external_timeout": 300,
+    "field_enabled": true,
+    "prefer_geodesic_fields": false,
+    "field_smoothing": 20,
+    "field_multiplier": 2,
+    "field_initial_smoothing": 30,
+    "field_angle": 120,
+    "field_max_cells": 50000,
+    "field_meshing_time_limit": 120,
+    "field_max_steiner_points": 10000,
+    "max_overhang": 45,
+    "max_bridge_span": 5,
+    "support_spacing": 2,
+    "chunking": true,
+    "max_chunk_depth": 3,
+    "minimum_chunk_volume": 1,
+    "position_tolerance": 0.08,
+    "segment_position_tolerance_factor": 0.005,
+    "minimum_deposition_segment_mm": 0.005,
+    "minimum_deposition_tolerance_mm": 2.5e-05,
+    "orientation_tolerance": 3,
+    "quality_fallback": true,
+    "normal_degradation_limit_deg": 12.0,
+    "override_quality_limit": false,
+    "override_normal_deviation_deg": 60.0,
+    "ik_evaluations": 80,
+    "ik_seeds": 8,
+    "route_samples": 160,
+    "segment_work_limit": 96,
+    "segment_time_limit": 30,
+    "arrival_time_limit": 60,
+    "allow_planar_fallback": true,
+    "strict_cone_tip_clearance": false,
+    "collision_step_mm": 1.5,
+    "collision_step_deg": 3,
+    "retraction": 0.8,
+    "travel_lift": 3,
+    "gpu_mode": "auto",
+    "visual_enabled": true,
+    "record_replay": true,
+    "performance_profiling": true,
+    "background_logging": true,
+    "record_state": true,
+    "run_directory": "runs",
+    "output_directory": "sliced_models",
+    "fill_layout_version": 2,
+    "state_solver_iterations": true,
+    "visual_segment_limit": 50000,
+    "log_steps": true,
+    "text_log_detail": "summary",
+    "log_math": false,
+    "instruction_math": false,
+    "log_solver_iterations": false,
+    "log_level": "INFO"
+  },
+  "last_instructions": [
+    {
+      "index": 184379,
+      "context": {
+        "evaluation": "pose_and_collision",
+        "chunk": "chunk-002",
+        "chunk_frame": [
+          [
+            0.0007714695531283539,
+            0.017426062103972698,
+            -0.9998478570233957,
+            -0.6910712849829683
+          ],
+          [
+            0.0,
+            0.999848154560889,
+            0.017426067289668504,
+            0.0007492253731123682
+          ],
+          [
+            0.99999970241732,
+            -1.3443680344745186e-05,
+            0.0007713524089952986,
+            55.3631257593107
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 44,
+        "contour": 878,
+        "instruction": 184378,
+        "point": 126,
+        "height_piece": 1,
+        "height_pieces": 2
+      },
+      "instruction": {
+        "kind": "extrude",
+        "joints": [
+          -28.809868772345368,
+          -22.581111071916357,
+          43.70648115409696,
+          32.656415634559245,
+          -41.69137330596012,
+          -0.9450592590255282,
+          0.0,
+          0.0
+        ],
+        "point": [
+          10.988579872481173,
+          4.754384480631624,
+          55.73884239371894
+        ],
+        "normal": [
+          0.5763107065480301,
+          0.46983366996779663,
+          0.6686720362649404
+        ],
+        "seconds": 0.0003935676083876428,
+        "extrusion": 0.0002775639629319373,
+        "chunk": "chunk-002",
+        "layer": 44,
+        "mode": "quality_fallback",
+        "role": "wall",
+        "bead_height": 0.17808687624627803
+      },
+      "previous_q": [
+        -28.816902751779956,
+        -22.58905499709973,
+        43.711660256541364,
+        32.656415634559245,
+        -41.69137330596012,
+        -0.9450592590255282,
+        0.0,
+        0.0
+      ],
+      "rotating_axes": []
+    },
+    {
+      "index": 184380,
+      "context": {
+        "evaluation": "pose_and_collision",
+        "chunk": "chunk-002",
+        "chunk_frame": [
+          [
+            0.0007714695531283539,
+            0.017426062103972698,
+            -0.9998478570233957,
+            -0.6910712849829683
+          ],
+          [
+            0.0,
+            0.999848154560889,
+            0.017426067289668504,
+            0.0007492253731123682
+          ],
+          [
+            0.99999970241732,
+            -1.3443680344745186e-05,
+            0.0007713524089952986,
+            55.3631257593107
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 44,
+        "contour": 878,
+        "instruction": 184380,
+        "point": 127,
+        "height_piece": 0,
+        "height_pieces": 1
+      },
+      "instruction": {
+        "kind": "extrude",
+        "joints": [
+          -28.805615141669964,
+          -22.57123027185352,
+          43.7030134640801,
+          32.656415634559245,
+          -41.69137330596012,
+          -0.9450592590255282,
+          0.0,
+          0.0
+        ],
+        "point": [
+          10.986162167114232,
+          4.760793167920178,
+          55.72985173824484
+        ],
+        "normal": [
+          0.5918948125637196,
+          0.45028869103271757,
+          0.6685062644345233
+        ],
+        "seconds": 0.00037675287782931656,
+        "extrusion": 0.0005966133454313611,
+        "chunk": "chunk-002",
+        "layer": 44,
+        "mode": "quality_fallback",
+        "role": "wall",
+        "bead_height": 0.1751543961026346
+      },
+      "previous_q": [
+        -28.809868772345368,
+        -22.581111071916357,
+        43.70648115409696,
+        32.656415634559245,
+        -41.69137330596012,
+        -0.9450592590255282,
+        0.0,
+        0.0
+      ],
+      "rotating_axes": []
+    },
+    {
+      "index": 184381,
+      "context": {
+        "evaluation": "pose_and_collision",
+        "chunk": "chunk-002",
+        "chunk_frame": [
+          [
+            0.0007714695531283539,
+            0.017426062103972698,
+            -0.9998478570233957,
+            -0.6910712849829683
+          ],
+          [
+            0.0,
+            0.999848154560889,
+            0.017426067289668504,
+            0.0007492253731123682
+          ],
+          [
+            0.99999970241732,
+            -1.3443680344745186e-05,
+            0.0007713524089952986,
+            55.3631257593107
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 44,
+        "contour": 878,
+        "instruction": 184381,
+        "point": 128,
+        "height_piece": 0,
+        "height_pieces": 1
+      },
+      "instruction": {
+        "kind": "extrude",
+        "joints": [
+          -28.840862613793004,
+          -22.470534269142025,
+          43.719280307412475,
+          32.656415634559245,
+          -41.69137330596012,
+          -0.9450592590255282,
+          0.0,
+          0.0
+        ],
+        "point": [
+          10.931275210661102,
+          4.853456204988243,
+          55.72294789744624
+        ],
+        "normal": [
+          0.6130756671208456,
+          0.42907737687983727,
+          0.6633481974304656
+        ],
+        "seconds": 0.0035973260818338427,
+        "extrusion": 0.01084782877845833,
+        "chunk": "chunk-002",
+        "layer": 44,
+        "mode": "quality_fallback",
+        "role": "wall",
+        "bead_height": 0.17248438348647002
+      },
+      "previous_q": [
+        -28.805615141669964,
+        -22.57123027185352,
+        43.7030134640801,
+        32.656415634559245,
+        -41.69137330596012,
+        -0.9450592590255282,
+        0.0,
+        0.0
+      ],
+      "rotating_axes": []
+    },
+    {
+      "index": 184382,
+      "context": {
+        "evaluation": "pose_and_collision",
+        "chunk": "chunk-002",
+        "chunk_frame": [
+          [
+            0.0007714695531283539,
+            0.017426062103972698,
+            -0.9998478570233957,
+            -0.6910712849829683
+          ],
+          [
+            0.0,
+            0.999848154560889,
+            0.017426067289668504,
+            0.0007492253731123682
+          ],
+          [
+            0.99999970241732,
+            -1.3443680344745186e-05,
+            0.0007713524089952986,
+            55.3631257593107
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 44,
+        "contour": 878,
+        "instruction": 184382,
+        "point": 129,
+        "height_piece": 0,
+        "height_pieces": 1
+      },
+      "instruction": {
+        "kind": "extrude",
+        "joints": [
+          -28.860160392998672,
+          -22.395621921602405,
+          43.724492756723976,
+          32.656415634559245,
+          -41.69137330596012,
+          -0.9450592590255282,
+          0.0,
+          0.0
+        ],
+        "point": [
+          10.89181637544891,
+          4.918697212962981,
+          55.70887505387678
+        ],
+        "normal": [
+          0.60966290184305,
+          0.4351800697249602,
+          0.6625175114896887
+        ],
+        "seconds": 0.002584447872261453,
+        "extrusion": 0.007891818375078094,
+        "chunk": "chunk-002",
+        "layer": 44,
+        "mode": "quality_fallback",
+        "role": "wall",
+        "bead_height": 0.17032746486606856
+      },
+      "previous_q": [
+        -28.840862613793004,
+        -22.470534269142025,
+        43.719280307412475,
+        32.656415634559245,
+        -41.69137330596012,
+        -0.9450592590255282,
+        0.0,
+        0.0
+      ],
+      "rotating_axes": []
+    },
+    {
+      "index": 184383,
+      "context": {
+        "evaluation": "pose_and_collision",
+        "chunk": "chunk-002",
+        "chunk_frame": [
+          [
+            0.0007714695531283539,
+            0.017426062103972698,
+            -0.9998478570233957,
+            -0.6910712849829683
+          ],
+          [
+            0.0,
+            0.999848154560889,
+            0.017426067289668504,
+            0.0007492253731123682
+          ],
+          [
+            0.99999970241732,
+            -1.3443680344745186e-05,
+            0.0007713524089952986,
+            55.3631257593107
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 44,
+        "contour": 878,
+        "instruction": 184383,
+        "point": 130,
+        "height_piece": 0,
+        "height_pieces": 3
+      },
+      "instruction": {
+        "kind": "extrude",
+        "joints": [
+          -28.861589958595907,
+          -22.366243783551813,
+          43.72204146069538,
+          32.656415634559245,
+          -41.69137330596012,
+          -0.9450592590255282,
+          0.0,
+          0.0
+        ],
+        "point": [
+          10.87844807683436,
+          4.941891242487824,
+          55.696447138046295
+        ],
+        "normal": [
+          0.6086571392144212,
+          0.4382275710073254,
+          0.661432598903574
+        ],
+        "seconds": 0.0009838289741481627,
+        "extrusion": 0.0025513902825397765,
+        "chunk": "chunk-002",
+        "layer": 44,
+        "mode": "quality_fallback",
+        "role": "wall",
+        "bead_height": 0.16567187997126379
+      },
+      "previous_q": [
+        -28.860160392998672,
+        -22.395621921602405,
+        43.724492756723976,
+        32.656415634559245,
+        -41.69137330596012,
+        -0.9450592590255282,
+        0.0,
+        0.0
+      ],
+      "rotating_axes": []
+    },
+    {
+      "index": 184384,
+      "context": {
+        "evaluation": "pose_and_collision",
+        "chunk": "chunk-002",
+        "chunk_frame": [
+          [
+            0.0007714695531283539,
+            0.017426062103972698,
+            -0.9998478570233957,
+            -0.6910712849829683
+          ],
+          [
+            0.0,
+            0.999848154560889,
+            0.017426067289668504,
+            0.0007492253731123682
+          ],
+          [
+            0.99999970241732,
+            -1.3443680344745186e-05,
+            0.0007713524089952986,
+            55.3631257593107
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 44,
+        "contour": 878,
+        "instruction": 184383,
+        "point": 130,
+        "height_piece": 1,
+        "height_pieces": 3
+      },
+      "instruction": {
+        "kind": "extrude",
+        "joints": [
+          -28.863019524193135,
+          -22.336865645501213,
+          43.719590164666755,
+          32.656415634559245,
+          -41.69137330596012,
+          -0.9450592590255282,
+          0.0,
+          0.0
+        ],
+        "point": [
+          10.865079778219808,
+          4.965085272012664,
+          55.684019222215795
+        ],
+        "normal": [
+          0.6076443800605563,
+          0.44127007813910235,
+          0.6603400832297951
+        ],
+        "seconds": 0.0009838289741486562,
+        "extrusion": 0.0020318407464684986,
+        "chunk": "chunk-002",
+        "layer": 44,
+        "mode": "quality_fallback",
+        "role": "wall",
+        "bead_height": 0.16193859290601698
+      },
+      "previous_q": [
+        -28.861589958595907,
+        -22.366243783551813,
+        43.72204146069538,
+        32.656415634559245,
+        -41.69137330596012,
+        -0.9450592590255282,
+        0.0,
+        0.0
+      ],
+      "rotating_axes": []
+    },
+    {
+      "index": 184385,
+      "context": {
+        "evaluation": "pose_and_collision",
+        "chunk": "chunk-002",
+        "chunk_frame": [
+          [
+            0.0007714695531283539,
+            0.017426062103972698,
+            -0.9998478570233957,
+            -0.6910712849829683
+          ],
+          [
+            0.0,
+            0.999848154560889,
+            0.017426067289668504,
+            0.0007492253731123682
+          ],
+          [
+            0.99999970241732,
+            -1.3443680344745186e-05,
+            0.0007713524089952986,
+            55.3631257593107
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 44,
+        "contour": 878,
+        "instruction": 184383,
+        "point": 130,
+        "height_piece": 2,
+        "height_pieces": 3
+      },
+      "instruction": {
+        "kind": "extrude",
+        "joints": [
+          -28.864449089790366,
+          -22.30748750745062,
+          43.717138868638145,
+          32.656415634559245,
+          -41.69137330596012,
+          -0.9450592590255282,
+          0.0,
+          0.0
+        ],
+        "point": [
+          10.851711479605259,
+          4.9882793015375055,
+          55.6715913063853
+        ],
+        "normal": [
+          0.606624659248496,
+          0.4443074863735516,
+          0.6592400020812315
+        ],
+        "seconds": 0.0009838289741483227,
+        "extrusion": 0.0015122912103960507,
+        "chunk": "chunk-002",
+        "layer": 44,
+        "mode": "quality_fallback",
+        "role": "wall",
+        "bead_height": 0.15821040187901006
+      },
+      "previous_q": [
+        -28.863019524193135,
+        -22.336865645501213,
+        43.719590164666755,
+        32.656415634559245,
+        -41.69137330596012,
+        -0.9450592590255282,
+        0.0,
+        0.0
+      ],
+      "rotating_axes": []
+    },
+    {
+      "index": 184386,
+      "context": {
+        "evaluation": "pose_and_collision",
+        "chunk": "chunk-002",
+        "chunk_frame": [
+          [
+            0.0007714695531283539,
+            0.017426062103972698,
+            -0.9998478570233957,
+            -0.6910712849829683
+          ],
+          [
+            0.0,
+            0.999848154560889,
+            0.017426067289668504,
+            0.0007492253731123682
+          ],
+          [
+            0.99999970241732,
+            -1.3443680344745186e-05,
+            0.0007713524089952986,
+            55.3631257593107
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 44,
+        "contour": 878,
+        "instruction": 184386,
+        "point": 131,
+        "height_piece": 0,
+        "height_pieces": 1
+      },
+      "instruction": {
+        "kind": "extrude",
+        "joints": [
+          -28.877406493284102,
+          -22.269094816020438,
+          43.718871978811706,
+          32.656415634559245,
+          -41.69137330596012,
+          -0.9450592590255282,
+          0.0,
+          0.0
+        ],
+        "point": [
+          10.828681643934537,
+          5.021162747102567,
+          55.66582915330022
+        ],
+        "normal": [
+          0.6081848939353537,
+          0.4294864111608488,
+          0.6675721364893958
+        ],
+        "seconds": 0.0013519108827576838,
+        "extrusion": 0.0018683462931373446,
+        "chunk": "chunk-002",
+        "layer": 44,
+        "mode": "quality_fallback",
+        "role": "wall",
+        "bead_height": 0.15480460217964126
+      },
+      "previous_q": [
+        -28.864449089790366,
+        -22.30748750745062,
+        43.717138868638145,
+        32.656415634559245,
+        -41.69137330596012,
+        -0.9450592590255282,
+        0.0,
+        0.0
+      ],
+      "rotating_axes": []
+    },
+    {
+      "index": 184387,
+      "context": {
+        "evaluation": "pose_and_collision",
+        "chunk": "chunk-002",
+        "chunk_frame": [
+          [
+            0.0007714695531283539,
+            0.017426062103972698,
+            -0.9998478570233957,
+            -0.6910712849829683
+          ],
+          [
+            0.0,
+            0.999848154560889,
+            0.017426067289668504,
+            0.0007492253731123682
+          ],
+          [
+            0.99999970241732,
+            -1.3443680344745186e-05,
+            0.0007713524089952986,
+            55.3631257593107
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 44,
+        "contour": 878,
+        "instruction": 184387,
+        "point": 132,
+        "height_piece": 0,
+        "height_pieces": 1
+      },
+      "instruction": {
+        "kind": "extrude",
+        "joints": [
+          -28.89769102876573,
+          -22.23488704238239,
+          43.725650042624125,
+          32.656415634559245,
+          -41.69137330596012,
+          -0.9450592590255282,
+          0.0,
+          0.0
+        ],
+        "point": [
+          10.804520742530014,
+          5.0532263106582045,
+          55.66979841537993
+        ],
+        "normal": [
+          0.6127380458287872,
+          0.42460561668464736,
+          0.6665299374174944
+        ],
+        "seconds": 0.0013447743743106508,
+        "extrusion": 0.0020910411431565544,
+        "chunk": "chunk-002",
+        "layer": 44,
+        "mode": "quality_fallback",
+        "role": "wall",
+        "bead_height": 0.15287132887382404
+      },
+      "previous_q": [
+        -28.877406493284102,
+        -22.269094816020438,
+        43.718871978811706,
+        32.656415634559245,
+        -41.69137330596012,
+        -0.9450592590255282,
+        0.0,
+        0.0
+      ],
+      "rotating_axes": []
+    },
+    {
+      "index": 184388,
+      "context": {
+        "evaluation": "pose_and_collision",
+        "chunk": "chunk-002",
+        "chunk_frame": [
+          [
+            0.0007714695531283539,
+            0.017426062103972698,
+            -0.9998478570233957,
+            -0.6910712849829683
+          ],
+          [
+            0.0,
+            0.999848154560889,
+            0.017426067289668504,
+            0.0007492253731123682
+          ],
+          [
+            0.99999970241732,
+            -1.3443680344745186e-05,
+            0.0007713524089952986,
+            55.3631257593107
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 44,
+        "contour": 878,
+        "instruction": 184388,
+        "point": 133,
+        "height_piece": 0,
+        "height_pieces": 1
+      },
+      "instruction": {
+        "kind": "extrude",
+        "joints": [
+          -28.927661061158407,
+          -22.1934807607579,
+          43.73648105042642,
+          32.656415634559245,
+          -41.69137330596012,
+          -0.9450592590255282,
+          0.0,
+          0.0
+        ],
+        "point": [
+          10.772678331795179,
+          5.093411830247932,
+          55.67985717392637
+        ],
+        "normal": [
+          0.617198366792013,
+          0.42772877541819243,
+          0.6603894840989861
+        ],
+        "seconds": 0.0017416447301961528,
+        "extrusion": 0.0029658205635633363,
+        "chunk": "chunk-002",
+        "layer": 44,
+        "mode": "quality_fallback",
+        "role": "wall",
+        "bead_height": 0.15377905342747158
+      },
+      "previous_q": [
+        -28.89769102876573,
+        -22.23488704238239,
+        43.725650042624125,
+        32.656415634559245,
+        -41.69137330596012,
+        -0.9450592590255282,
+        0.0,
+        0.0
+      ],
+      "rotating_axes": []
+    },
+    {
+      "index": 184389,
+      "context": {
+        "evaluation": "pose_and_collision",
+        "chunk": "chunk-002",
+        "chunk_frame": [
+          [
+            0.0007714695531283539,
+            0.017426062103972698,
+            -0.9998478570233957,
+            -0.6910712849829683
+          ],
+          [
+            0.0,
+            0.999848154560889,
+            0.017426067289668504,
+            0.0007492253731123682
+          ],
+          [
+            0.99999970241732,
+            -1.3443680344745186e-05,
+            0.0007713524089952986,
+            55.3631257593107
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 44,
+        "contour": 878,
+        "instruction": 184389,
+        "point": 134,
+        "height_piece": 0,
+        "height_pieces": 1
+      },
+      "instruction": {
+        "kind": "extrude",
+        "joints": [
+          -28.990784519114506,
+          -22.106270054976985,
+          43.75929352712552,
+          32.656415634559245,
+          -41.69137330596012,
+          -0.9450592590255282,
+          0.0,
+          0.0
+        ],
+        "point": [
+          10.705611234606042,
+          5.1780513435801305,
+          55.70104312440777
+        ],
+        "normal": [
+          0.6264978626199804,
+          0.43424135546569714,
+          0.6472517851160473
+        ],
+        "seconds": 0.0036682855881017126,
+        "extrusion": 0.006246668245015643,
+        "chunk": "chunk-002",
+        "layer": 44,
+        "mode": "quality_fallback",
+        "role": "wall",
+        "bead_height": 0.15712786600395517
+      },
+      "previous_q": [
+        -28.927661061158407,
+        -22.1934807607579,
+        43.73648105042642,
+        32.656415634559245,
+        -41.69137330596012,
+        -0.9450592590255282,
+        0.0,
+        0.0
+      ],
+      "rotating_axes": []
+    },
+    {
+      "index": 184390,
+      "context": {
+        "evaluation": "pose_and_collision",
+        "chunk": "chunk-002",
+        "chunk_frame": [
+          [
+            0.0007714695531283539,
+            0.017426062103972698,
+            -0.9998478570233957,
+            -0.6910712849829683
+          ],
+          [
+            0.0,
+            0.999848154560889,
+            0.017426067289668504,
+            0.0007492253731123682
+          ],
+          [
+            0.99999970241732,
+            -1.3443680344745186e-05,
+            0.0007713524089952986,
+            55.3631257593107
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 44,
+        "contour": 878,
+        "instruction": 184390,
+        "point": 135,
+        "height_piece": 0,
+        "height_pieces": 1
+      },
+      "instruction": {
+        "kind": "extrude",
+        "joints": [
+          -29.03725839823118,
+          -22.04549301347915,
+          43.77538337384915,
+          32.656415634559245,
+          -41.69137330596012,
+          -0.9450592590255282,
+          0.0,
+          -7.2
+        ],
+        "point": [
+          10.657123906524577,
+          5.237111223996679,
+          55.717579838763136
+        ],
+        "normal": [
+          0.6326178822720673,
+          0.4383615056185471,
+          0.6384620626328905
+        ],
+        "seconds": 0.18,
+        "extrusion": 0.004417166368083862,
+        "chunk": "chunk-002",
+        "layer": 44,
+        "mode": "quality_fallback",
+        "role": "wall",
+        "bead_height": 0.16188503930730727
+      },
+      "previous_q": [
+        -28.990784519114506,
+        -22.106270054976985,
+        43.75929352712552,
+        32.656415634559245,
+        -41.69137330596012,
+        -0.9450592590255282,
+        0.0,
+        0.0
+      ],
+      "rotating_axes": [
+        "arm_rotate_2"
+      ]
+    }
+  ],
+  "observed_pitch_instructions": [],
+  "next_source_edge": {
+    "start": [
+      10.657123906524577,
+      5.237111223996679,
+      55.717579838763136
+    ],
+    "end": [
+      10.555485365924435,
+      5.360911818730865,
+      55.75224389594891
+    ],
+    "normal_start": [
+      0.6326178822720673,
+      0.4383615056185471,
+      0.6384620626328905
+    ],
+    "normal_end": [
+      0.6452370606411767,
+      0.44685167953583094,
+      0.6196714549429734
+    ],
+    "thickness_start": 0.15801013527652716,
+    "thickness_end": 0.16470689478558168,
+    "raw_prepared_index": 136
+  },
+  "recorded_pitch_path": {
+    "contour": 7,
+    "layer": 2,
+    "start_index": 3,
+    "points": [
+      [
+        -8.72130697308486,
+        -8.318564478007932,
+        57.324973074776416
+      ],
+      [
+        -8.680270636401415,
+        -8.320039705456557,
+        57.32497543668421
+      ],
+      [
+        -8.596693860791119,
+        -8.322667066144485,
+        57.32496378137562
+      ],
+      [
+        -8.523295018212709,
+        -8.325335714381374,
+        57.32496964113334
+      ]
+    ],
+    "normals": [
+      [
+        -0.03411738187794253,
+        -0.9994175026276424,
+        -0.0008122163018241159
+      ],
+      [
+        -0.03380224438059571,
+        -0.9994282591689782,
+        -0.0007503661103307786
+      ],
+      [
+        -0.03421431313986205,
+        -0.9994132303713346,
+        -0.0016049096862530894
+      ],
+      [
+        -0.034727543652435924,
+        -0.9993955652492101,
+        -0.0015817307229552206
+      ]
+    ],
+    "tangents": [
+      [
+        0.9993544480165408,
+        -0.035926089699273245,
+        5.7519341465607644e-05
+      ],
+      [
+        0.9995062296970912,
+        -0.031420970192605056,
+        -0.00013938744896465485
+      ],
+      [
+        0.9993396928176557,
+        -0.036334171161390094,
+        7.978175506598683e-05
+      ]
+    ],
+    "initial_q": [
+      -57.317356639348304,
+      -8.484038323127038,
+      8.611269936940914,
+      90.0,
+      -89.9484065143909,
+      181.95516205989426,
+      0.0,
+      0.0
+    ],
+    "candidate_qs": [
+      [
+        -57.325471383902446,
+        -8.387970470404492,
+        8.611344252728436,
+        90.0,
+        -90.0033869866103,
+        181.95516205989426,
+        0.0,
+        0.0
+      ],
+      [
+        -57.32376792679964,
+        -8.315988878480404,
+        8.611118662141633,
+        90.0,
+        -89.99175667329911,
+        181.95516205989426,
+        0.0,
+        0.0
+      ],
+      [
+        -57.32564733072754,
+        -8.229575004289222,
+        8.611281579610027,
+        90.0,
+        -90.0047168442456,
+        181.95516205989426,
+        0.0,
+        0.0
+      ]
+    ]
+  },
+  "recorded_curved_path": {
+    "contour": 818,
+    "layer": 37,
+    "start_index": 21,
+    "points": [
+      [
+        9.81036942842198,
+        6.363967108075754,
+        53.176053373590044
+      ],
+      [
+        9.83167599183051,
+        6.339398210994562,
+        53.17751486345361
+      ],
+      [
+        9.86468298119393,
+        6.300089281841773,
+        53.1796001108588
+      ],
+      [
+        9.885170175188021,
+        6.274709027049764,
+        53.18136737792802
+      ]
+    ],
+    "normals": [
+      [
+        0.7140158559903739,
+        0.5566209182193801,
+        0.42468165818051024
+      ],
+      [
+        0.7074217697937618,
+        0.574759195705087,
+        0.41134694185602405
+      ],
+      [
+        0.7144541880706401,
+        0.5734226981373447,
+        0.40092595626774985
+      ],
+      [
+        0.7167420245720063,
+        0.5719880285839456,
+        0.39888665729637124
+      ]
+    ],
+    "tangents": [
+      [
+        0.6545073098346623,
+        -0.754721558136311,
+        0.04489488898852833
+      ],
+      [
+        0.6425191756382956,
+        -0.7651937132583592,
+        0.0405917494938164
+      ],
+      [
+        0.6271899827646595,
+        -0.7769849580256758,
+        0.05410268497500737
+      ]
+    ],
+    "initial_q": [
+      43.19855180055469,
+      0.852184148872507,
+      33.129971062119694,
+      0.45337517380277115,
+      64.86864347552552,
+      141.5605323476002,
+      0.0,
+      0.0
+    ],
+    "candidate_qs": [
+      [
+        43.20255017708849,
+        0.9604886028215455,
+        33.125745718077475,
+        0.45337517380277115,
+        64.86864347552552,
+        141.18747048395875,
+        0.0,
+        0.0
+      ],
+      [
+        43.204297334376534,
+        1.018626332559153,
+        33.12739131695839,
+        0.45337517380277115,
+        64.86864347552552,
+        141.15382927422837,
+        0.0,
+        0.0
+      ],
+      [
+        43.20214624283654,
+        0.9707669680502177,
+        33.13575969340405,
+        0.45337517380277115,
+        64.86864347552552,
+        141.54965996827573,
+        0.0,
+        0.0
+      ]
+    ],
+    "classifier_curved": true,
+    "source_rotary_flags": [
+      true,
+      true,
+      true
+    ]
+  }
+}

@@ -79,7 +79,7 @@ def target_candidates(planner, point, normal, tangent, rotary, *, deposition, ne
                      planner.deposition_support.iter_normal_proposals(point, space.up, planner._layer_thickness,
                                                                      audit=audit))
     from .search_frontier import certified_direction_stream
-    from .normal_clearance import rigid_tool_normal_obstruction
+    from .normal_clearance import rigid_tool_normal_obstruction, axial_material_obstruction
     stats=getattr(getattr(planner,'plan',None),'stats',None)
     prune=(getattr(planner,'_verify_prefix',None) is None and not getattr(kin,'wrist_sequence',None) and not getattr(kin,'analytic_cartesian',False))
     if prune:
@@ -109,6 +109,9 @@ def target_candidates(planner, point, normal, tangent, rotary, *, deposition, ne
                 height = deposition_height(planner._layer_thickness, angle(target, normal))
                 if not planner.deposition_support.contacts(np.array([point]), np.array([target]), height)[0]:
                     continue
+            if (deposition and prune and axial_material_obstruction(kin,planner.world,point,target,settings.orientation_tolerance)):
+                if stats is not None:stats['material_ik_families_skipped']=stats.get('material_ik_families_skipped',0)+1
+                continue
             choices = kin.solve(point, target, heading, planner.q, settings, audit, rotary=set_heading)
             for choice in choices:
                 pose = choice.pose
@@ -117,7 +120,7 @@ def target_candidates(planner, point, normal, tangent, rotary, *, deposition, ne
                 if not planner.world.check_pose(pose, point).clear:
                     continue
                 if rotary and angle(pose.frames[planner.machine.tool][:3,:3]@kin.tool_tangent,
-                                    bed@unit(tangent)) > settings.orientation_tolerance:
+                                    bed@heading) > settings.orientation_tolerance:
                     continue
                 yield [replace(choice, orientation_error=error, degraded=error>settings.orientation_tolerance)], 'quality_fallback'
 

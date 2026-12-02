@@ -30,6 +30,7 @@ from .performance import timed
 
 
 SCHEMA = 4
+_EPOCH_UTC=datetime(1970,1,1,tzinfo=timezone.utc)
 BLOCK_BYTES = 4 * 1024**2
 EVENT_HEADER = frozenset(("schema", "run_id", "sequence", "elapsed", "utc", "stage", "level", "message", "context"))
 COMMIT_STAGES = frozenset(("failure", "complete", "tetrahedralize", "machine", "chunks", "rotation_field", "deformation", "strategy", "resume_checkpoint"))
@@ -237,8 +238,11 @@ class StateLog:
             # The in-process wire encoder already materializes short numeric
             # vectors as lists. Avoid recursively visiting every plain scalar.
             # Non-finite floats, subclasses, and nested values take the old path.
-            if len(v) and all(type(x) is float for x in v) and all(map(isfinite,v)):
-                return v if t is list else list(v)
+            if len(v):
+                first=type(v[0])
+                if ((first is float and all(type(x) is float for x in v) and all(map(isfinite,v)))
+                        or (first is int and all(type(x) is int for x in v))):
+                    return v if t is list else list(v)
             return [self._normalize_native(x,memo) for x in v]
         if isinstance(v,np.ndarray):
             key=id(v)
@@ -336,7 +340,7 @@ class StateLog:
                 body["visual"]["$instruction"] = True
             utc = None
             if event.get("utc"):
-                elapsed = datetime.fromisoformat(event["utc"])-datetime(1970,1,1,tzinfo=timezone.utc)
+                elapsed = datetime.fromisoformat(event["utc"])-_EPOCH_UTC
                 utc = (elapsed.days*86400+elapsed.seconds)*1000000+elapsed.microseconds
             if self._native_live:
                 normalized=self._normalize_native(body,{})

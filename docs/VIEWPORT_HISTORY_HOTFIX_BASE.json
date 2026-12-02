@@ -1,0 +1,22 @@
+{
+  "purpose": "viewport-only hotfix; latest incoming archive inaccessible (413); no core algorithm changes",
+  "base_revision": "2026-11-26.129 reconstructed from v128 incoming ZIP and v129 patch",
+  "source_archive_available": "2026-11-27T01:58:55.285Z",
+  "latest_unreadable_archive": "2026-11-27T04:39:42.931Z",
+  "latest_unreadable_bytes": 458034545,
+  "connector_limit_bytes": 268435456,
+  "files": {
+    "sn_slicer/rendering.py": {
+      "expected_base_sha256": "648b7a69af2264f4f2a3e47c0850d0c409cd11fb4a8b72bec8eb894746af8c53",
+      "patched_sha256": "d1f8bc45737d1b68b6ced6d0ade2e5481c24f5c1047404d65f9e83aee5ca5ad5"
+    },
+    "sn_slicer/gui.py": {
+      "expected_base_sha256": "592a5d14c9a54dcf5b68f891166c782c1e73388118fbe24b060dc8b7c587d1c8",
+      "patched_sha256": "a59014b087218b4a5906a619784392f835d2a84bdbc7a9b7cd59456e1e21ce00"
+    },
+    "sn_slicer/dialogs.py": {
+      "expected_base_sha256": "cb8708fe297588cfb2d4c6e6667d39c52601a6b7e907b45558787d1dbfdaf165",
+      "patched_sha256": "e01047d20f07121a847320bd9148e06821672a0ec62c016017d2cf6c7f354926"
+    }
+  }
+}

@@ -248,13 +248,31 @@ def _checked_npz(archive, name):
     return np.load(data, allow_pickle=False)
 
 
-def load_replay(path, event_sink=None, include_program=False):
+# A recovery cursor streams only the records required to restore an accepted
+# source boundary. Its input limit is separate from the ordinary viewer, which
+# may retain every event. Keep all non-event members and individual records
+# bounded independently (including native model/array validation below).
+RECOVERY_REPLAY_STAGES = frozenset({"run", "machine", "instruction", "instruction_cycle",
+    "resume_checkpoint", "resume_edge_checkpoint", "resume_path_state", "shortcut_adoption",
+    "schedule_batch", "chunk_test", "failure", "complete"})
+RECOVERY_EVENT_BYTES = 2 * 1024**3
+REPLAY_OTHER_BYTES = 512 * 1024**2
+REPLAY_LINE_BYTES = 64 * 1024**2
+
+
+def load_replay(path, event_sink=None, include_program=False, *, recovery_only=False):
     # No pickle, code execution, or archive extraction. Apply decompressed limits.
     with zipfile.ZipFile(allowed_path(path)) as archive:
         members = {i.filename: i for i in archive.infolist()}
         if len(members) != len(archive.infolist()):
             raise ValueError("Replay contains duplicate archive entries")
-        if sum(i.file_size for i in members.values()) > 512*1024**2:
+        if recovery_only:
+            if event_sink is None:
+                raise ValueError("Recovery replay loading requires a streaming event sink")
+            if (sum(i.file_size for name, i in members.items() if name != "events.jsonl") > REPLAY_OTHER_BYTES
+                    or ("events.jsonl" in members and members["events.jsonl"].file_size > RECOVERY_EVENT_BYTES)):
+                raise ValueError("Recovery replay exceeds its bounded uncompressed member limits")
+        elif sum(i.file_size for i in members.values()) > REPLAY_OTHER_BYTES:
             raise ValueError("Replay exceeds the 512 MiB uncompressed limit")
         if not {"manifest.json", "model.npz", "events.jsonl"}.issubset(members):
             raise ValueError("Replay is missing required data")
@@ -295,8 +313,9 @@ def load_replay(path, event_sink=None, include_program=False):
                                                 for c in machine.components if c.collision and c.geometry.kind == "mesh"}
         events = []
         with archive.open("events.jsonl") as stream:
-            for line in stream:
-                if len(line) > 64*1024**2:
+            retained = 0
+            while line := stream.readline(REPLAY_LINE_BYTES + 1):
+                if len(line) > REPLAY_LINE_BYTES:
                     raise ValueError("Replay event exceeds 64 MiB")
                 event = json.loads(line)
                 if not isinstance(event, dict) or event.get("schema") != 1 or not isinstance(event.get("stage"), str) or not isinstance(event.get("message"), str):
@@ -304,6 +323,12 @@ def load_replay(path, event_sink=None, include_program=False):
                 elapsed = event.get("elapsed")
                 if not isinstance(elapsed, (float, int)) or not np.isfinite(elapsed) or elapsed < 0:
                     raise ValueError("Invalid replay timestamp")
+                if recovery_only:
+                    if event["stage"] not in RECOVERY_REPLAY_STAGES:
+                        continue
+                    retained += 1
+                    if retained > 1_000_000:
+                        raise ValueError("Recovery replay exceeds its retained-record limit")
                 visual = event.get("visual", {})
                 motion = visual.get("instruction")
                 if motion is None and event["stage"] == "instruction":

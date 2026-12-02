@@ -48,11 +48,43 @@ def box_overlap(a_center, a_axes, a_half, b_center, b_axes, b_half, margin=0):
     return True
 
 
-@lru_cache(maxsize=64)
-def _cone_staircase(radius, height):
-    planes = np.linspace(0, height, 25)
-    low, high = planes[:-1], planes[1:]
-    return radius*high/height, (low+high)/2, (high-low)/2
+def cone_distance(points, geometry, *, tip_cut=0.):
+    """Exact signed Euclidean distance to a closed circular cone/frustum.
+
+    Rotational symmetry reduces the minimization to the radial/axial plane.
+    The sloping edge and circular end disks are continuous, not tessellated.
+    tip_cut is measured axially from the apex, not a sampling interval.
+    """
+    local=np.atleast_2d(points)-np.asarray(geometry.offset)
+    h,r=geometry.height,geometry.radius
+    z=local[:,2]+h
+    rho=np.hypot(local[:,0],local[:,1])
+    cut=float(tip_cut)
+    if not 0. <= cut < h:raise ValueError('Invalid cone tip cut')
+    r0=r*cut/h
+    dr,dz=r-r0,h-cut
+    t=np.clip(((rho-r0)*dr+(z-cut)*dz)/(dr*dr+dz*dz),0.,1.)
+    side=np.hypot(rho-r0-t*dr,z-cut-t*dz)
+    bottom=np.hypot(np.maximum(rho-r0,0.),z-cut)
+    top=np.hypot(np.maximum(rho-r,0.),z-h)
+    distance=np.minimum(side,np.minimum(bottom,top))
+    inside=(z>=cut)&(z<=h)&(rho<=r*z/h)
+    return np.where(inside,-distance,distance)
+
+
+def cone_contact_cut(machine, geometry, local_contact):
+    """Finite outlet-sized tip region, only at an intended contact.
+
+    A point-only exemption cannot maintain positive clearance arbitrarily
+    close to a touching apex. Protect the entire remaining continuous cone.
+    No cut on unidentified tool tips.
+    """
+    if local_contact is None or geometry.kind!='cone':return 0.
+    apex=np.asarray(geometry.offset)-np.array([0.,0.,geometry.height])
+    tcp=np.asarray(machine.tcp)
+    if not np.allclose(tcp,apex,atol=1e-9,rtol=0.) or not np.allclose(unit(machine.tool_up),[0.,0.,1.],atol=1e-9,rtol=0.):return 0.
+    if np.linalg.norm(np.asarray(local_contact)-tcp)>machine.contact_allowance:return 0.
+    return min(machine.contact_allowance, machine.nozzle_diameter*.5*geometry.height/geometry.radius,geometry.height*.5)
 
 
 @lru_cache(maxsize=64)
@@ -83,6 +115,8 @@ def _local_shape_cover(kind, radius, height, offset):
 
 def signed_shape_distance(points, geometry, bounds):
     """Analytic primitive distances; custom meshes use a conservative AABB."""
+    if geometry.kind == "cone":
+        return cone_distance(points,geometry)
     points = np.atleast_2d(points)-np.asarray(geometry.offset)
     if geometry.kind == "sphere":
         return np.linalg.norm(points, axis=1)-geometry.radius
@@ -90,17 +124,6 @@ def signed_shape_distance(points, geometry, bounds):
         radial = np.linalg.norm(points[:, :2], axis=1)-geometry.radius
         axial = np.abs(points[:, 2])-geometry.height/2
         return np.sqrt(np.maximum(radial, 0)**2+np.maximum(axial, 0)**2)+np.minimum(np.maximum(radial, axial), 0)
-    if geometry.kind == "cone":
-        # Enclosing staircase of axial cylinders, each conservatively covers
-        # the cone's maximum radius in that height interval. Finer at the tip.
-        z = points[:, 2]+geometry.height
-        radial = np.linalg.norm(points[:, :2], axis=1)
-        radii, centers, half = _cone_staircase(geometry.radius, geometry.height)
-        radial_distance = radial[:, None]-radii
-        axial_distance = np.abs(z[:, None]-centers)-half
-        outside = np.hypot(np.maximum(radial_distance, 0), np.maximum(axial_distance, 0))
-        inside = np.minimum(np.maximum(radial_distance, axial_distance), 0)
-        return np.min(outside+inside, axis=1)
     if geometry.kind == "box":
         half, center = np.asarray(geometry.size)/2, np.zeros(3)
     else:
@@ -109,8 +132,20 @@ def signed_shape_distance(points, geometry, bounds):
     return np.linalg.norm(np.maximum(q, 0), axis=1)+np.minimum(q.max(axis=1), 0)
 
 
+def _shape_collisions(points, geometry, bounds, threshold, *, tip_cut=0.):
+    if geometry.kind=='cone':
+        return cone_distance(points,geometry,tip_cut=tip_cut)<threshold
+    return signed_shape_distance(points,geometry,bounds)<threshold
+
+
 def _within_bounds(points, bounds, radii):
     """Necessary sphere/component contact; every shape lies in its local box."""
+    if points.ndim==2 and points.shape[1]==3 and len(points)>=32:
+        mask=(points[:,0]>=bounds[0,0]-radii)&(points[:,0]<=bounds[1,0]+radii)
+        for i in (1,2):
+            if not mask.any():break
+            mask &= (points[:,i]>=bounds[0,i]-radii)&(points[:,i]<=bounds[1,i]+radii)
+        return mask
     return np.all((points >= bounds[0]-radii[:, None]) & (points <= bounds[1]+radii[:, None]), axis=1)
 
 
@@ -170,6 +205,11 @@ class CollisionWorld:
         self.kinematics, self.settings, self.audit = kinematics, settings, audit
         self.machine = kinematics.machine
         self.components = [c for c in self.machine.components if c.collision and c.geometry.kind != "none"]
+        self._collision_pairs = tuple((a,b) for i,a in enumerate(self.components)
+                                      for b in self.components[i+1:]
+                                      if b.name not in a.ignore_collisions_with
+                                      and a.name not in b.ignore_collisions_with
+                                      and a.parent != b.name and b.parent != a.name)
         saved = component_meshes or {}
         self.meshes = {}
         for component in self.components:
@@ -177,6 +217,12 @@ class CollisionWorld:
             self.meshes[component.name] = (trimesh.Trimesh(mesh["vertices"], mesh["faces"], process=False)
                                            if mesh is not None else geometry_mesh(component.geometry))
         self.bounds = {n: m.bounds for n, m in self.meshes.items()}
+        # A rendered cone is tessellated for the viewport; analytic collision
+        # bounds must enclose the configured solid, independent of that mesh.
+        for component in self.components:
+            g=component.geometry
+            if g.kind=='cone':
+                self.bounds[component.name]=np.asarray(g.offset)+np.array([[-g.radius,-g.radius,-g.height],[g.radius,g.radius,0.]])
         self._box_geometry = {n: (b.mean(axis=0),(b[1]-b[0])/2) for n,b in self.bounds.items()}
         self.centers, self.radii = [], []
         self._sweep_occupancy = (self.centers, self.radii)
@@ -266,12 +312,18 @@ class CollisionWorld:
         valid=lengths>=PATH_POSITION_EPSILON
         if not valid.all():
             starts,edges,lengths=starts[valid],edges[valid],lengths[valid]
+        return self._deposit_valid_edges(starts,edges,lengths,height=height,width=width)
+
+    def _deposit_valid_edges(self, starts, edges, lengths, *, height=None, width=None):
+        """Internal kernel for already filtered float64 edges and their norms."""
         if not len(lengths):return
         height=self.settings.layer_height if height is None else height
         width=self.settings.line_width if width is None else width
         spacing=min(self.settings.line_width,self.settings.layer_height)
-        counts=np.maximum(1,np.ceil(lengths/spacing).astype(int))
-        if counts.max() == 1:
+        # A segment no longer than the spacing always emits one sphere.
+        # Above this bound retain the original integer/roundoff decision.
+        counts=None if lengths.max()<=spacing else np.maximum(1,np.ceil(lengths/spacing).astype(int))
+        if counts is None or counts.max() == 1:
             centers = starts+edges*.5
             ds = lengths
             sites = slice(None)
@@ -350,9 +402,10 @@ class CollisionWorld:
     def _nearby(self, center, radius, *, material_padding=False):
         if len(self.centers)-self._indexed >= 128 or (not self._index_blocks and self.centers):self._index_pending()
         chunks=[];sizes=[]
+        upper=center+radius; lower=center-radius
         for level in sorted(self._index_blocks,reverse=True):
             bounds=self._block_extrema.get(level)
-            if bounds is not None and (np.any(center+radius<bounds.lower) or np.any(center-radius>bounds.upper)):
+            if bounds is not None and np.any((upper<bounds.lower) | (lower>bounds.upper)):
                 continue
             points,radii,tree=self._index_blocks[level]
             padding = (bounds.padding_radius if bounds is not None else self.maximum_bead_radius) if material_padding else 0.
@@ -423,7 +476,7 @@ class CollisionWorld:
         every sphere that can intersect the box. This is broad phase only.
         """
         half=np.asarray(half);longest=int(np.argmax(half))
-        cross=float(np.linalg.norm(np.delete(half,longest)))
+        cross=float(np.linalg.norm(half[list(((1,2),(0,2),(0,1))[longest])]))
         if cross<=1e-12 or half[longest]<=2*cross:
             return self._nearby(center,np.linalg.norm(half)+self.machine.clearance+extra+1e-8,
                                 material_padding=True)
@@ -467,15 +520,10 @@ class CollisionWorld:
                 box = (transform_points(matrix, center), matrix[:3, :3], half)
                 boxes[component.name] = box
             return box
-        for i, a in enumerate(self.components):
-            for b in self.components[i+1:]:
-                if b.name in a.ignore_collisions_with or a.name in b.ignore_collisions_with:
-                    continue
-                # Physically joined neighbors intentionally meet at a joint.
-                if a.parent == b.name or b.parent == a.name:
-                    continue
-                if box_overlap(*box_for(a), *box_for(b), self.machine.clearance/2):
-                    return CollisionResult(False, "Machine component envelopes overlap", (a.name, b.name))
+        # Structural pair order is compiled once from the configured machine.
+        for a,b in self._collision_pairs:
+            if box_overlap(*box_for(a), *box_for(b), self.machine.clearance/2):
+                return CollisionResult(False, "Machine component envelopes overlap", (a.name, b.name))
         if not self.centers and not self.assumed_solids:
             return CollisionResult(True, _sphere_clear=True)
         if frames is None: frames = pose.frames
@@ -483,6 +531,21 @@ class CollisionWorld:
         inverse_bed = np.linalg.inv(bed_frame)
         for component in self.components:
             if component.name == self.machine.bed:
+                continue
+            strict_cone=(getattr(self.settings,'strict_cone_tip_clearance',False) and component.name==self.machine.tool
+                         and component.geometry.kind=='cone')
+            if strict_cone and self.has_material_geometry():
+                # The sphere population need not enclose every oriented bead.
+                # Use the complete real-bead index even if every proxy clears.
+                # Do not reuse a sphere-only prefix certificate here.
+                from .material_collision import bead_separated
+                part_frame=inverse_bed@frames[component.name]
+                local_contact=(transform_points(np.linalg.inv(part_frame),contact) if contact is not None else None)
+                cut=cone_contact_cut(self.machine,component.geometry,local_contact)
+                if (not bead_separated(self,component,pose,self.material_geometry,matrix=part_frame,tip_cut=cut)
+                        or (cut and not bead_separated(self,component,pose,self.material_geometry,matrix=part_frame,allow_touch=True))):
+                    return CollisionResult(False, 'Continuous cone body clearance or outlet nonpenetration is not certified', (component.name,'printed_material'))
+                sphere_clear=False
                 continue
             center, _, half = box_for(component)
             center_part = transform_points(inverse_bed, center)
@@ -504,17 +567,28 @@ class CollisionWorld:
                 nearby, radii = points, radii_tail
             if len(nearby) == 0:
                 continue
-            local = transform_points(np.linalg.inv(frames[component.name]) @ bed_frame, nearby)
+            local_from_part = np.linalg.inv(frames[component.name]) @ bed_frame
+            local = transform_points(local_from_part, nearby)
             # A large enclosing query sphere includes much material below the
             # nozzle tip. Reject individual bead spheres outside the component
-            # box before allocating the 24-cylinder cone distance matrices.
+            # box before calculating the analytic primitive distance.
             eligible = _within_bounds(local, self.bounds[component.name], radii+self.machine.clearance)
             if not eligible.any():
                 continue
-            local, nearby, radii = local[eligible], nearby[eligible], radii[eligible]
-            distances = signed_shape_distance(local, component.geometry, self.bounds[component.name])
-            collided = distances < radii+self.machine.clearance
-            if contact is not None and component.name == self.machine.tool:
+            if not eligible.all():
+                local, nearby, radii = local[eligible], nearby[eligible], radii[eligible]
+            local_contact = (transform_points(local_from_part,contact)
+                             if strict_cone and contact is not None else None)
+            cut=cone_contact_cut(self.machine,component.geometry,local_contact) if strict_cone else 0.
+            collided = _shape_collisions(local,component.geometry,self.bounds[component.name],radii+self.machine.clearance,tip_cut=cut)
+            if cut:
+                # With no complete bead solids, the available proxy must also
+                # prove nonpenetration of the full cone. Never waive a hit by
+                # its center alone in strict mode.
+                collided |= _shape_collisions(local,component.geometry,self.bounds[component.name],radii)
+            if not collided.any():
+                continue
+            if contact is not None and component.name == self.machine.tool and not strict_cone:
                 # Only the immediate deposition contact is exempt, never the
                 # arm/hotend, distant material, or the entire active chunk.
                 near_contact = np.linalg.norm(nearby-contact, axis=1) <= self.machine.contact_allowance+radii
@@ -528,7 +602,7 @@ class CollisionWorld:
                     return self.check_pose(pose, contact)
                 if self.has_material_geometry():
                     from .material_collision import bead_separated
-                    if bead_separated(self,component,pose,self.material_geometry, matrix=part_frame):
+                    if bead_separated(self,component,pose,self.material_geometry, matrix=part_frame, **({'tip_cut':cut} if cut else {})):
                         # All real bead solids have certified separating planes.
                         # Overlapping enclosing spheres alone prove no contact.
                         sphere_clear = False
@@ -537,13 +611,13 @@ class CollisionWorld:
         return CollisionResult(True, _sphere_clear=sphere_clear)
 
     def _check_swept_pose(self, pose, contact):
-        if self.assumed_solids:
+        if self.assumed_solids or getattr(self.settings,'strict_cone_tip_clearance',False):
             return self.check_pose(pose, contact)
         if self.centers is not self._sweep_occupancy[0] or self.radii is not self._sweep_occupancy[1]:
             self._sweep_occupancy = self.centers, self.radii
             self._sweep_clear = OrderedDict()
         key = (id(pose), None if contact is None else np.asarray(contact, dtype=float).tobytes(),
-               self.machine.clearance, self.machine.contact_allowance)
+               self.machine.clearance, self.machine.contact_allowance, self.machine.nozzle_diameter, getattr(self.settings,'strict_cone_tip_clearance',False))
         prior = self._sweep_clear.get(key)
         count = len(self.centers)
         prior_count = prior[1] if prior is not None else -1
@@ -586,6 +660,8 @@ class CollisionWorld:
         bounds=self.bounds.get(tool.name)
         if bounds is None:return None
         point=np.asarray(point);n=unit(up)
+        if getattr(self.settings,'strict_cone_tip_clearance',False) and geometry.kind=='cone' and self.has_material_geometry():
+            return None  # real-bead proof at the complete pose, not sphere rejection
         if not self.centers and not self.assumed_solids:
             return True
         if self.material_bounds is not None:
@@ -614,8 +690,13 @@ class CollisionWorld:
         eligible=_within_bounds(local,bounds,radii+self.machine.clearance)
         if not eligible.any():return True
         local,nearby,radii=local[eligible],nearby[eligible],radii[eligible]
-        collided=signed_shape_distance(local,geometry,bounds)<radii+self.machine.clearance-1e-8
-        if contact is not None:
+        strict_cone=getattr(self.settings,'strict_cone_tip_clearance',False) and geometry.kind=='cone'
+        local_contact=(np.asarray(contact)-point)@rotation+tcp if strict_cone and contact is not None else None
+        cut=cone_contact_cut(self.machine,geometry,local_contact) if strict_cone else 0.
+        collided=_shape_collisions(local,geometry,bounds,radii+self.machine.clearance-1e-8,tip_cut=cut)
+        if cut:
+            collided |= _shape_collisions(local,geometry,bounds,radii-1e-8)
+        if contact is not None and not strict_cone:
             near=np.linalg.norm(nearby-contact,axis=1)<=self.machine.contact_allowance+radii+1e-8
             collided &= ~(near & ((local[:,2]-tcp[2])<self.machine.contact_allowance+1e-8))
         if np.any(collided) and self.has_material_geometry():
@@ -635,8 +716,16 @@ class CollisionWorld:
             nearby,radii=self._shape_nearby(component.geometry,inverse_bed@matrix,bounds,cap)
             if not len(nearby):continue
             local=transform_points(np.linalg.inv(matrix)@pose.frames[self.machine.bed],nearby)
-            distances=signed_shape_distance(local,component.geometry,bounds)-radii-self.machine.clearance
-            if component.name==self.machine.tool:
+            strict_cone=(getattr(self.settings,'strict_cone_tip_clearance',False) and component.name==self.machine.tool
+                         and component.geometry.kind=='cone')
+            local_contact=(transform_points(np.linalg.inv(matrix)@pose.frames[self.machine.bed],contact)
+                           if strict_cone and contact is not None else None)
+            cut=cone_contact_cut(self.machine,component.geometry,local_contact) if strict_cone else 0.
+            distances=(cone_distance(local,component.geometry,tip_cut=cut) if component.geometry.kind=='cone'
+                       else signed_shape_distance(local,component.geometry,bounds))-radii-self.machine.clearance
+            if cut:
+                distances=np.minimum(distances,cone_distance(local,component.geometry)-radii)
+            if component.name==self.machine.tool and contact is not None and not strict_cone:
                 immediate=(np.linalg.norm(nearby-contact,axis=1)<=self.machine.contact_allowance+radii)
                 immediate&=((local-np.asarray(self.machine.tcp))@unit(self.machine.tool_up)<self.machine.contact_allowance)
                 distances=distances[~immediate]
@@ -649,6 +738,58 @@ class CollisionWorld:
         distances = np.linalg.norm(np.asarray(endpoints)-tip_part, axis=1)
         index = int(np.argmin(distances))
         return endpoints[index] if distances[index] <= self.machine.contact_allowance else None
+
+    def _continuous_affine_clear(self, first, last, changed):
+        """Certify a complete linear translation interval, not just samples.
+
+        Only topology-proven affine translations may use endpoint bounds.
+        A single fixed separating direction must clear every machine pair;
+        every component's swept box must be disjoint from all material.
+        Anything unresolved falls back to the full sampled implementation.
+        """
+        if getattr(self.settings,'strict_cone_tip_clearance',False) and self.has_material_geometry():return False
+        if self.centers and self.material_bounds is None:return False
+        # Cheap scheduling gate: a near-material TCP is unlikely to certify
+        # an entire remote move. Declining this optional proof has no effect
+        # on feasibility, only on whether ordinary samples are evaluated.
+        if self.material_bounds is not None:
+            bed=first.frames[self.machine.bed]
+            tip=bed[:3,:3].T@(first.tip-bed[:3,3])
+            if not np.any((tip<self.material_bounds[0]-2.)|(tip>self.material_bounds[1]+2.)):
+                return False
+        ik=getattr(self.kinematics,'generic_ik',None)
+        if (ik is None or self.assumed_solids or
+                not all(i in ik.affine_translation_axes for i in np.flatnonzero(changed))):
+            return False
+        f0,f1=first.frames,last.frames
+        inverse0=np.linalg.inv(f0[self.machine.bed])
+        inverse1=np.linalg.inv(f1[self.machine.bed])
+        boxes={}
+        # Fail quickly for the normal near-material deposition case. A proof
+        # of continuous separation needs no narrow-phase queries at all.
+        for component in self.components:
+            if component.name==self.machine.bed or self.material_bounds is None:continue
+            a=inverse0@f0[component.name];b=inverse1@f1[component.name]
+            center,half=self._box_geometry[component.name]
+            c0=transform_points(a,center);c1=transform_points(b,center)
+            guard=1e-7+64*np.finfo(float).eps*(np.abs(c0).max()+np.abs(c1).max()+half.sum())
+            extent=np.abs(a[:3,:3])@half+self.machine.clearance+guard
+            if not np.any((np.maximum(c0,c1)+extent<self.material_bounds[0]) |
+                          (np.minimum(c0,c1)-extent>self.material_bounds[1])):return False
+        def box(component):
+            name=component.name
+            if name not in boxes:
+                a,b=f0[name],f1[name];center,half=self._box_geometry[name]
+                boxes[name]=(transform_points(a,center),transform_points(b,center),a[:3,:3],half+self.machine.clearance/2)
+            return boxes[name]
+        for a,b in self._collision_pairs:
+            a0,a1,axes_a,ha=box(a);b0,b1,axes_b,hb=box(b)
+            axes=np.column_stack((axes_a,axes_b));delta0=(b0-a0)@axes;delta1=(b1-a1)@axes
+            radius=ha@(np.abs(axes_a.T@axes)+1e-10)+hb@(np.abs(axes_b.T@axes)+1e-10)
+            guard=1e-7+64*np.finfo(float).eps*(np.abs(a0).max()+np.abs(a1).max()+np.abs(b0).max()+np.abs(b1).max()+ha.sum()+hb.sum())
+            if not np.any((np.minimum(delta0,delta1)>radius+guard)|
+                          (np.maximum(delta0,delta1)<-radius-guard)):return False
+        return True
 
     @timed('collision.sweep')
     def sweep(self, start, end, contact=None, travel=False):
@@ -663,6 +804,13 @@ class CollisionWorld:
         contact_pair = contact is not None and not contact_function and np.asarray(contact).shape == (2, 3)
         contact_step = contact[1]-contact[0] if contact_pair and not travel else None
         count = max(1, int(np.ceil(np.max(delta/resolution))), int(np.ceil(spatial/self.settings.collision_step_mm)))
+        continuous_clear = count >= 4 and self._continuous_affine_clear(p0,p1,delta>0.)
+        if continuous_clear:
+            # Convex joint limits also hold throughout linear interpolation.
+            # Preserve endpoint validation and the sample-by-sample audit.
+            self.kinematics.check_limits(q0);self.kinematics.check_limits(q1)
+            self.audit.emit('continuous_affine_clear','Certified an entire fixed-orientation translation interval',
+                            level='DEBUG',data={'samples':count+1})
         for i, fraction in enumerate(np.linspace(0, 1, count+1)):
             self.audit.checkpoint()
             pose = (p0 if i == 0 else p1 if i == count
@@ -680,7 +828,8 @@ class CollisionWorld:
                         current_contact = contact[0]+contact_step*fraction
                 else:
                     current_contact = contact
-            result = self._check_swept_pose(pose, current_contact)
+            result = (CollisionResult(True, _sphere_clear=True) if continuous_clear
+                      else self._check_swept_pose(pose, current_contact))
             if self.settings.record_state:
                 self.audit.emit("collision_sample", "Swept-pose evaluation", level="DEBUG", data={"clear": result.clear, "fraction": float(fraction), "samples": count+1, "pair": result.pair}, math={"q": pose.q, "contact": current_contact})
             if not result.clear:

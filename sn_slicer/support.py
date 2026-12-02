@@ -196,9 +196,22 @@ class MaterialSupport:
         """
         indices=np.asarray(indices,dtype=np.intp)
         limit=len(self.beads) if self._bead_limit is None else self._bead_limit
-        if indices.ndim!=1 or np.any(indices<0) or np.any(indices>=limit):
+        if indices.ndim!=1 or (len(indices) and (indices.min()<0 or indices.max()>=limit)):
             raise ValueError('Bead array query leaves the permitted material prefix')
         if not len(indices):return np.empty((0,3)),np.empty((0,3,3)),np.empty((0,3))
+        # A private edge trial shares the immutable, already-packed prefix.
+        # Only its private suffix is gathered, so every speculative re-arrival
+        # need not repack hundreds of thousands of accepted beads.
+        prefix=getattr(self,'_geometry_prefix',None)
+        if prefix is not None:
+            owner,boundary=prefix
+            old=indices<boundary
+            if old.all():return owner.geometry_arrays(indices,checkpoint)
+            if not old.any():return tuple(np.asarray(a) for a in zip(*(self.beads[int(i)] for i in indices)))
+            result=(np.empty((len(indices),3)),np.empty((len(indices),3,3)),np.empty((len(indices),3)))
+            for target,values in zip(result,owner.geometry_arrays(indices[old],checkpoint)):target[old]=values
+            for target,values in zip(result,zip(*(self.beads[int(i)] for i in indices[~old]))):target[~old]=values
+            return result
         cache=self._geometry_cache
         if cache['owner']!=id(self.beads) or cache['count']>len(self.beads):
             cache={'owner':id(self.beads),'count':0,'arrays':None};self._geometry_cache=cache
@@ -212,7 +225,7 @@ class MaterialSupport:
         for first in range(count,required,4096):
             if checkpoint is not None:checkpoint()
             last=min(required,first+4096);beads=self.beads[first:last]
-            for part,array in enumerate(arrays):array[first:last]=np.array([b[part] for b in beads])
+            for array,part in zip(arrays,zip(*beads)):array[first:last]=np.asarray(part)
             cache['count']=last
         return tuple(array[indices] for array in arrays)
 
@@ -244,7 +257,15 @@ class MaterialSupport:
         if np.linalg.norm(up) < 1e-8 or not np.isfinite(up).all():
             raise PlanningError('SUPPORT_BUILD_NORMAL', 'A deposition move has no resolved transverse bead direction.')
         up = unit(up)
-        axes = np.column_stack((tangent, np.cross(up, tangent), up))
+        if tangent.shape == (3,) and tangent.dtype == np.float64:
+            x,y,z=up; a,b,c=tangent
+            sideways=np.array((y*c-z*b,z*a-x*c,x*b-y*a))
+        else:
+            sideways=np.cross(up,tangent)
+        if tangent.shape == (3,) and tangent.dtype == np.float64:
+            axes=np.empty((3,3));axes[:,0]=tangent;axes[:,1]=sideways;axes[:,2]=up
+        else:
+            axes = np.column_stack((tangent, sideways, up))
         half = np.array([length/2, (self.settings.line_width if width is None else width)/2, thickness/2])
         center = (np.asarray(start)+end)/2-up*thickness/2
         if not self.bulk_loading:
@@ -257,8 +278,9 @@ class MaterialSupport:
             # plus radius. No polygonal approximation to circular joins.
             # Index accepted material, never the source solid's ideal outline.
             a, b = np.asarray(start)[:2], np.asarray(end)[:2]
-            layer = self.planar_layers.setdefault((float(start[2]), float(thickness)),
-                                                  {'centerlines': [], 'radii': [], 'tree': None})
+            key=(float(start[2]),float(thickness));layer=self.planar_layers.get(key)
+            if layer is None:
+                layer={'centerlines': [], 'radii': [], 'tree': None};self.planar_layers[key]=layer
             layer['centerlines'].append(LineString([a,b]));layer['radii'].append(float(half[1]))
             layer['tree'] = None
             if len(self.planar_layers) > 8:
@@ -320,18 +342,19 @@ class MaterialSupport:
                 selected = np.flatnonzero(eligible)
                 # Bounded batches; dwithin finds every potentially qualifying
                 # variable-radius segment before exact analytic distance.
-                half_width=np.asarray(layer['radii'][:limit])
+                half_width=np.asarray(layer['radii'][:limit]);max_width=half_width.max()
                 for start in range(0, len(selected), 512):
                     batch = selected[start:start+512]
                     radii = allowance[batch]+self.tolerance
                     queries=geometry_points(probes[batch,:2])
-                    matches=tree.query(queries,predicate='dwithin',distance=radii+half_width.max())
+                    matches=tree.query(queries,predicate='dwithin',distance=radii+max_width)
                     matches=matches[:,matches[1]<limit]
                     if matches.shape[1]:
                         distances=geometry_distance(queries[matches[0]],layer['array'][matches[1]])
                         valid=distances<=radii[matches[0]]+half_width[matches[1]]
                         supported[batch[matches[0,valid]]]=True
         pending = np.flatnonzero(~supported)
+        if not len(pending):return supported
         radii = np.full(len(pending), self.settings.line_width/2) if anchors else allowance[pending]
         radii += self.tolerance
         neighborhoods = self._contact_neighbourhoods(probes[pending], normals[pending], radii)
@@ -351,10 +374,11 @@ class MaterialSupport:
                 centers,axes,halves = self.geometry_arrays(ids)
                 local = np.einsum('nji,nj->ni', axes, p-centers)
                 # Exact Euclidean closest points on capsule x height-interval.
-                middle=np.c_[np.clip(local[:,0],-halves[:,0],halves[:,0]),np.zeros(len(local))]
+                middle=np.zeros((len(local),2));middle[:,0]=np.clip(local[:,0],-halves[:,0],halves[:,0])
                 offset=local[:,:2]-middle;length=np.linalg.norm(offset,axis=1)
                 fraction=np.minimum(1.,np.divide(halves[:,1],length,out=np.ones(len(length)),where=length>1e-15))
-                close_local=np.c_[middle+fraction[:,None]*offset,np.clip(local[:,2],-halves[:,2],halves[:,2])]
+                close_local=np.empty((len(local),3));close_local[:,:2]=middle+fraction[:,None]*offset
+                close_local[:,2]=np.clip(local[:,2],-halves[:,2],halves[:,2])
                 closest = centers+np.einsum('nij,nj->ni', axes, close_local)
                 delta = p-closest
                 axial = delta @ n

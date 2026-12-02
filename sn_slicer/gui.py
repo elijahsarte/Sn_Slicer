@@ -205,7 +205,7 @@ class Viewport(W.QFrame):
         self.model_actor = None
         self.part_actors = {}
         self.lines = {key: [] for key in COLORS}
-        self.paths = PathBatches(self.plotter, COLORS)
+        self.paths = PathBatches(self.plotter, COLORS, preserve_history=True, solid_wall_history=True)
         self.parallel_preview = ParallelPreview(self.plotter)
         self.previous = None
         self.environment = True
@@ -965,12 +965,17 @@ class MainWindow(W.QMainWindow):
             return
         try:
             saved = load_saved_slice(path)
-            count, accepted = W.QInputDialog.getInt(self, "Choose resume point",
-                "Resume through this instruction. Indexed material/source-edge checkpoints restore the nearest verified boundary; legacy or unfinished moves may need local verification.",
-                len(saved.instructions), 0, len(saved.instructions))
+            repair = saved.failed_edge_retry()
+            prompt = ("Resume through this instruction. Indexed material/source-edge checkpoints restore the nearest verified boundary; legacy or unfinished moves may need local verification.")
+            default = len(saved.instructions)
+            if repair is not None:
+                default = len(repair.instructions)
+                prompt = (f"The last source edge failed ({repair.failure_code}). Recommended: keep {default:,} completed virtual commands and replan the {repair.discarded_failed_suffix:,} unfinished command(s). The saved file is unchanged. Choose a different count for exact instruction verification. This is virtual slicing, not a physical printer restart.")
+            count, accepted = W.QInputDialog.getInt(self, "Choose resume point", prompt,
+                default, 0, len(saved.instructions))
             if not accepted:
                 return
-            resume = saved.at(count)
+            resume = repair if repair is not None and count == default else saved.at(count)
             # Keep the current destinations so a full drive can be bypassed.
             destinations = {"run_directory": self.settings.run_directory, "output_directory": self.settings.output_directory}
             self.settings = saved.settings.model_copy(update=destinations)

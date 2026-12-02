@@ -941,6 +941,8 @@ class RotationField:
         h = settings.layer_height if thickness is None else thickness
         height_tolerance = min(.03, settings.layer_height*.05)
         underside_tolerance=height_tolerance*.25
+        from .deposition_resolution import minimum_segment
+        localization = min(1e-5, minimum_segment(settings)*.01, settings.chord_tolerance*.01)
 
         def resolve(point):
             mapped = self.map_point(point,include_height=True)
@@ -966,6 +968,38 @@ class RotationField:
                 # thin tetrahedron. Depth24 left a 0.4um interval unresolved
                 # in an actual saved domain. Refine without relaxing any
                 # chord/height/underside test, bounded by work and float range.
+                # Resolve a sharp, bracketed height jump at a physical
+                # geometry scale instead of blindly bisecting to float noise.
+                # Quarter samples must demonstrate two ordered one-sided
+                # heights, not a smooth steep ramp or a hidden normal fold.
+                if (self.layer_spacing is not None and abs(ma[3]-mb[3])*h>height_tolerance
+                        and np.linalg.norm(b-a)<=localization
+                        and np.linalg.norm(ma[0]-mb[0])<=localization
+                        and error<=settings.chord_tolerance
+                        and np.linalg.norm(ma[1]-mb[1])*max(ma[3],mb[3])*h<=underside_tolerance*.5):
+                    probes=(ma,resolve(a+(b-a)*.25),mm,resolve(a+(b-a)*.75),mb)
+                    sides=[]; stable=True
+                    for j,probe in enumerate(probes):
+                        errors=np.abs(np.array([ma[3],mb[3]])-probe[3])*h
+                        side=int(np.argmin(errors));sides.append(side)
+                        u=j*.25
+                        expected=(1-u)*ma[0]+u*mb[0]
+                        if (errors[side]>underside_tolerance*.25
+                                or abs(probe[2]-(ma,mb)[side][2])>abs((ma,mb)[side][2])*.02
+                                or np.linalg.norm(probe[0]-expected)>localization
+                                or np.linalg.norm(probe[1]-ma[1])*max(ma[3],mb[3])*h>underside_tolerance*.5):
+                            stable=False;break
+                    if stable and sides==sorted(sides):
+                        # Keep the two physical heights at a shared point.
+                        # The bounded geometry interval is still represented
+                        # by adjacent finite edges; no printable jump edge.
+                        output.extend(((*mm[:2],ma[2],ma[3]),(*mm[:2],mb[2],mb[3]),mb))
+                        source.extend((middle,middle,b))
+                        audit.emit('layer_height_boundary','Retained bracketed one-sided bead heights at physical resolution',
+                                   level='DEBUG',data={'height_jump_mm':abs(ma[3]-mb[3])*h,
+                                                      'localization_mm':np.linalg.norm(ma[0]-mb[0]),
+                                                      'localization_limit_mm':localization})
+                        return
                 if depth >= 40 or np.array_equal(middle,a) or np.array_equal(middle,b):
                     normal_change=np.linalg.norm(ma[1]-mb[1])*max(ma[3],mb[3])*h
                     if (height_error>underside_tolerance and normal_change<=underside_tolerance*.5

@@ -105,6 +105,57 @@ class CycleCertificate:
     repaired_transitions: int = 0
 
 
+def terminal_cycle_prefix(commands, first_layer):
+    """The first parity of a proven two-layer cycle (no second-layer closure)."""
+    end = next((i for i,c in enumerate(commands) if c.layer != first_layer), len(commands))
+    if (end == 0 or end == len(commands) or not any(c.kind == 'extrude' for c in commands[:end])
+            or any(c.layer == first_layer for c in commands[end:])):
+        raise ValueError('Cannot identify the complete first parity of the instruction cycle')
+    return end
+
+
+def append_terminal_copy(p, commands, traces, shapes, copy_index, height, axis, joint_axis,
+                         *, affine=False):
+    """Publish ONLY a prefix of a previously certified additional full cycle.
+
+    The cycle proof has covered all poses/support/limits of this translation;
+    the unneeded second parity and closure are never emitted or registered.
+    """
+    from .instruction_blocks import recipe, records
+    from .planner import Instruction
+    start = len(p.plan.instructions)
+    block = recipe(commands, 1, height, copy_index, 2, timing_guard=True,
+                   point_axis=axis, joint_axis=joint_axis)
+    expanded = [Instruction(**r) for r in records(block)]
+    p.plan.instructions.extend(expanded)
+    shift = copy_index*height*axis
+    beads = []
+    for i, (points,normals) in traces.items():
+        if i >= len(commands):
+            continue
+        p.audit.checkpoint()
+        h,w = shapes[i]
+        p._deposit_trace(points+shift, normals, h, w, affine=affine)
+        beads.append([start+i,h,w])
+    for command in expanded:
+        if command.kind in ('retract','unretract'):
+            p._retracted = command.kind == 'retract'
+    final=expanded[-1]
+    p.q,p.current_point=np.asarray(final.joints),np.asarray(final.point)
+    p._context.update(layer=final.layer,role=final.role)
+    p._target_start_normal=np.asarray(final.normal).copy()
+    p._bulk_cycles.append((start,len(p.plan.instructions),block))
+    p.plan.stats['shortcut_instructions']=p.plan.stats.get('shortcut_instructions',0)+len(expanded)
+    p.plan.stats['shortcut_layers']=p.plan.stats.get('shortcut_layers',0)+1
+    p.audit.set_state('planner',{'joints':p.q,'point':p.current_point,'context':p._context,
+                                 'retracted':p._retracted,'field_active':False,
+                                 'contour_fallback':False,'instruction_count':len(p.plan.instructions)})
+    p.audit.emit('instruction_cycle','Copied the certified terminal parity without a second layer',
+                 data={'start_index':start,'count':len(expanded),'block':block},
+                 visual={'instruction':asdict(final)})
+    return beads
+
+
 def _path_equal(source, target, dz, tolerance):
     a, ma = source
     b, mb = target
@@ -160,7 +211,8 @@ class InstructionShortcuts:
 
     def eligible(self):
         p = self.planner
-        return (p.settings.fast_slicing and p.settings.instruction_shortcut_version >= 2
+        return (p.settings.fast_slicing and not getattr(p.settings,'strict_cone_tip_clearance',False)
+                and p.settings.instruction_shortcut_version >= 2
                 and not getattr(p,'_schedule_interleaved',False)
                 and p.settings.backend == "builtin" and not p.plan.preview
                 and p._verify_prefix is None
@@ -262,7 +314,9 @@ class InstructionShortcuts:
                           self.planner.settings.chord_tolerance,
                           self.planner.settings.smoothing,
                           self.planner.settings.smoothing_length).curved))
-            if curved:
+            if curved and not (self.planner.settings.instruction_shortcut_version >= 7
+                               and self.planner.settings.intent == 'auto' and path.arc is None
+                               and self.planner.settings.allow_planar_fallback):
                 from .speculative_cycle import try_speculative
                 result=try_speculative(self,current,cursor)
                 if result is not None:return result
@@ -287,7 +341,18 @@ class InstructionShortcuts:
                 return None
             try:
                 with p.audit.deadline(p.settings.arrival_time_limit, operation='instruction_shortcut_certificate'):
-                    certificate = self._certify_cycle(count, 2*p.settings.layer_height, region)
+                    tail = 0
+                    height = 2*p.settings.layer_height
+                    if (p.settings.instruction_shortcut_version >= 7 and last_layer < region.last_layer):
+                        try:
+                            certificate = self._certify_cycle(count+1, height, region)
+                            tail = terminal_cycle_prefix(certificate.commands, region.first_layer)
+                        except (ValueError, PlanningError) as exc:
+                            if isinstance(exc, PlanningError) and exc.code in ('CANCELLED','LOG_STORAGE','DISPLAY_STORAGE'):
+                                raise
+                            tail = 0
+                    if not tail:
+                        certificate = self._certify_cycle(count, height, region)
             except (ValueError, PlanningError) as exc:
                 if isinstance(exc, PlanningError) and exc.code in ('CANCELLED', 'LOG_STORAGE', 'DISPLAY_STORAGE'):
                     raise
@@ -306,7 +371,18 @@ class InstructionShortcuts:
             # The canonical section/parity generator has no layer-dependent
             # inputs inside this certified interval. Skip it directly rather
             # than constructing and comparing all its repeated target paths.
-            result = self._copy_bulk(count, height, certificate, path_block)
+            if tail:
+                first_sources = [source for source in self.sources if source[1][0].layer == region.first_layer]
+                if not first_sources:
+                    raise ValueError('Terminal parity has no source paths')
+                final_path = first_sources[-1][1][0]
+                path_block.update(last_layer=last_layer+1,
+                                  path_count=path_block['path_count']+len(first_sources),
+                                  last_contour=path_block['last_contour']+len(first_sources),
+                                  previous=(final_path.points[-1]+[0.,0.,(count+1)*height]).tolist(),
+                                  last_role=final_path.role)
+            result = (self._copy_bulk(count, height, certificate, path_block, tail=tail) if tail
+                      else self._copy_bulk(count, height, certificate, path_block))
             cursor.skip_layers(path_block)
             return result
         consumed = [current]
@@ -678,7 +754,7 @@ class InstructionShortcuts:
         p.plan.stats["shortcut_layers"] = p.plan.stats.get("shortcut_layers", 0)+copies*2
         return CopyResult(targets, all_beads)
 
-    def _copy_bulk(self, copies, height, certificate, path_block):
+    def _copy_bulk(self, copies, height, certificate, path_block, *, tail=0):
         from .instruction_blocks import recipe, records
         from .planner import Instruction
         p = self.planner
@@ -698,6 +774,8 @@ class InstructionShortcuts:
         offsets = np.arange(1, copies+1)[:,None]*height*self.axis
         p.world.copy_material(self.material_start, offsets)
         p.support.copy_material(self.support_start, offsets)
+        if p.settings.instruction_shortcut_version >= 7 and p.world.material_geometry is p.support:
+            p.world.register_material_geometry(p.support)
         p._bulk_cycles.append((start, len(p.plan.instructions), block))
         # The instruction array and physical deposited-material state are now
         # both committed. One event renders ALL copied instructions as a
@@ -713,6 +791,9 @@ class InstructionShortcuts:
                  for copy in range(copies) for index, (thickness, width) in certificate.shapes.items()]
         p.plan.stats['shortcut_instructions'] = p.plan.stats.get('shortcut_instructions', 0)+len(copied)
         p.plan.stats['shortcut_layers'] = p.plan.stats.get('shortcut_layers', 0)+copies*2
+        if tail:
+            beads.extend(append_terminal_copy(p, commands[:tail], certificate.traces, certificate.shapes,
+                                              copies+1, height, self.axis, self.joint_axis))
         return CopyResult([], beads, path_block)
 
     def _write(self, commands, traces, shapes, dz, layer_delta, contour, beads):

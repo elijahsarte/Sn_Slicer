@@ -61,6 +61,10 @@ class RecordCodec:
                 self._symbol_payloads[value] = payload
                 return payload
         if isinstance(value, (list, tuple)):
+            # Numeric vectors require no symbol or structure lookup. Preserve
+            # nonfinite normalization and the original treatment of subclasses.
+            if len(value) >= 3 and all(type(v) is float and (normalize is None or isfinite(v)) for v in value):
+                return list(value)
             return [self.encode(v, normalize) for v in value]
         if normalize is not None:
             converted = normalize(value)
