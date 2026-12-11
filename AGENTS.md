@@ -154,3 +154,5 @@ Revision .127: see `docs/CORE_ALGORITHM_CHANGES_v127.md` for the additive change
 - Revision 2026-12-11.200: `docs/CORE_ALGORITHM_CHANGES_v200.md`. Reserve separate bounded whole-wall proof and strict seam allowances; preserve individual segment caps and enclosing deadlines, all motion/access validation, and whole-section shortcut scheduling. Tests: `tests/test_whole_wall_budget_v200.py`, `tests/Examples/test_recorded_helix_motion_v200.py`.
 
 - Revision 2026-12-11.201: `docs/CORE_ALGORITHM_CHANGES_v201.md`. Extend complete fixed-frame wall verification to generated monotone straight open non-profiled strokes; preserve every variable-width mapped flow interval, collision and future-access checks, original fallback and shortcut scheduling. Tests: `tests/test_open_coherent_wall_v201.py`, `tests/Examples/test_recorded_open_wall_v201.py`. The Windows timeout did not reproduce in the matched local replay; both variants finished.
+
+- Revision 2026-12-11.202: `docs/CORE_ALGORITHM_CHANGES_v202.md`; test `tests/test_profiled_wall_proof_v202.py` and `tests/Examples/test_recorded_profiled_wall_v202.py`. Latest physical obstruction remains unresolved.

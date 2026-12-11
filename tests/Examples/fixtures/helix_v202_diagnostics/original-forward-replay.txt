@@ -1,0 +1,45 @@
+PRE 320282 14611
+Traceback (most recent call last):
+  File "/tmp/s202/tests/Examples/test_recorded_profiled_wall_v202.py", line 72, in <module>
+    assert p._plan_path(chunk,path,mapped,area,contour)
+           ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/s202/sn_slicer/planner.py", line 2678, in _plan_path
+    return plan_with_arrival_recovery(self, chunk, path, mapped, material_area, path_index)
+  File "/tmp/s202/sn_slicer/path_arrival.py", line 125, in plan_with_arrival_recovery
+    return planner._plan_path_impl(chunk, path, mapped, material_area, path_index)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/s202/sn_slicer/performance.py", line 185, in wrapped
+    if p is None: return fn(*args, **kwargs)
+                         ~~^^^^^^^^^^^^^^^^^
+  File "/tmp/s202/sn_slicer/planner.py", line 3148, in _plan_path_impl
+    return self._execute_path_edges(chunk,path,mapped,points,normals,edges,lengths,ends,strategies,
+           ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        physical_heights,thickness,amounts,base_amounts,source_lengths,scales,roundoff_transfers,recovered,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        path_index,raster_route,orbit,path_state_id=path_state_id)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/s202/sn_slicer/planner.py", line 3339, in _execute_path_edges
+    print_height_profile(self,points[i-1],points[i],normals[i-1],normals[i],tangent,
+    ~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                         point_rotary,float(amounts[i-1]),physical_heights[i-1:i+1],scales[i-1:i+1],thickness)
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/s202/sn_slicer/height_profile.py", line 67, in print_height_profile
+    p.print_segment(end if i+1==count else (1-u[i+1])*start+u[i+1]*end,
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                    end_normal if i+1==count else normal1,tangent,rotary,float(amount))
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/s202/sn_slicer/planner.py", line 1179, in print_segment
+    if try_scaled_segment(self,point,normal,tangent,rotary,extrusion,depth):return
+       ~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/s202/sn_slicer/deposition_recovery.py", line 411, in try_scaled_segment
+    raise failure
+  File "/tmp/s202/sn_slicer/deposition_recovery.py", line 393, in try_scaled_segment
+    t.travel_to(start,n0,tangent0,rotary,local_retry=False)
+    ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/s202/sn_slicer/performance.py", line 185, in wrapped
+    if p is None: return fn(*args, **kwargs)
+                         ~~^^^^^^^^^^^^^^^^^
+  File "/tmp/s202/sn_slicer/planner.py", line 1145, in travel_to
+    raise PlanningError("NO_ARRIVAL_ROUTE", "No reachable, collision-free arrival route found within configured search limits", point=point, normal=normal, candidates=len(candidates), chunk=self._context["chunk"], causes=search.failure_reasons.records())
+sn_slicer.audit.PlanningError: No reachable, collision-free arrival route found within configured search limits
+Causes: ARRIVAL_ENDPOINT_COLLISION: A candidate arrival endpoint collided with machine or material geometry. (217 occurrences)

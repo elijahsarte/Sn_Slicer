@@ -315,7 +315,7 @@ def profiled_traversals(path, mapped):
     # on forward-only starts. The unchanged original seam is also available.
     reverse = [opposite(v,p,m) for v,p,m in forward]
     reverse.append(opposite(0,path,mapped))
-    return [result[0], reverse[0], *[o for pair in zip(result[1:], reverse[1:]) for o in pair], reverse[-1]]
+    return [result[0], reverse[0], *[o for pair in zip(result[1:], reverse[1:]) for o in pair], reverse[-1], (0, False, path, mapped)]
 
 
 def narrow_wall_traversal_order(options, chunk, current_point, settings):
@@ -380,6 +380,7 @@ def try_profiled_seams(p, chunk, path, mapped, points, normals, material_area, p
         # can only commit to that private suffix, never the live planner.
         allowance=min(60.,2*p.settings.segment_time_limit,p.settings.arrival_time_limit)
         progress={}
+        timed_out=set()
         for recover_edges in (False, True):
             # A prior arrival-only failure is less promising than a traversal
             # that actually deposited material. Stable ordering preserves the
@@ -412,6 +413,7 @@ def try_profiled_seams(p, chunk, path, mapped, points, normals, material_area, p
                         except PlanningError as exc:
                             if exc.code not in _RETRYABLE:raise
                             if not recover_edges:progress[(vertex,reverse)]=len(t.support.beads)-trial.b
+                            if exc.code=='SEGMENT_TIME_LIMIT':timed_out.add((vertex,reverse))
                             p.audit.emit('profiled_seam_declined','Private alternate wall traversal declined',level='INFO',
                                          data={'source_vertex':vertex,'reverse':reverse,'code':exc.code,'candidate_seconds':candidate_seconds,
                                                'edge_recovery_enabled':recover_edges,'ordinary_arrival':unhinted})
@@ -433,6 +435,45 @@ def try_profiled_seams(p, chunk, path, mapped, points, normals, material_area, p
             except PlanningError as exc:
                 if exc.code!='SEGMENT_TIME_LIMIT':raise
                 p.audit.checkpoint()
+        # The earlier rounds cap a complete wall at a single-segment limit.
+        # Retry the most promising timed-out chronology once, with a separate
+        # whole-wall allowance. Individual operation deadlines remain intact.
+        if timed_out:
+            from .sharp_return_wall import whole_wall_allowances
+            _, proof_seconds=whole_wall_allowances(p.settings)
+            ranked=sorted((o for o in options if (o[0],o[1]) in timed_out),
+                          key=lambda o:-progress.get((o[0],o[1]),0))
+            if ranked:
+                vertex,reverse,proposal,values=ranked[0]
+                trial=EdgeTrial(p);t=trial.planner
+                t._context=dict(p._context);t._resume_path_boundary=None
+                t._path_beads=[];trial.path_n=0
+                t._in_profiled_seam_trial=True;t._in_edge_recovery=False
+                try:
+                    with p.audit.optional_search_deadline(proof_seconds):
+                        with advisory_path_motion():
+                            result=t._plan_path_impl(chunk,proposal,values,material_area,path_index)
+                        endpoint=transform_points(chunk.to_part,values.points[-1:])[0]
+                        thickness=path.thickness if path.thickness is not None else p.settings.layer_height
+                        scales=values.volume_scales
+                        expected=float(np.sum(np.linalg.norm(np.diff(values.source_points,axis=0),axis=1)*(scales[:-1]+scales[1:])*.5)*thickness*p.settings.line_width/material_area)
+                        actual=sum(c.extrusion for c in t.plan.instructions[trial.n:] if c.kind=='extrude')
+                        if (result and len(t.support.beads)>trial.b and np.isfinite(expected) and expected>0
+                                and np.isfinite(actual) and abs(actual-expected)<=max(1e-12,.05*expected)
+                                and np.linalg.norm(t.current_point-endpoint)<=t.settings.position_tolerance+1e-9
+                                and t.world.check_pose(t.kinematics.forward(t.q),endpoint).clear
+                                and preserves_future_access(p,trial)):
+                            t.audit.checkpoint();p.audit.checkpoint()
+                            p._path_beads=[];trial.commit()
+                            for name in ('_active_chunk','_context','_path_index','_supported_path','_field_active','_curve',
+                                         '_annular_spindle_axis','_annular_arrival_path','_prefer_bed_yaw'):
+                                if hasattr(t,name):setattr(p,name,getattr(t,name))
+                            p.plan.stats['profiled_seam_recoveries']=p.plan.stats.get('profiled_seam_recoveries',0)+1
+                            p.audit.emit('profiled_wall_proof_committed','Completed timed-out profiled seam with separate whole-wall allowance',data={'source_vertex':vertex,'reverse':reverse,'ordinary_arrival':unhinted,'proof_seconds':proof_seconds})
+                            return True
+                except PlanningError as exc:
+                    if exc.code not in _RETRYABLE:raise
+                    p.audit.checkpoint()
     return False
 
 
