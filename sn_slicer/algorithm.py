@@ -1,8 +1,9 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2026-12-11.202"
-ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES_v202.md"
+ALGORITHM_REVISION = "2026-12-11.203"
+ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES_v203.md"
 ALGORITHM_CHANGES = (
+    "extend-bounded-private-complete-wall-proof-only-at-validated-chronological-source-edge-boundaries",
     "include-original-forward-unhinted-profiled-wall-and-retry-timed-out-chronology-with-independent-complete-wall-budget",
     "privately-validate-monotone-straight-open-variable-width-wall-with-coherent-fixed-frame",
     "separate-bounded-complete-wall-proof-allowance-from-single-segment-search-cap",

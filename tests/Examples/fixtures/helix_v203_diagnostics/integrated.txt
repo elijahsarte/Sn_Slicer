@@ -1,0 +1,3 @@
+PRE 399217 37262
+RECOVERY {'source_vertex': 0, 'reverse': False, 'deferred_local_advisory': True, 'source_filament_mm': 1.6313776016941275, 'executed_filament_mm': 1.6313790760614304, 'beads': 785, 'proof_extensions': 0}
+PASS COMPLETE PATH 57.52082110099997 1.6313790760614304 1.6313776016941277 local rejects 0 sharp return commits 1

@@ -1,0 +1,167 @@
+PRE 399217 37262
+FORCED STRICT TIMEOUT 2.999981884958345
+FORCED STRICT TIMEOUT 3.9971042259444403
+FORCED STRICT TIMEOUT 5.988166103416688
+FORCED STRICT TIMEOUT 11.967985702833403
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.002436579444304726, 'axial_margin_mm': 0.004783661724905547, 'private_bead_offset': 2}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.0023976509972842286, 'axial_margin_mm': 0.004514446892925267, 'private_bead_offset': 2}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.0024422292645300825, 'axial_margin_mm': 0.004574410713289262, 'private_bead_offset': 2}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.0024545912066506748, 'axial_margin_mm': 0.0046324427361403575, 'private_bead_offset': 2}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.0024582946935741146, 'axial_margin_mm': 0.004668366580967559, 'private_bead_offset': 2}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.002401066584393291, 'axial_margin_mm': 0.004429446112617613, 'private_bead_offset': 2}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.0024433542967312316, 'axial_margin_mm': 0.004534931719760327, 'private_bead_offset': 2}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.002455007457069447, 'axial_margin_mm': 0.004613500314330832, 'private_bead_offset': 2}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.002458466174368068, 'axial_margin_mm': 0.0046590970983772795, 'private_bead_offset': 2}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007668022309123085, 'axial_margin_mm': 0.004708847843946706, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.002377145174859263, 'axial_margin_mm': 0.004489702257782224, 'private_bead_offset': 2}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007668022309123085, 'axial_margin_mm': 0.004708847843946706, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.002377145174859263, 'axial_margin_mm': 0.004489702257782224, 'private_bead_offset': 2}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007668022309123085, 'axial_margin_mm': 0.004708847843946706, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.002442181456637521, 'axial_margin_mm': 0.004444909408472447, 'private_bead_offset': 2}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.002455408212091975, 'axial_margin_mm': 0.0046387729758990415, 'private_bead_offset': 2}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.0024450409860984623, 'axial_margin_mm': 0.004583776479213486, 'private_bead_offset': 2}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.0024079941689733875, 'axial_margin_mm': 0.004519772812991818, 'private_bead_offset': 2}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007663300887430502, 'axial_margin_mm': 0.004483355335904576, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007559487627700978, 'axial_margin_mm': 0.004478987239315196, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.0075462143604188014, 'axial_margin_mm': 0.00448191689899341, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007577820466095148, 'axial_margin_mm': 0.003725616533114706, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.0076045312802333065, 'axial_margin_mm': 0.0052348908352945756, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007633552762743384, 'axial_margin_mm': 0.004478646868979613, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007611396329973985, 'axial_margin_mm': 0.004481176318736679, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007604757865399714, 'axial_margin_mm': 0.0044826327616748485, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007620250295557546, 'axial_margin_mm': 0.004105158989251789, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007633586018712668, 'axial_margin_mm': 0.0048584632345791134, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.0076484344758844525, 'axial_margin_mm': 0.0044810035169724205, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007637348981049952, 'axial_margin_mm': 0.004482266748660202, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007634029291065714, 'axial_margin_mm': 0.004482992884077636, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007641698258974788, 'axial_margin_mm': 0.004294424871223473, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007648361201996107, 'axial_margin_mm': 0.004670744205236582, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007655869448729813, 'axial_margin_mm': 0.004482179700506239, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007601497903887922, 'axial_margin_mm': 0.004485672088646114, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007634160936270035, 'axial_margin_mm': 0.005235526476985469, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007632405215590415, 'axial_margin_mm': 0.004484507860757048, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007635121184240368, 'axial_margin_mm': 0.004108530724473286, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007648424286256256, 'axial_margin_mm': 0.0048597985152398215, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007647854360904094, 'axial_margin_mm': 0.004483929801478548, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007649130736715054, 'axial_margin_mm': 0.004295854528443277, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007655785532730386, 'axial_margin_mm': 0.004671665335341746, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007654520433808348, 'axial_margin_mm': 0.0039516218494730915, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007658751511726181, 'axial_margin_mm': 0.004217489672381836, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007654520433819451, 'axial_margin_mm': 0.003951621849459186, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007684675098193761, 'axial_margin_mm': 0.0055467582162481155, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007673352120564414, 'axial_margin_mm': 0.005015069898211905, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007658751511735534, 'axial_margin_mm': 0.004217489672382085, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007668167375695895, 'axial_margin_mm': 0.004749214943132796, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007668167375703833, 'axial_margin_mm': 0.004749214943132657, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007673352120576377, 'axial_margin_mm': 0.005015069898221175, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007684675098224902, 'axial_margin_mm': 0.0055467582162594675, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007677630923830253, 'axial_margin_mm': 0.004671029180626646, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007670969682523454, 'axial_margin_mm': 0.004294867191824675, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007678743627698048, 'axial_margin_mm': 0.00448278181923728, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007692122463602541, 'axial_margin_mm': 0.004858877394489147, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007678793580390919, 'axial_margin_mm': 0.004106204881440784, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007694183748092331, 'axial_margin_mm': 0.004482211907041206, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007694907480664259, 'axial_margin_mm': 0.00372836043484423, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007670727624542351, 'axial_margin_mm': 0.004484527769231916, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007685056200598422, 'axial_margin_mm': 0.004671948182240454, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007678403089750319, 'axial_margin_mm': 0.004296293545678426, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007692571487235539, 'axial_margin_mm': 0.004483717455627867, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007689250881931925, 'axial_margin_mm': 0.004484439440179899, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.0076781508265210685, 'axial_margin_mm': 0.004485699647607783, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007706964555174917, 'axial_margin_mm': 0.004860206511830306, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007693668160625999, 'axial_margin_mm': 0.004109561053209088, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.0077218422571226075, 'axial_margin_mm': 0.004484081882872887, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007715200131254429, 'axial_margin_mm': 0.004485521722294328, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.0076929854561853805, 'axial_margin_mm': 0.004488039075835948, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007724682495367979, 'axial_margin_mm': 0.003737079575920871, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.00766330049845701, 'axial_margin_mm': 0.00448335445240558, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.00766330049845701, 'axial_margin_mm': 0.00448335445240558, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.00766330049845701, 'axial_margin_mm': 0.00448335445240558, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.002455842733712882, 'axial_margin_mm': 0.004488214479821201, 'private_bead_offset': 1}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.00766330049845701, 'axial_margin_mm': 0.00448335445240558, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.007663300498466613, 'axial_margin_mm': 0.004483354452405691, 'private_bead_offset': 0}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.0024370508573683947, 'axial_margin_mm': 0.004270676870362117, 'private_bead_offset': 1}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.0024505519609946402, 'axial_margin_mm': 0.004394745438554698, 'private_bead_offset': 1}
+local_future_access_declined {'future_contour': 1921, 'target': [-2.287250602011821, -15.14413473060491, 32.457505684940145], 'position_tolerance_mm': 0.0005856863620270849, 'radial_margin_mm': 0.0076633004986080555, 'axial_margin_mm': 0.00448335445691328, 'private_bead_offset': 0}
+FAILED 33.664722032999975 NO_DEPOSITION_ROUTE No feasible deposition route found in the bounded search; export is blocked
+Causes: LOCAL_FUTURE_ACCESS_BLOCKED: A prospective bead completely encloses the allowed position region of a distinct upcoming short-edge target. (9 occurrences) local rejects 80
+Traceback (most recent call last):
+  File "/mnt/data/v203/tests/Examples/test_recorded_helix_motion_v203.py", line 109, in <module>
+    assert p._plan_path(chunk,path,mapped,area,contour)
+           ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v203/sn_slicer/planner.py", line 2678, in _plan_path
+    return plan_with_arrival_recovery(self, chunk, path, mapped, material_area, path_index)
+  File "/mnt/data/v203/sn_slicer/path_arrival.py", line 125, in plan_with_arrival_recovery
+    return planner._plan_path_impl(chunk, path, mapped, material_area, path_index)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v203/tests/Examples/test_recorded_helix_motion_v203.py", line 91, in timed_out_strict
+    return original_impl(self,*args,**kwargs)
+  File "/mnt/data/v203/sn_slicer/performance.py", line 185, in wrapped
+    if p is None: return fn(*args, **kwargs)
+                         ~~^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v203/sn_slicer/planner.py", line 3148, in _plan_path_impl
+    return self._execute_path_edges(chunk,path,mapped,points,normals,edges,lengths,ends,strategies,
+           ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        physical_heights,thickness,amounts,base_amounts,source_lengths,scales,roundoff_transfers,recovered,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        path_index,raster_route,orbit,path_state_id=path_state_id)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v203/sn_slicer/planner.py", line 3339, in _execute_path_edges
+    print_height_profile(self,points[i-1],points[i],normals[i-1],normals[i],tangent,
+    ~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                         point_rotary,float(amounts[i-1]),physical_heights[i-1:i+1],scales[i-1:i+1],thickness)
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v203/sn_slicer/height_profile.py", line 67, in print_height_profile
+    p.print_segment(end if i+1==count else (1-u[i+1])*start+u[i+1]*end,
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                    end_normal if i+1==count else normal1,tangent,rotary,float(amount))
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v203/sn_slicer/planner.py", line 1205, in print_segment
+    return self._print_segment(point, normal, tangent, rotary, extrusion, depth, budget)
+           ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v203/sn_slicer/planner.py", line 2116, in _print_segment
+    return self._print_segment_with_budget(point, normal, tangent, rotary, extrusion, depth, budget)
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v203/sn_slicer/performance.py", line 185, in wrapped
+    if p is None: return fn(*args, **kwargs)
+                         ~~^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v203/sn_slicer/planner.py", line 2365, in _print_segment_with_budget
+    return self._print_segment(point,normal,tangent,rotary,extrusion,depth,budget)
+           ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v203/sn_slicer/planner.py", line 2116, in _print_segment
+    return self._print_segment_with_budget(point, normal, tangent, rotary, extrusion, depth, budget)
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v203/sn_slicer/performance.py", line 185, in wrapped
+    if p is None: return fn(*args, **kwargs)
+                         ~~^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v203/sn_slicer/planner.py", line 2634, in _print_segment_with_budget
+    return self._print_segment(point,normal,tangent,rotary,extrusion,depth,budget)
+           ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v203/sn_slicer/planner.py", line 2116, in _print_segment
+    return self._print_segment_with_budget(point, normal, tangent, rotary, extrusion, depth, budget)
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v203/sn_slicer/performance.py", line 185, in wrapped
+    if p is None: return fn(*args, **kwargs)
+                         ~~^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v203/sn_slicer/planner.py", line 2645, in _print_segment_with_budget
+    self._print_segment(point, normal, tangent, rotary, extrusion/2, depth+1, budget)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v203/sn_slicer/planner.py", line 2116, in _print_segment
+    return self._print_segment_with_budget(point, normal, tangent, rotary, extrusion, depth, budget)
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v203/sn_slicer/performance.py", line 185, in wrapped
+    if p is None: return fn(*args, **kwargs)
+                         ~~^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v203/sn_slicer/planner.py", line 2365, in _print_segment_with_budget
+    return self._print_segment(point,normal,tangent,rotary,extrusion,depth,budget)
+           ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v203/sn_slicer/planner.py", line 2116, in _print_segment
+    return self._print_segment_with_budget(point, normal, tangent, rotary, extrusion, depth, budget)
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v203/sn_slicer/performance.py", line 185, in wrapped
+    if p is None: return fn(*args, **kwargs)
+                         ~~^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v203/sn_slicer/planner.py", line 2652, in _print_segment_with_budget
+    raise PlanningError("NO_DEPOSITION_ROUTE", "No feasible deposition route found in the bounded search; export is blocked", point=point, normal=normal, chunk=self._context["chunk"], layer=self._context["layer"], depth=depth, causes=reasons.records())
+sn_slicer.audit.PlanningError: No feasible deposition route found in the bounded search; export is blocked
+Causes: LOCAL_FUTURE_ACCESS_BLOCKED: A prospective bead completely encloses the allowed position region of a distinct upcoming short-edge target. (9 occurrences)
