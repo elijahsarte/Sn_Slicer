@@ -1,0 +1,3405 @@
+{
+  "manifest": {
+    "schema": 1,
+    "machine": {
+      "name": "Cartesian head / three-axis rotary bed",
+      "components": [
+        {
+          "name": "bed",
+          "parent": "world",
+          "attachments": [],
+          "origin": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "geometry": {
+            "kind": "box",
+            "size": [
+              220.0,
+              220.0,
+              8.0
+            ],
+            "radius": 5.0,
+            "height": 10.0,
+            "offset": [
+              0.0,
+              0.0,
+              -4.0
+            ],
+            "mesh_path": ""
+          },
+          "collision": true,
+          "color": "#dce5ee",
+          "ignore_collisions_with": []
+        },
+        {
+          "name": "carriage_x",
+          "parent": "world",
+          "attachments": [],
+          "origin": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "geometry": {
+            "kind": "none",
+            "size": [
+              20.0,
+              20.0,
+              20.0
+            ],
+            "radius": 5.0,
+            "height": 10.0,
+            "offset": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "mesh_path": ""
+          },
+          "collision": false,
+          "color": "#627586",
+          "ignore_collisions_with": []
+        },
+        {
+          "name": "carriage_y",
+          "parent": "carriage_x",
+          "attachments": [],
+          "origin": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "geometry": {
+            "kind": "none",
+            "size": [
+              20.0,
+              20.0,
+              20.0
+            ],
+            "radius": 5.0,
+            "height": 10.0,
+            "offset": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "mesh_path": ""
+          },
+          "collision": false,
+          "color": "#627586",
+          "ignore_collisions_with": []
+        },
+        {
+          "name": "carriage_z",
+          "parent": "carriage_y",
+          "attachments": [],
+          "origin": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "geometry": {
+            "kind": "none",
+            "size": [
+              20.0,
+              20.0,
+              20.0
+            ],
+            "radius": 5.0,
+            "height": 10.0,
+            "offset": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "mesh_path": ""
+          },
+          "collision": false,
+          "color": "#627586",
+          "ignore_collisions_with": []
+        },
+        {
+          "name": "nozzle",
+          "parent": "arm",
+          "attachments": [
+            "arm"
+          ],
+          "origin": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "geometry": {
+            "kind": "cone",
+            "size": [
+              20.0,
+              20.0,
+              20.0
+            ],
+            "radius": 3.0,
+            "height": 12.0,
+            "offset": [
+              0.0,
+              0.0,
+              12.0
+            ],
+            "mesh_path": ""
+          },
+          "collision": true,
+          "color": "#eab66d",
+          "ignore_collisions_with": [
+            "arm"
+          ]
+        },
+        {
+          "name": "arm",
+          "parent": "carriage_z",
+          "attachments": [],
+          "origin": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "geometry": {
+            "kind": "box",
+            "size": [
+              18.0,
+              18.0,
+              28.0
+            ],
+            "radius": 5.0,
+            "height": 10.0,
+            "offset": [
+              0.0,
+              0.0,
+              26.0
+            ],
+            "mesh_path": ""
+          },
+          "collision": true,
+          "color": "#7a94a8",
+          "ignore_collisions_with": [
+            "nozzle"
+          ]
+        }
+      ],
+      "axes": [
+        {
+          "name": "X",
+          "component": "carriage_x",
+          "letter": "X",
+          "unit": "mm",
+          "minimum": -180.0,
+          "maximum": 180.0,
+          "home": 0.0,
+          "speed": 100.0,
+          "acceleration": null,
+          "setup_seconds": 0.0,
+          "transforms": [
+            {
+              "kind": "translate",
+              "vector": [
+                "q",
+                "0",
+                "0"
+              ],
+              "origin": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "amount": "q"
+            }
+          ]
+        },
+        {
+          "name": "Y",
+          "component": "carriage_y",
+          "letter": "Y",
+          "unit": "mm",
+          "minimum": -180.0,
+          "maximum": 180.0,
+          "home": 0.0,
+          "speed": 100.0,
+          "acceleration": null,
+          "setup_seconds": 0.0,
+          "transforms": [
+            {
+              "kind": "translate",
+              "vector": [
+                "0",
+                "q",
+                "0"
+              ],
+              "origin": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "amount": "q"
+            }
+          ]
+        },
+        {
+          "name": "Z",
+          "component": "carriage_z",
+          "letter": "Z",
+          "unit": "mm",
+          "minimum": -180.0,
+          "maximum": 350.0,
+          "home": 120.0,
+          "speed": 100.0,
+          "acceleration": null,
+          "setup_seconds": 0.0,
+          "transforms": [
+            {
+              "kind": "translate",
+              "vector": [
+                "0",
+                "0",
+                "q"
+              ],
+              "origin": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "amount": "q"
+            }
+          ]
+        },
+        {
+          "name": "A",
+          "component": "bed",
+          "letter": "A",
+          "unit": "deg",
+          "minimum": -110.0,
+          "maximum": 110.0,
+          "home": 0.0,
+          "speed": 40.0,
+          "acceleration": null,
+          "setup_seconds": 0.0,
+          "transforms": [
+            {
+              "kind": "rotate",
+              "vector": [
+                "1",
+                "0",
+                "0"
+              ],
+              "origin": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "amount": "q"
+            }
+          ]
+        },
+        {
+          "name": "B",
+          "component": "bed",
+          "letter": "B",
+          "unit": "deg",
+          "minimum": -110.0,
+          "maximum": 110.0,
+          "home": 0.0,
+          "speed": 40.0,
+          "acceleration": null,
+          "setup_seconds": 0.0,
+          "transforms": [
+            {
+              "kind": "rotate",
+              "vector": [
+                "0",
+                "1",
+                "0"
+              ],
+              "origin": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "amount": "q"
+            }
+          ]
+        },
+        {
+          "name": "C",
+          "component": "bed",
+          "letter": "C",
+          "unit": "deg",
+          "minimum": -360.0,
+          "maximum": 360.0,
+          "home": 0.0,
+          "speed": 40.0,
+          "acceleration": null,
+          "setup_seconds": 0.0,
+          "transforms": [
+            {
+              "kind": "rotate",
+              "vector": [
+                "0",
+                "0",
+                "1"
+              ],
+              "origin": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "amount": "q"
+            }
+          ]
+        },
+        {
+          "name": "arm_rotate_1",
+          "component": "arm",
+          "letter": "",
+          "unit": "deg",
+          "minimum": -180.0,
+          "maximum": 180.0,
+          "home": 0.0,
+          "speed": null,
+          "acceleration": null,
+          "setup_seconds": 0.0,
+          "transforms": [
+            {
+              "kind": "rotate",
+              "vector": [
+                "1",
+                "0",
+                "0"
+              ],
+              "origin": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "amount": "q"
+            }
+          ]
+        },
+        {
+          "name": "arm_rotate_2",
+          "component": "arm",
+          "letter": "",
+          "unit": "deg",
+          "minimum": -180.0,
+          "maximum": 180.0,
+          "home": 0.0,
+          "speed": null,
+          "acceleration": null,
+          "setup_seconds": 0.0,
+          "transforms": [
+            {
+              "kind": "rotate",
+              "vector": [
+                "0",
+                "1",
+                "0"
+              ],
+              "origin": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "amount": "q"
+            }
+          ]
+        }
+      ],
+      "bed": "bed",
+      "tool": "nozzle",
+      "tcp": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "tool_up": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "nozzle_diameter": 0.4,
+      "filament_diameter": 1.75,
+      "clearance": 0.15,
+      "contact_allowance": 0.6,
+      "start_gcode": "",
+      "end_gcode": ""
+    },
+    "settings": {
+      "fast_slicing": true,
+      "layer_section_version": 3,
+      "instruction_shortcut_version": 9,
+      "allow_fatal_configurations": false,
+      "layer_height": 0.4,
+      "line_width": 0.45,
+      "walls": 2,
+      "hollow": false,
+      "hollow_thickness": null,
+      "infill": 1.0,
+      "solid_layers": 3,
+      "print_speed": 30.0,
+      "travel_speed": 100.0,
+      "segment_length": 2,
+      "chord_tolerance": 0.04,
+      "intent": "auto",
+      "intent_regions": [],
+      "smoothing": true,
+      "smoothing_length": 1.5,
+      "adaptive_gap_fill": true,
+      "gap_min_width_ratio": 0.5,
+      "parallel_slicing": true,
+      "geometry_preflight": false,
+      "interleave_siblings": true,
+      "schedule_version": 2,
+      "schedule_lookahead_layers": 2,
+      "schedule_pose_samples": 2,
+      "schedule_clearance_mm": 2.0,
+      "schedule_choice_seconds": 2.0,
+      "parallel_workers": 2,
+      "backend": "builtin",
+      "slicer_executable": "",
+      "slicer_profile": "",
+      "external_timeout": 300,
+      "field_enabled": true,
+      "prefer_geodesic_fields": false,
+      "field_smoothing": 20,
+      "field_multiplier": 2,
+      "field_initial_smoothing": 30,
+      "field_angle": 120,
+      "field_max_cells": 50000,
+      "field_meshing_time_limit": 120,
+      "field_search_time_limit": 900,
+      "field_max_steiner_points": 10000,
+      "max_overhang": 45,
+      "max_bridge_span": 5,
+      "support_spacing": 2,
+      "chunking": true,
+      "max_chunk_depth": 3,
+      "minimum_chunk_volume": 1,
+      "position_tolerance": 0.08,
+      "segment_position_tolerance_factor": 0.005,
+      "minimum_deposition_segment_mm": 0.005,
+      "minimum_deposition_tolerance_mm": 2.5e-05,
+      "orientation_tolerance": 3,
+      "quality_fallback": true,
+      "normal_degradation_limit_deg": 12.0,
+      "override_quality_limit": false,
+      "override_normal_deviation_deg": 60.0,
+      "ik_evaluations": 80,
+      "ik_seeds": 8,
+      "route_samples": 160,
+      "segment_work_limit": 96,
+      "segment_time_limit": 30,
+      "arrival_time_limit": 60,
+      "allow_planar_fallback": true,
+      "strict_cone_tip_clearance": false,
+      "collision_step_mm": 1.5,
+      "collision_step_deg": 3,
+      "retraction": 0.8,
+      "travel_lift": 3,
+      "gpu_mode": "auto",
+      "visual_enabled": true,
+      "record_replay": true,
+      "performance_profiling": true,
+      "background_logging": true,
+      "record_state": true,
+      "run_directory": "runs",
+      "output_directory": "sliced_models",
+      "fill_layout_version": 2,
+      "state_solver_iterations": true,
+      "visual_segment_limit": 50000,
+      "log_steps": true,
+      "text_log_detail": "summary",
+      "log_math": false,
+      "instruction_math": false,
+      "log_solver_iterations": false,
+      "log_level": "INFO"
+    },
+    "source": "C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\examples\\stress_15\\07.stl",
+    "source_sha256": "97af2aac6d22cbf76f012fc69e15b7d15c3bd04eb35f0837816aa323121e01a4",
+    "complete": false
+  },
+  "failure": {
+    "type": "PlanningError",
+    "code": "SEGMENT_TIME_LIMIT",
+    "error": "Slicing timed out because this segment took too long.",
+    "details": {
+      "point": [
+        -5.399999999999999,
+        -0.0008360349319949112,
+        5.3054547361894056
+      ],
+      "normal": [
+        -0.9999999999999998,
+        8.167358104564553e-16,
+        -9.169913695885294e-17
+      ],
+      "chunk": "chunk-002",
+      "layer": 5,
+      "work_limit": 96
+    },
+    "context": {
+      "evaluation": "pose_and_collision",
+      "chunk": "chunk-002",
+      "chunk_frame": [
+        [
+          0.0,
+          0.9061055055541026,
+          -0.42305178501519647,
+          -8.603217507276126
+        ],
+        [
+          -1.0,
+          0.0,
+          0.0,
+          -0.5467670655563643
+        ],
+        [
+          0.0,
+          0.42305178501519647,
+          0.9061055055541026,
+          16.146630680031624
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "shortcut_chunk": false,
+      "certified_shortcut_available": false,
+      "layer": 5,
+      "contour": 6,
+      "instruction": 14720,
+      "point": 4
+    },
+    "previous_event": {
+      "schema": 1,
+      "run_id": "20261211T065753-363eb65c",
+      "sequence": 2386,
+      "elapsed": 51.03200000000652,
+      "utc": "2026-12-11T06:58:45.964906+00:00",
+      "stage": "ik_collision_sector_rejected",
+      "message": "Skipped a provably colliding nominal IK family",
+      "level": "DEBUG",
+      "context": {
+        "evaluation": "pose_and_collision",
+        "chunk": "chunk-002",
+        "chunk_frame": [
+          [
+            0.0,
+            0.9061055055541026,
+            -0.42305178501519647,
+            -8.603217507276126
+          ],
+          [
+            -1.0,
+            0.0,
+            0.0,
+            -0.5467670655563643
+          ],
+          [
+            0.0,
+            0.42305178501519647,
+            0.9061055055541026,
+            16.146630680031624
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shortcut_chunk": false,
+        "certified_shortcut_available": false,
+        "layer": 5,
+        "contour": 6,
+        "instruction": 14720,
+        "point": 4
+      },
+      "data": {
+        "pair": [
+          "bed",
+          "arm"
+        ],
+        "normal_z_interval": [
+          -0.05233599110169066,
+          0.05233599110169048
+        ],
+        "normal_tolerance_deg": 3.0,
+        "sphere_radius_mm": 9.074999535247319,
+        "maximum_sphere_bottom_mm": -2.3288084656612806,
+        "minimum_sphere_top_mm": 12.939717938040086,
+        "scope": "all headings and allowed TCP errors; rigid attachment inscribed sphere"
+      }
+    },
+    "traceback": "Traceback (most recent call last):\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\audit.py\", line 511, in scope\n    yield\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\planner.py\", line 4113, in _run\n    printable = self._plan_path(chunk, path, mapped, material_area, path_index)\n                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\planner.py\", line 2678, in _plan_path\n    return plan_with_arrival_recovery(self, chunk, path, mapped, material_area, path_index)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\path_arrival.py\", line 125, in plan_with_arrival_recovery\n    return planner._plan_path_impl(chunk, path, mapped, material_area, path_index)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\performance.py\", line 187, in wrapped\n    try: return fn(*args, **kwargs)\n                ^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\planner.py\", line 3148, in _plan_path_impl\n    return self._execute_path_edges(chunk,path,mapped,points,normals,edges,lengths,ends,strategies,\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\planner.py\", line 3350, in _execute_path_edges\n    self.print_segment(points[i], normals[i], tangent, point_rotary, float(amounts[i-1]),\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\planner.py\", line 1205, in print_segment\n    return self._print_segment(point, normal, tangent, rotary, extrusion, depth, budget)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\planner.py\", line 2116, in _print_segment\n    return self._print_segment_with_budget(point, normal, tangent, rotary, extrusion, depth, budget)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\performance.py\", line 187, in wrapped\n    try: return fn(*args, **kwargs)\n                ^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\planner.py\", line 2252, in _print_segment_with_budget\n    options,group_mode=next(group_iterator)\n                       ^^^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\performance.py\", line 167, in generate\n    item=method(*arguments)\n         ^^^^^^^^^^^^^^^^^^\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\planner.py\", line 2050, in _deposition_candidate_groups\n    self.audit.checkpoint()\n  File \"C:\\Users\\elija\\Documents\\UF Engineering\\Five Axis Slicer\\sn_slicer\\audit.py\", line 295, in checkpoint\n    raise PlanningError(\"SEGMENT_TIME_LIMIT\", \"Slicing timed out because this segment took too long.\", **self._deadline_details)\nsn_slicer.audit.PlanningError: Slicing timed out because this segment took too long.\n",
+    "settings": {
+      "fast_slicing": true,
+      "layer_section_version": 3,
+      "instruction_shortcut_version": 9,
+      "allow_fatal_configurations": false,
+      "layer_height": 0.4,
+      "line_width": 0.45,
+      "walls": 2,
+      "hollow": false,
+      "hollow_thickness": null,
+      "infill": 1.0,
+      "solid_layers": 3,
+      "print_speed": 30.0,
+      "travel_speed": 100.0,
+      "segment_length": 2,
+      "chord_tolerance": 0.04,
+      "intent": "auto",
+      "intent_regions": [],
+      "smoothing": true,
+      "smoothing_length": 1.5,
+      "adaptive_gap_fill": true,
+      "gap_min_width_ratio": 0.5,
+      "parallel_slicing": true,
+      "geometry_preflight": false,
+      "interleave_siblings": true,
+      "schedule_version": 2,
+      "schedule_lookahead_layers": 2,
+      "schedule_pose_samples": 2,
+      "schedule_clearance_mm": 2.0,
+      "schedule_choice_seconds": 2.0,
+      "parallel_workers": 2,
+      "backend": "builtin",
+      "slicer_executable": "",
+      "slicer_profile": "",
+      "external_timeout": 300,
+      "field_enabled": true,
+      "prefer_geodesic_fields": false,
+      "field_smoothing": 20,
+      "field_multiplier": 2,
+      "field_initial_smoothing": 30,
+      "field_angle": 120,
+      "field_max_cells": 50000,
+      "field_meshing_time_limit": 120,
+      "field_search_time_limit": 900,
+      "field_max_steiner_points": 10000,
+      "max_overhang": 45,
+      "max_bridge_span": 5,
+      "support_spacing": 2,
+      "chunking": true,
+      "max_chunk_depth": 3,
+      "minimum_chunk_volume": 1,
+      "position_tolerance": 0.08,
+      "segment_position_tolerance_factor": 0.005,
+      "minimum_deposition_segment_mm": 0.005,
+      "minimum_deposition_tolerance_mm": 2.5e-05,
+      "orientation_tolerance": 3,
+      "quality_fallback": true,
+      "normal_degradation_limit_deg": 12.0,
+      "override_quality_limit": false,
+      "override_normal_deviation_deg": 60.0,
+      "ik_evaluations": 80,
+      "ik_seeds": 8,
+      "route_samples": 160,
+      "segment_work_limit": 96,
+      "segment_time_limit": 30,
+      "arrival_time_limit": 60,
+      "allow_planar_fallback": true,
+      "strict_cone_tip_clearance": false,
+      "collision_step_mm": 1.5,
+      "collision_step_deg": 3,
+      "retraction": 0.8,
+      "travel_lift": 3,
+      "gpu_mode": "auto",
+      "visual_enabled": true,
+      "record_replay": true,
+      "performance_profiling": true,
+      "background_logging": true,
+      "record_state": true,
+      "run_directory": "runs",
+      "output_directory": "sliced_models",
+      "fill_layout_version": 2,
+      "state_solver_iterations": true,
+      "visual_segment_limit": 50000,
+      "log_steps": true,
+      "text_log_detail": "summary",
+      "log_math": false,
+      "instruction_math": false,
+      "log_solver_iterations": false,
+      "log_level": "INFO"
+    },
+    "reason_tree": {
+      "code": "SEGMENT_TIME_LIMIT",
+      "message": "Slicing timed out because this segment took too long.",
+      "evidence": {
+        "point": [
+          -5.399999999999999,
+          -0.0008360349319949112,
+          5.3054547361894056
+        ],
+        "normal": [
+          -0.9999999999999998,
+          8.167358104564553e-16,
+          -9.169913695885294e-17
+        ],
+        "chunk": "chunk-002",
+        "layer": 5,
+        "work_limit": 96
+      }
+    },
+    "geometry_debug": {
+      "schema": 1,
+      "coordinate_frames": {
+        "point_part/start/end/normal_part/tangent_part": "model / part-space millimeters (directions unitless)",
+        "target_world/tcp_world/position_error_world/normal_world/tool_up_world": "world-space millimeters (directions unitless)",
+        "q": "machine joint units; not a 3D spatial vector",
+        "residual": "weighted, unitless least-squares residual vector",
+        "bed_part_to_world": "4x4 homogeneous transform; when recorded",
+        "jacobian": "residual derivatives with respect to joint coordinates"
+      },
+      "current_segment": {
+        "start": [
+          -5.399999999999999,
+          0.0009821468861869187,
+          5.409091099825771
+        ],
+        "end": [
+          -5.399999999999999,
+          -0.0008360349319949112,
+          5.3054547361894056
+        ],
+        "point": [
+          -5.399999999999999,
+          -0.0008360349319949112,
+          5.3054547361894056
+        ],
+        "normal": [
+          -0.9999999999999998,
+          8.167358104564553e-16,
+          -9.169913695885294e-17
+        ],
+        "tangent": [
+          0.0,
+          -0.017541160386140415,
+          -0.9998461420100133
+        ],
+        "depth": 0,
+        "remaining_work": 96,
+        "midpoint": null,
+        "context": {
+          "evaluation": "pose_and_collision",
+          "chunk": "chunk-002",
+          "chunk_frame": [
+            [
+              0.0,
+              0.9061055055541026,
+              -0.42305178501519647,
+              -8.603217507276126
+            ],
+            [
+              -1.0,
+              0.0,
+              0.0,
+              -0.5467670655563643
+            ],
+            [
+              0.0,
+              0.42305178501519647,
+              0.9061055055541026,
+              16.146630680031624
+            ],
+            [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ]
+          ],
+          "shortcut_chunk": false,
+          "certified_shortcut_available": false,
+          "layer": 5,
+          "contour": 6,
+          "instruction": 14720,
+          "point": 4
+        }
+      },
+      "recent_segments": [
+        {
+          "start": [
+            -5.399999999999999,
+            -0.3614366923407318,
+            6.07500019073486
+          ],
+          "end": [
+            -5.399999999999999,
+            -0.36143669234073167,
+            5.889850891165965
+          ],
+          "point": [
+            -5.399999999999999,
+            -0.36143669234073167,
+            5.889850891165965
+          ],
+          "normal": [
+            -1.0,
+            8.167358104564555e-16,
+            -9.169913695885297e-17
+          ],
+          "tangent": [
+            0.0,
+            5.996366322801219e-16,
+            -1.0
+          ],
+          "depth": 0,
+          "remaining_work": 96,
+          "midpoint": null,
+          "context": {
+            "evaluation": "toolpath",
+            "chunk": "chunk-002",
+            "chunk_frame": [
+              [
+                0.0,
+                0.9061055055541026,
+                -0.42305178501519647,
+                -8.603217507276126
+              ],
+              [
+                -1.0,
+                0.0,
+                0.0,
+                -0.5467670655563643
+              ],
+              [
+                0.0,
+                0.42305178501519647,
+                0.9061055055541026,
+                16.146630680031624
+              ],
+              [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            ],
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 5
+          }
+        },
+        {
+          "start": [
+            -5.399999999999999,
+            -0.36143669234073167,
+            5.889850891165965
+          ],
+          "end": [
+            -5.3999999999999995,
+            -0.36143669234073167,
+            4.234999999999998
+          ],
+          "point": [
+            -5.3999999999999995,
+            -0.36143669234073167,
+            4.234999999999998
+          ],
+          "normal": [
+            -1.0,
+            8.167358104564555e-16,
+            -9.169913695885297e-17
+          ],
+          "tangent": [
+            -5.3671205329825005e-16,
+            0.0,
+            -1.0
+          ],
+          "depth": 0,
+          "remaining_work": 96,
+          "midpoint": null,
+          "context": {
+            "evaluation": "toolpath",
+            "chunk": "chunk-002",
+            "chunk_frame": [
+              [
+                0.0,
+                0.9061055055541026,
+                -0.42305178501519647,
+                -8.603217507276126
+              ],
+              [
+                -1.0,
+                0.0,
+                0.0,
+                -0.5467670655563643
+              ],
+              [
+                0.0,
+                0.42305178501519647,
+                0.9061055055541026,
+                16.146630680031624
+              ],
+              [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            ],
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 5
+          }
+        },
+        {
+          "start": [
+            -5.3999999999999995,
+            -0.36143669234073167,
+            4.234999999999998
+          ],
+          "end": [
+            -5.399999999999999,
+            0.36143669234073217,
+            4.234999999999998
+          ],
+          "point": [
+            -5.399999999999999,
+            0.36143669234073217,
+            4.234999999999998
+          ],
+          "normal": [
+            -1.0,
+            8.167358104564555e-16,
+            -9.169913695885297e-17
+          ],
+          "tangent": [
+            1.2286777166259945e-15,
+            1.0,
+            0.0
+          ],
+          "depth": 0,
+          "remaining_work": 96,
+          "midpoint": null,
+          "context": {
+            "evaluation": "toolpath",
+            "chunk": "chunk-002",
+            "chunk_frame": [
+              [
+                0.0,
+                0.9061055055541026,
+                -0.42305178501519647,
+                -8.603217507276126
+              ],
+              [
+                -1.0,
+                0.0,
+                0.0,
+                -0.5467670655563643
+              ],
+              [
+                0.0,
+                0.42305178501519647,
+                0.9061055055541026,
+                16.146630680031624
+              ],
+              [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            ],
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 5
+          }
+        },
+        {
+          "start": [
+            -5.399999999999999,
+            0.36143669234073217,
+            4.234999999999998
+          ],
+          "end": [
+            -5.399999999999999,
+            0.36143669234073217,
+            4.515651756676403
+          ],
+          "point": [
+            -5.399999999999999,
+            0.36143669234073217,
+            4.515651756676403
+          ],
+          "normal": [
+            -1.0,
+            8.167358104564555e-16,
+            -9.169913695885297e-17
+          ],
+          "tangent": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "depth": 0,
+          "remaining_work": 96,
+          "midpoint": null,
+          "context": {
+            "evaluation": "toolpath",
+            "chunk": "chunk-002",
+            "chunk_frame": [
+              [
+                0.0,
+                0.9061055055541026,
+                -0.42305178501519647,
+                -8.603217507276126
+              ],
+              [
+                -1.0,
+                0.0,
+                0.0,
+                -0.5467670655563643
+              ],
+              [
+                0.0,
+                0.42305178501519647,
+                0.9061055055541026,
+                16.146630680031624
+              ],
+              [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            ],
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 5
+          }
+        },
+        {
+          "start": [
+            -5.399999999999999,
+            0.36143669234073217,
+            4.515651756676403
+          ],
+          "end": [
+            -5.399999999999999,
+            0.3614366923407324,
+            4.622668021590377
+          ],
+          "point": [
+            -5.399999999999999,
+            0.3614366923407324,
+            4.622668021590377
+          ],
+          "normal": [
+            -1.0,
+            8.167358104564555e-16,
+            -9.169913695885297e-17
+          ],
+          "tangent": [
+            0.0,
+            2.074867825965759e-15,
+            1.0
+          ],
+          "depth": 0,
+          "remaining_work": 96,
+          "midpoint": null,
+          "context": {
+            "evaluation": "toolpath",
+            "chunk": "chunk-002",
+            "chunk_frame": [
+              [
+                0.0,
+                0.9061055055541026,
+                -0.42305178501519647,
+                -8.603217507276126
+              ],
+              [
+                -1.0,
+                0.0,
+                0.0,
+                -0.5467670655563643
+              ],
+              [
+                0.0,
+                0.42305178501519647,
+                0.9061055055541026,
+                16.146630680031624
+              ],
+              [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            ],
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 5
+          }
+        },
+        {
+          "start": [
+            -5.399999999999999,
+            0.3614366923407324,
+            4.622668021590377
+          ],
+          "end": [
+            -5.399999999999999,
+            0.36143669234073217,
+            6.07500019073486
+          ],
+          "point": [
+            -5.399999999999999,
+            0.36143669234073217,
+            6.07500019073486
+          ],
+          "normal": [
+            -1.0,
+            8.167358104564555e-16,
+            -9.169913695885297e-17
+          ],
+          "tangent": [
+            0.0,
+            -1.5288830588654507e-16,
+            1.0
+          ],
+          "depth": 0,
+          "remaining_work": 96,
+          "midpoint": null,
+          "context": {
+            "evaluation": "toolpath",
+            "chunk": "chunk-002",
+            "chunk_frame": [
+              [
+                0.0,
+                0.9061055055541026,
+                -0.42305178501519647,
+                -8.603217507276126
+              ],
+              [
+                -1.0,
+                0.0,
+                0.0,
+                -0.5467670655563643
+              ],
+              [
+                0.0,
+                0.42305178501519647,
+                0.9061055055541026,
+                16.146630680031624
+              ],
+              [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            ],
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 5
+          }
+        },
+        {
+          "start": [
+            -5.399999999999999,
+            0.36143669234073217,
+            6.07500019073486
+          ],
+          "end": [
+            -5.399999999999999,
+            0.10916883824013068,
+            6.07500019073486
+          ],
+          "point": [
+            -5.399999999999999,
+            0.10916883824013068,
+            6.07500019073486
+          ],
+          "normal": [
+            -1.0,
+            8.167358104564555e-16,
+            -9.169913695885297e-17
+          ],
+          "tangent": [
+            0.0,
+            -1.0,
+            0.0
+          ],
+          "depth": 0,
+          "remaining_work": 96,
+          "midpoint": null,
+          "context": {
+            "evaluation": "toolpath",
+            "chunk": "chunk-002",
+            "chunk_frame": [
+              [
+                0.0,
+                0.9061055055541026,
+                -0.42305178501519647,
+                -8.603217507276126
+              ],
+              [
+                -1.0,
+                0.0,
+                0.0,
+                -0.5467670655563643
+              ],
+              [
+                0.0,
+                0.42305178501519647,
+                0.9061055055541026,
+                16.146630680031624
+              ],
+              [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            ],
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 5
+          }
+        },
+        {
+          "start": [
+            -5.399999999999999,
+            0.10916883824013068,
+            6.07500019073486
+          ],
+          "end": [
+            -5.399999999999999,
+            -0.3614366923407318,
+            6.07500019073486
+          ],
+          "point": [
+            -5.399999999999999,
+            -0.3614366923407318,
+            6.07500019073486
+          ],
+          "normal": [
+            -1.0,
+            8.167358104564555e-16,
+            -9.169913695885297e-17
+          ],
+          "tangent": [
+            0.0,
+            -1.0,
+            0.0
+          ],
+          "depth": 0,
+          "remaining_work": 96,
+          "midpoint": null,
+          "context": {
+            "evaluation": "toolpath",
+            "chunk": "chunk-002",
+            "chunk_frame": [
+              [
+                0.0,
+                0.9061055055541026,
+                -0.42305178501519647,
+                -8.603217507276126
+              ],
+              [
+                -1.0,
+                0.0,
+                0.0,
+                -0.5467670655563643
+              ],
+              [
+                0.0,
+                0.42305178501519647,
+                0.9061055055541026,
+                16.146630680031624
+              ],
+              [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            ],
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 5
+          }
+        },
+        {
+          "start": [
+            -5.399999999999999,
+            0.006436692340732408,
+            5.720000190734861
+          ],
+          "end": [
+            -5.399999999999999,
+            0.0046185105225505785,
+            5.616363827098498
+          ],
+          "point": [
+            -5.399999999999999,
+            0.0046185105225505785,
+            5.616363827098498
+          ],
+          "normal": [
+            -0.9999999999999998,
+            8.167358104564553e-16,
+            -9.169913695885294e-17
+          ],
+          "tangent": [
+            0.0,
+            -0.017541160386140717,
+            -0.9998461420100134
+          ],
+          "depth": 0,
+          "remaining_work": 96,
+          "midpoint": null,
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "chunk_frame": [
+              [
+                0.0,
+                0.9061055055541026,
+                -0.42305178501519647,
+                -8.603217507276126
+              ],
+              [
+                -1.0,
+                0.0,
+                0.0,
+                -0.5467670655563643
+              ],
+              [
+                0.0,
+                0.42305178501519647,
+                0.9061055055541026,
+                16.146630680031624
+              ],
+              [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            ],
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14717,
+            "point": 1
+          }
+        },
+        {
+          "start": [
+            -5.399999999999999,
+            0.0046185105225505785,
+            5.616363827098498
+          ],
+          "end": [
+            -5.3999999999999995,
+            0.0028003287043687486,
+            5.512727463462134
+          ],
+          "point": [
+            -5.3999999999999995,
+            0.0028003287043687486,
+            5.512727463462134
+          ],
+          "normal": [
+            -0.9999999999999998,
+            8.167358104564553e-16,
+            -9.169913695885294e-17
+          ],
+          "tangent": [
+            -8.56882406130784e-15,
+            -0.017541160386140717,
+            -0.9998461420100134
+          ],
+          "depth": 0,
+          "remaining_work": 96,
+          "midpoint": null,
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "chunk_frame": [
+              [
+                0.0,
+                0.9061055055541026,
+                -0.42305178501519647,
+                -8.603217507276126
+              ],
+              [
+                -1.0,
+                0.0,
+                0.0,
+                -0.5467670655563643
+              ],
+              [
+                0.0,
+                0.42305178501519647,
+                0.9061055055541026,
+                16.146630680031624
+              ],
+              [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            ],
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14718,
+            "point": 2
+          }
+        },
+        {
+          "start": [
+            -5.3999999999999995,
+            0.0028003287043687486,
+            5.512727463462134
+          ],
+          "end": [
+            -5.399999999999999,
+            0.0009821468861869187,
+            5.409091099825771
+          ],
+          "point": [
+            -5.399999999999999,
+            0.0009821468861869187,
+            5.409091099825771
+          ],
+          "normal": [
+            -0.9999999999999998,
+            8.167358104564553e-16,
+            -9.169913695885294e-17
+          ],
+          "tangent": [
+            8.56882406130784e-15,
+            -0.017541160386140717,
+            -0.9998461420100134
+          ],
+          "depth": 0,
+          "remaining_work": 96,
+          "midpoint": null,
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "chunk_frame": [
+              [
+                0.0,
+                0.9061055055541026,
+                -0.42305178501519647,
+                -8.603217507276126
+              ],
+              [
+                -1.0,
+                0.0,
+                0.0,
+                -0.5467670655563643
+              ],
+              [
+                0.0,
+                0.42305178501519647,
+                0.9061055055541026,
+                16.146630680031624
+              ],
+              [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            ],
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14719,
+            "point": 3
+          }
+        },
+        {
+          "start": [
+            -5.399999999999999,
+            0.0009821468861869187,
+            5.409091099825771
+          ],
+          "end": [
+            -5.399999999999999,
+            -0.0008360349319949112,
+            5.3054547361894056
+          ],
+          "point": [
+            -5.399999999999999,
+            -0.0008360349319949112,
+            5.3054547361894056
+          ],
+          "normal": [
+            -0.9999999999999998,
+            8.167358104564553e-16,
+            -9.169913695885294e-17
+          ],
+          "tangent": [
+            0.0,
+            -0.017541160386140415,
+            -0.9998461420100133
+          ],
+          "depth": 0,
+          "remaining_work": 96,
+          "midpoint": null,
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "chunk_frame": [
+              [
+                0.0,
+                0.9061055055541026,
+                -0.42305178501519647,
+                -8.603217507276126
+              ],
+              [
+                -1.0,
+                0.0,
+                0.0,
+                -0.5467670655563643
+              ],
+              [
+                0.0,
+                0.42305178501519647,
+                0.9061055055541026,
+                16.146630680031624
+              ],
+              [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            ],
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14720,
+            "point": 4
+          }
+        }
+      ],
+      "recent_planning_events": [
+        {
+          "sequence": 2339,
+          "elapsed": 50.76600000000326,
+          "stage": "collision_sample",
+          "level": "DEBUG",
+          "message": "Swept-pose evaluation",
+          "context": {
+            "evaluation": "toolpath",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6
+          },
+          "data": {
+            "pair": null
+          }
+        },
+        {
+          "sequence": 2340,
+          "elapsed": 50.76600000000326,
+          "stage": "collision_sample",
+          "level": "DEBUG",
+          "message": "Swept-pose evaluation",
+          "context": {
+            "evaluation": "toolpath",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6
+          },
+          "data": {
+            "pair": null
+          }
+        },
+        {
+          "sequence": 2341,
+          "elapsed": 50.76600000000326,
+          "stage": "collision",
+          "level": "DEBUG",
+          "message": "Motion passed sampled collision checks",
+          "context": {
+            "evaluation": "toolpath",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6
+          },
+          "data": {}
+        },
+        {
+          "sequence": 2342,
+          "elapsed": 50.76600000000326,
+          "stage": "instruction",
+          "level": "INFO",
+          "message": "retract \u00b7 transition \u00b7 chunk-002",
+          "context": {
+            "evaluation": "toolpath",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6
+          },
+          "data": {
+            "index": 14714
+          }
+        },
+        {
+          "sequence": 2343,
+          "elapsed": 50.76600000000326,
+          "stage": "instruction",
+          "level": "INFO",
+          "message": "transform \u00b7 transition \u00b7 chunk-002",
+          "context": {
+            "evaluation": "toolpath",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6
+          },
+          "data": {
+            "index": 14715
+          }
+        },
+        {
+          "sequence": 2344,
+          "elapsed": 50.76600000000326,
+          "stage": "instruction",
+          "level": "INFO",
+          "message": "unretract \u00b7 transition \u00b7 chunk-002",
+          "context": {
+            "evaluation": "toolpath",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6
+          },
+          "data": {
+            "index": 14716
+          }
+        },
+        {
+          "sequence": 2345,
+          "elapsed": 50.76600000000326,
+          "stage": "resume_path_state",
+          "level": "DEBUG",
+          "message": "Saved prepared source-edge continuation",
+          "context": {
+            "evaluation": "toolpath",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6
+          },
+          "data": {}
+        },
+        {
+          "sequence": 2346,
+          "elapsed": 50.76600000000326,
+          "stage": "resume_edge_checkpoint",
+          "level": "DEBUG",
+          "message": "Completed source-edge boundary",
+          "context": {
+            "evaluation": "toolpath",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6
+          },
+          "data": {}
+        },
+        {
+          "sequence": 2347,
+          "elapsed": 50.76600000000326,
+          "stage": "evaluation",
+          "level": "DEBUG",
+          "message": "Beginning pose_and_collision",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14717,
+            "point": 1
+          },
+          "data": {}
+        },
+        {
+          "sequence": 2348,
+          "elapsed": 50.78200000000652,
+          "stage": "segment_begin",
+          "level": "DEBUG",
+          "message": "Planning source segment",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14717,
+            "point": 1
+          },
+          "data": {
+            "point": [
+              -5.399999999999999,
+              0.0046185105225505785,
+              5.616363827098498
+            ],
+            "normal": [
+              -0.9999999999999998,
+              8.167358104564553e-16,
+              -9.169913695885294e-17
+            ],
+            "tangent": [
+              0.0,
+              -0.017541160386140717,
+              -0.9998461420100134
+            ],
+            "work_limit": 96,
+            "time_limit": 30
+          }
+        },
+        {
+          "sequence": 2349,
+          "elapsed": 50.78200000000652,
+          "stage": "ik_collision_sector_rejected",
+          "level": "DEBUG",
+          "message": "Skipped a provably colliding nominal IK family",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14717,
+            "point": 1
+          },
+          "data": {
+            "pair": [
+              "bed",
+              "arm"
+            ]
+          }
+        },
+        {
+          "sequence": 2350,
+          "elapsed": 50.78200000000652,
+          "stage": "ik_collision_sector_rejected",
+          "level": "DEBUG",
+          "message": "Skipped a provably colliding nominal IK family",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14717,
+            "point": 1
+          },
+          "data": {
+            "pair": [
+              "bed",
+              "arm"
+            ]
+          }
+        },
+        {
+          "sequence": 2351,
+          "elapsed": 50.844000000011874,
+          "stage": "local_collision_recovery",
+          "level": "INFO",
+          "message": "Trying TCP-projected nearby joint postures",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14717,
+            "point": 1
+          },
+          "data": {
+            "point": [
+              -5.399999999999999,
+              0.0046185105225505785,
+              5.616363827098498
+            ]
+          }
+        },
+        {
+          "sequence": 2352,
+          "elapsed": 50.844000000011874,
+          "stage": "interpolation",
+          "level": "DEBUG",
+          "message": "Checked joint interpolation against part-space segment",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14717,
+            "point": 1
+          },
+          "data": {
+            "depth": 0,
+            "remaining_work": 95
+          }
+        },
+        {
+          "sequence": 2353,
+          "elapsed": 50.844000000011874,
+          "stage": "interpolation",
+          "level": "DEBUG",
+          "message": "Checked joint interpolation against part-space segment",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14717,
+            "point": 1
+          },
+          "data": {
+            "depth": 0,
+            "remaining_work": 95
+          }
+        },
+        {
+          "sequence": 2354,
+          "elapsed": 50.844000000011874,
+          "stage": "collision_sample",
+          "level": "DEBUG",
+          "message": "Swept-pose evaluation",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14717,
+            "point": 1
+          },
+          "data": {
+            "pair": null
+          }
+        },
+        {
+          "sequence": 2355,
+          "elapsed": 50.844000000011874,
+          "stage": "collision_sample",
+          "level": "DEBUG",
+          "message": "Swept-pose evaluation",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14717,
+            "point": 1
+          },
+          "data": {
+            "pair": null
+          }
+        },
+        {
+          "sequence": 2356,
+          "elapsed": 50.844000000011874,
+          "stage": "collision",
+          "level": "DEBUG",
+          "message": "Motion passed sampled collision checks",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14717,
+            "point": 1
+          },
+          "data": {}
+        },
+        {
+          "sequence": 2357,
+          "elapsed": 50.844000000011874,
+          "stage": "instruction",
+          "level": "INFO",
+          "message": "extrude \u00b7 quality_fallback \u00b7 chunk-002",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14717,
+            "point": 1
+          },
+          "data": {
+            "index": 14717
+          }
+        },
+        {
+          "sequence": 2358,
+          "elapsed": 50.844000000011874,
+          "stage": "resume_edge_checkpoint",
+          "level": "DEBUG",
+          "message": "Completed source-edge boundary",
+          "context": {
+            "evaluation": "toolpath",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6
+          },
+          "data": {}
+        },
+        {
+          "sequence": 2359,
+          "elapsed": 50.844000000011874,
+          "stage": "evaluation",
+          "level": "DEBUG",
+          "message": "Beginning pose_and_collision",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14718,
+            "point": 2
+          },
+          "data": {}
+        },
+        {
+          "sequence": 2360,
+          "elapsed": 50.844000000011874,
+          "stage": "segment_begin",
+          "level": "DEBUG",
+          "message": "Planning source segment",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14718,
+            "point": 2
+          },
+          "data": {
+            "point": [
+              -5.3999999999999995,
+              0.0028003287043687486,
+              5.512727463462134
+            ],
+            "normal": [
+              -0.9999999999999998,
+              8.167358104564553e-16,
+              -9.169913695885294e-17
+            ],
+            "tangent": [
+              -8.56882406130784e-15,
+              -0.017541160386140717,
+              -0.9998461420100134
+            ],
+            "work_limit": 96,
+            "time_limit": 30
+          }
+        },
+        {
+          "sequence": 2361,
+          "elapsed": 50.844000000011874,
+          "stage": "ik_collision_sector_rejected",
+          "level": "DEBUG",
+          "message": "Skipped a provably colliding nominal IK family",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14718,
+            "point": 2
+          },
+          "data": {
+            "pair": [
+              "bed",
+              "arm"
+            ]
+          }
+        },
+        {
+          "sequence": 2362,
+          "elapsed": 50.844000000011874,
+          "stage": "ik_collision_sector_rejected",
+          "level": "DEBUG",
+          "message": "Skipped a provably colliding nominal IK family",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14718,
+            "point": 2
+          },
+          "data": {
+            "pair": [
+              "bed",
+              "arm"
+            ]
+          }
+        },
+        {
+          "sequence": 2363,
+          "elapsed": 50.937999999994645,
+          "stage": "local_collision_recovery",
+          "level": "INFO",
+          "message": "Trying TCP-projected nearby joint postures",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14718,
+            "point": 2
+          },
+          "data": {
+            "point": [
+              -5.3999999999999995,
+              0.0028003287043687486,
+              5.512727463462134
+            ]
+          }
+        },
+        {
+          "sequence": 2364,
+          "elapsed": 50.937999999994645,
+          "stage": "interpolation",
+          "level": "DEBUG",
+          "message": "Checked joint interpolation against part-space segment",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14718,
+            "point": 2
+          },
+          "data": {
+            "depth": 0,
+            "remaining_work": 95
+          }
+        },
+        {
+          "sequence": 2365,
+          "elapsed": 50.937999999994645,
+          "stage": "interpolation",
+          "level": "DEBUG",
+          "message": "Checked joint interpolation against part-space segment",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14718,
+            "point": 2
+          },
+          "data": {
+            "depth": 0,
+            "remaining_work": 95
+          }
+        },
+        {
+          "sequence": 2366,
+          "elapsed": 50.953000000008615,
+          "stage": "collision_sample",
+          "level": "DEBUG",
+          "message": "Swept-pose evaluation",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14718,
+            "point": 2
+          },
+          "data": {
+            "pair": null
+          }
+        },
+        {
+          "sequence": 2367,
+          "elapsed": 50.953000000008615,
+          "stage": "collision_sample",
+          "level": "DEBUG",
+          "message": "Swept-pose evaluation",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14718,
+            "point": 2
+          },
+          "data": {
+            "pair": null
+          }
+        },
+        {
+          "sequence": 2368,
+          "elapsed": 50.953000000008615,
+          "stage": "collision",
+          "level": "DEBUG",
+          "message": "Motion passed sampled collision checks",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14718,
+            "point": 2
+          },
+          "data": {}
+        },
+        {
+          "sequence": 2369,
+          "elapsed": 50.953000000008615,
+          "stage": "instruction",
+          "level": "INFO",
+          "message": "extrude \u00b7 quality_fallback \u00b7 chunk-002",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14718,
+            "point": 2
+          },
+          "data": {
+            "index": 14718
+          }
+        },
+        {
+          "sequence": 2370,
+          "elapsed": 50.953000000008615,
+          "stage": "resume_edge_checkpoint",
+          "level": "DEBUG",
+          "message": "Completed source-edge boundary",
+          "context": {
+            "evaluation": "toolpath",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6
+          },
+          "data": {}
+        },
+        {
+          "sequence": 2371,
+          "elapsed": 50.953000000008615,
+          "stage": "evaluation",
+          "level": "DEBUG",
+          "message": "Beginning pose_and_collision",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14719,
+            "point": 3
+          },
+          "data": {}
+        },
+        {
+          "sequence": 2372,
+          "elapsed": 50.953000000008615,
+          "stage": "segment_begin",
+          "level": "DEBUG",
+          "message": "Planning source segment",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14719,
+            "point": 3
+          },
+          "data": {
+            "point": [
+              -5.399999999999999,
+              0.0009821468861869187,
+              5.409091099825771
+            ],
+            "normal": [
+              -0.9999999999999998,
+              8.167358104564553e-16,
+              -9.169913695885294e-17
+            ],
+            "tangent": [
+              8.56882406130784e-15,
+              -0.017541160386140717,
+              -0.9998461420100134
+            ],
+            "work_limit": 96,
+            "time_limit": 30
+          }
+        },
+        {
+          "sequence": 2373,
+          "elapsed": 50.953000000008615,
+          "stage": "ik_collision_sector_rejected",
+          "level": "DEBUG",
+          "message": "Skipped a provably colliding nominal IK family",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14719,
+            "point": 3
+          },
+          "data": {
+            "pair": [
+              "bed",
+              "arm"
+            ]
+          }
+        },
+        {
+          "sequence": 2374,
+          "elapsed": 50.953000000008615,
+          "stage": "ik_collision_sector_rejected",
+          "level": "DEBUG",
+          "message": "Skipped a provably colliding nominal IK family",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14719,
+            "point": 3
+          },
+          "data": {
+            "pair": [
+              "bed",
+              "arm"
+            ]
+          }
+        },
+        {
+          "sequence": 2375,
+          "elapsed": 51.01600000000326,
+          "stage": "local_collision_recovery",
+          "level": "INFO",
+          "message": "Trying TCP-projected nearby joint postures",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14719,
+            "point": 3
+          },
+          "data": {
+            "point": [
+              -5.399999999999999,
+              0.0009821468861869187,
+              5.409091099825771
+            ]
+          }
+        },
+        {
+          "sequence": 2376,
+          "elapsed": 51.01600000000326,
+          "stage": "interpolation",
+          "level": "DEBUG",
+          "message": "Checked joint interpolation against part-space segment",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14719,
+            "point": 3
+          },
+          "data": {
+            "depth": 0,
+            "remaining_work": 95
+          }
+        },
+        {
+          "sequence": 2377,
+          "elapsed": 51.01600000000326,
+          "stage": "interpolation",
+          "level": "DEBUG",
+          "message": "Checked joint interpolation against part-space segment",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14719,
+            "point": 3
+          },
+          "data": {
+            "depth": 0,
+            "remaining_work": 95
+          }
+        },
+        {
+          "sequence": 2378,
+          "elapsed": 51.03200000000652,
+          "stage": "collision_sample",
+          "level": "DEBUG",
+          "message": "Swept-pose evaluation",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14719,
+            "point": 3
+          },
+          "data": {
+            "pair": null
+          }
+        },
+        {
+          "sequence": 2379,
+          "elapsed": 51.03200000000652,
+          "stage": "collision_sample",
+          "level": "DEBUG",
+          "message": "Swept-pose evaluation",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14719,
+            "point": 3
+          },
+          "data": {
+            "pair": null
+          }
+        },
+        {
+          "sequence": 2380,
+          "elapsed": 51.03200000000652,
+          "stage": "collision",
+          "level": "DEBUG",
+          "message": "Motion passed sampled collision checks",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14719,
+            "point": 3
+          },
+          "data": {}
+        },
+        {
+          "sequence": 2381,
+          "elapsed": 51.03200000000652,
+          "stage": "instruction",
+          "level": "INFO",
+          "message": "extrude \u00b7 quality_fallback \u00b7 chunk-002",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14719,
+            "point": 3
+          },
+          "data": {
+            "index": 14719
+          }
+        },
+        {
+          "sequence": 2382,
+          "elapsed": 51.03200000000652,
+          "stage": "resume_edge_checkpoint",
+          "level": "DEBUG",
+          "message": "Completed source-edge boundary",
+          "context": {
+            "evaluation": "toolpath",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6
+          },
+          "data": {}
+        },
+        {
+          "sequence": 2383,
+          "elapsed": 51.03200000000652,
+          "stage": "evaluation",
+          "level": "DEBUG",
+          "message": "Beginning pose_and_collision",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14720,
+            "point": 4
+          },
+          "data": {}
+        },
+        {
+          "sequence": 2384,
+          "elapsed": 51.03200000000652,
+          "stage": "segment_begin",
+          "level": "DEBUG",
+          "message": "Planning source segment",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14720,
+            "point": 4
+          },
+          "data": {
+            "point": [
+              -5.399999999999999,
+              -0.0008360349319949112,
+              5.3054547361894056
+            ],
+            "normal": [
+              -0.9999999999999998,
+              8.167358104564553e-16,
+              -9.169913695885294e-17
+            ],
+            "tangent": [
+              0.0,
+              -0.017541160386140415,
+              -0.9998461420100133
+            ],
+            "work_limit": 96,
+            "time_limit": 30
+          }
+        },
+        {
+          "sequence": 2385,
+          "elapsed": 51.03200000000652,
+          "stage": "ik_collision_sector_rejected",
+          "level": "DEBUG",
+          "message": "Skipped a provably colliding nominal IK family",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14720,
+            "point": 4
+          },
+          "data": {
+            "pair": [
+              "bed",
+              "arm"
+            ]
+          }
+        },
+        {
+          "sequence": 2386,
+          "elapsed": 51.03200000000652,
+          "stage": "ik_collision_sector_rejected",
+          "level": "DEBUG",
+          "message": "Skipped a provably colliding nominal IK family",
+          "context": {
+            "evaluation": "pose_and_collision",
+            "chunk": "chunk-002",
+            "shortcut_chunk": false,
+            "certified_shortcut_available": false,
+            "layer": 5,
+            "contour": 6,
+            "instruction": 14720,
+            "point": 4
+          },
+          "data": {
+            "pair": [
+              "bed",
+              "arm"
+            ]
+          }
+        }
+      ],
+      "recent_solver_evaluations": [],
+      "finite_difference_jacobian": null,
+      "last_completed_solver_result": null,
+      "equations": {
+        "target_world": "T_bed(q) @ [point_part, 1] (or point directly for world-space solve)",
+        "position_error_world": "TCP(q) - target_world [millimeters]",
+        "weighted_position_residual": "10 * (TCP(q) - target_world)",
+        "weighted_normal_residual": "10 * (tool_up_world(q) - normal_world)",
+        "weighted_tangent_residual": "4 * (tangent_world - tool_tangent_world(q)) when rotary=True",
+        "weighted_joint_regularizer": "1e-5 * (q-current_q)/(joint_max-joint_min)",
+        "scipy_half_squared_cost": "0.5 * sum(weighted_residual_i**2)",
+        "finite_difference_jacobian": "J_ij estimated from recorded pairs differing only in q_j: (r_i(q+h e_j)-r_i(q))/h. Unobserved columns are not assumed."
+      },
+      "limitations": "Observed finite differences are NOT the solver internal Jacobian. Joint/pose history prior to these samples may require session.snlog. No unrecorded values are invented."
+    }
+  },
+  "meta": {
+    "layer": 5,
+    "role": "wall",
+    "height": -5.428824459869409,
+    "thickness": 0.4,
+    "front": null,
+    "annular_axis": null,
+    "arrays": [
+      "source",
+      "points",
+      "normals",
+      "scales",
+      "mapped_source",
+      "widths"
+    ]
+  },
+  "state": {
+    "id": "9c0ae8b7c3fe44c2b7581d08e30673c0",
+    "role": "wall",
+    "layer": 5,
+    "widths": [
+      0.25999999997399953,
+      0.26363636360999987,
+      0.2672727272459999,
+      0.27090909088199994,
+      0.26756495115435347,
+      0.2639285875183535,
+      0.2602922238823535,
+      0.2566558602463535,
+      0.25301949661035356,
+      0.2493831329743535,
+      0.2400003814457278
+    ],
+    "extrusion": null,
+    "source_points": [
+      [
+        -1.6525200910851783,
+        -0.006436692340733158,
+        -5.428824459869409
+      ],
+      [
+        -1.5488837274488145,
+        -0.00461851052255134,
+        -5.428824459869409
+      ],
+      [
+        -1.445247363812451,
+        -0.002800328704369523,
+        -5.428824459869409
+      ],
+      [
+        -1.3416110001760875,
+        -0.0009821468861877063,
+        -5.428824459869409
+      ],
+      [
+        -1.2379746365397237,
+        0.0008360349319941115,
+        -5.428824459869409
+      ],
+      [
+        -1.13433827290336,
+        0.0026542167501759292,
+        -5.428824459869409
+      ],
+      [
+        -1.0307019092669965,
+        0.004472398568357745,
+        -5.428824459869409
+      ],
+      [
+        -0.9270655456306327,
+        0.006290580386539563,
+        -5.428824459869409
+      ],
+      [
+        -0.8234291819942691,
+        0.00810876220472138,
+        -5.428824459869409
+      ],
+      [
+        -0.7197928183579054,
+        0.0099269440229032,
+        -5.428824459869409
+      ],
+      [
+        -0.6161564547215417,
+        0.011745125841085016,
+        -5.428824459869409
+      ],
+      [
+        -0.5125200910851782,
+        0.013563307659266832,
+        -5.428824459869409
+      ]
+    ],
+    "thickness_scales": null,
+    "points": [
+      [
+        -5.399999999999999,
+        0.006436692340732408,
+        5.720000190734861
+      ],
+      [
+        -5.399999999999999,
+        0.0046185105225505785,
+        5.616363827098498
+      ],
+      [
+        -5.3999999999999995,
+        0.0028003287043687486,
+        5.512727463462134
+      ],
+      [
+        -5.399999999999999,
+        0.0009821468861869187,
+        5.409091099825771
+      ],
+      [
+        -5.399999999999999,
+        -0.0008360349319949112,
+        5.3054547361894056
+      ],
+      [
+        -5.399999999999999,
+        -0.002654216750176741,
+        5.201818372553044
+      ],
+      [
+        -5.399999999999999,
+        -0.00447239856835846,
+        5.09818200891668
+      ],
+      [
+        -5.399999999999999,
+        -0.00629058038654029,
+        4.994545645280317
+      ],
+      [
+        -5.399999999999999,
+        -0.00810876220472212,
+        4.8909092816439514
+      ],
+      [
+        -5.399999999999999,
+        -0.00992694402290395,
+        4.787272918007588
+      ],
+      [
+        -5.399999999999999,
+        -0.01174512584108578,
+        4.683636554371224
+      ],
+      [
+        -5.399999999999999,
+        -0.01356330765926761,
+        4.580000190734861
+      ]
+    ],
+    "normals": [
+      [
+        -0.9999999999999998,
+        8.167358104564553e-16,
+        -9.169913695885294e-17
+      ],
+      [
+        -0.9999999999999998,
+        8.167358104564553e-16,
+        -9.169913695885294e-17
+      ],
+      [
+        -0.9999999999999998,
+        8.167358104564553e-16,
+        -9.169913695885294e-17
+      ],
+      [
+        -0.9999999999999998,
+        8.167358104564553e-16,
+        -9.169913695885294e-17
+      ],
+      [
+        -0.9999999999999998,
+        8.167358104564553e-16,
+        -9.169913695885294e-17
+      ],
+      [
+        -0.9999999999999998,
+        8.167358104564553e-16,
+        -9.169913695885294e-17
+      ],
+      [
+        -0.9999999999999998,
+        8.167358104564553e-16,
+        -9.169913695885294e-17
+      ],
+      [
+        -0.9999999999999998,
+        8.167358104564553e-16,
+        -9.169913695885294e-17
+      ],
+      [
+        -0.9999999999999998,
+        8.167358104564553e-16,
+        -9.169913695885294e-17
+      ],
+      [
+        -0.9999999999999998,
+        8.167358104564553e-16,
+        -9.169913695885294e-17
+      ],
+      [
+        -0.9999999999999998,
+        8.167358104564553e-16,
+        -9.169913695885294e-17
+      ],
+      [
+        -0.9999999999999998,
+        8.167358104564553e-16,
+        -9.169913695885294e-17
+      ]
+    ],
+    "edges": [
+      [
+        0.0,
+        -0.0018181818181818299,
+        -0.10363636363636353
+      ],
+      [
+        -8.881784197001252e-16,
+        -0.0018181818181818299,
+        -0.10363636363636353
+      ],
+      [
+        8.881784197001252e-16,
+        -0.0018181818181818299,
+        -0.10363636363636353
+      ],
+      [
+        0.0,
+        -0.0018181818181818299,
+        -0.1036363636363653
+      ],
+      [
+        0.0,
+        -0.0018181818181818299,
+        -0.10363636363636175
+      ],
+      [
+        0.0,
+        -0.0018181818181817189,
+        -0.10363636363636353
+      ],
+      [
+        0.0,
+        -0.0018181818181818299,
+        -0.10363636363636353
+      ],
+      [
+        0.0,
+        -0.0018181818181818299,
+        -0.1036363636363653
+      ],
+      [
+        0.0,
+        -0.0018181818181818299,
+        -0.10363636363636353
+      ],
+      [
+        0.0,
+        -0.0018181818181818299,
+        -0.10363636363636353
+      ],
+      [
+        0.0,
+        -0.0018181818181818299,
+        -0.10363636363636353
+      ]
+    ],
+    "lengths": [
+      0.10365231137264878,
+      0.10365231137264878,
+      0.10365231137264878,
+      0.10365231137265057,
+      0.10365231137264702,
+      0.10365231137264878,
+      0.10365231137264878,
+      0.10365231137265057,
+      0.10365231137264878,
+      0.10365231137264878,
+      0.10365231137264878
+    ],
+    "ends": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11
+    ],
+    "strategies": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ],
+    "physical_heights": 0.4,
+    "thickness": 0.4,
+    "amounts": [
+      0.004481736835880743,
+      0.004544418469949002,
+      0.004607100104017265,
+      0.0046697817380855385,
+      0.004612137298842366,
+      0.004549455664774094,
+      0.004486774030705846,
+      0.004424092396637578,
+      0.004361410762569315,
+      0.004298729128501061,
+      0.0041369944240704165
+    ],
+    "base_amounts": [
+      0.004481736835880743,
+      0.004544418469949002,
+      0.004607100104017265,
+      0.0046697817380855385,
+      0.004612137298842366,
+      0.004549455664774094,
+      0.004486774030705846,
+      0.004424092396637578,
+      0.004361410762569315,
+      0.004298729128501061,
+      0.0041369944240704165
+    ],
+    "source_lengths": [
+      0.10365231137264902,
+      0.10365231137264878,
+      0.10365231137264878,
+      0.10365231137264902,
+      0.10365231137264902,
+      0.10365231137264878,
+      0.10365231137264902,
+      0.10365231137264891,
+      0.10365231137264891,
+      0.10365231137264902,
+      0.10365231137264878
+    ],
+    "scales": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "roundoff_transfers": {},
+    "recovered": {},
+    "curve": null,
+    "field_active": false,
+    "supported_path": {
+      "bridges": [],
+      "samples": 22,
+      "anchors": []
+    },
+    "support_limit": 4366,
+    "path_begin": 14717
+  },
+  "checkpoints": {
+    "pre": {
+      "version": 3,
+      "chunk": "chunk-002",
+      "contour": 5,
+      "instructions": 14714,
+      "path_hash": "f976342a5617774793aec858fec503e9cef80b27c4ded7da3be12d23b4893bb1",
+      "beads": [
+        [
+          14706,
+          0.5221629157335125,
+          0.3447199994031467
+        ],
+        [
+          14707,
+          0.5221629157335125,
+          0.3447199994031434
+        ],
+        [
+          14708,
+          0.5221629157335125,
+          0.3447199994031434
+        ],
+        [
+          14709,
+          0.5221629157335125,
+          0.3447199994031441
+        ],
+        [
+          14710,
+          0.5221629157335125,
+          0.3447199994031383
+        ],
+        [
+          14711,
+          0.5221629157335125,
+          0.3447199994031439
+        ],
+        [
+          14712,
+          0.5221629157335125,
+          0.3447199994031435
+        ],
+        [
+          14713,
+          0.5221629157335125,
+          0.3447199994031434
+        ]
+      ],
+      "printable_paths": 6,
+      "fallbacks": 0,
+      "path_blocks": [
+        {
+          "chunk": "chunk-001",
+          "first_contour": 92,
+          "last_contour": 919,
+          "first_layer": 1,
+          "last_layer": 9,
+          "path_count": 828,
+          "region": {
+            "bottom_mm": 0.0,
+            "top_mm": 4.0,
+            "reference_height_mm": 2.0,
+            "first_layer": 1,
+            "last_layer": 9,
+            "area_mm2": 1764.0,
+            "islands": 1,
+            "holes": 0,
+            "maximum_boundary_tolerance_mm": 4e-06
+          },
+          "previous": [
+            -19.898916666666665,
+            20.1225,
+            4.0
+          ],
+          "last_role": "solid"
+        },
+        {
+          "chunk": "chunk-001",
+          "first_contour": 932,
+          "last_contour": 3151,
+          "first_layer": 11,
+          "last_layer": 195,
+          "path_count": 2220,
+          "region": {
+            "bottom_mm": 4.01,
+            "top_mm": 78.4,
+            "reference_height_mm": 41.205,
+            "first_layer": 11,
+            "last_layer": 195,
+            "area_mm2": 36.0,
+            "islands": 1,
+            "holes": 0,
+            "maximum_boundary_tolerance_mm": 4e-06
+          },
+          "previous": [
+            -0.21225000000000005,
+            2.1225,
+            78.4
+          ],
+          "last_role": "solid"
+        }
+      ],
+      "schedule_count": 2,
+      "chunk_counts": {
+        "chunk-001": 3152,
+        "chunk-002": 6
+      },
+      "quality_degradation": {
+        "segments": 38,
+        "maximum_degrees": 40.00000000007859,
+        "limit_degrees": null,
+        "posture_policy": "unrestricted"
+      },
+      "resume_pose": {
+        "retracted": false,
+        "target_start_normal": [
+          -1.0,
+          8.167358104564555e-16,
+          -9.169913695885297e-17
+        ]
+      },
+      "chunk_material_ranges": {
+        "chunk-001": [
+          [
+            0,
+            4328
+          ]
+        ]
+      },
+      "chunk_material_spans": {
+        "chunk-001": [
+          [
+            0,
+            4328
+          ]
+        ]
+      },
+      "task_bead_start": 4328,
+      "sphere_count": 278103,
+      "bead_count": 4366,
+      "command": {
+        "kind": "extrude",
+        "joints": [
+          1.1826670457408315,
+          -0.36143669234073683,
+          8.04157484429183,
+          3.7528088271478695e-14,
+          49.99999999992143,
+          -2.194425197110661e-15,
+          0.0,
+          0.0
+        ],
+        "point": [
+          -5.399999999999999,
+          -0.3614366923407318,
+          6.07500019073486
+        ],
+        "normal": [
+          -1.0,
+          8.167358104564555e-16,
+          -9.169913695885297e-17
+        ],
+        "seconds": 0.01568685101936208,
+        "extrusion": 0.03521790787630788,
+        "chunk": "chunk-002",
+        "layer": 5,
+        "mode": "quality_fallback",
+        "role": "wall",
+        "bead_height": 0.5221629157335125
+      }
+    },
+    "edge": {
+      "version": 3,
+      "chunk": "chunk-002",
+      "contour": 6,
+      "path_hash": "418ed35cfcb3fa63a31d6c570fe5c342f180cb2d1db178b3f518a6a98b5360ce",
+      "printable_paths": 6,
+      "fallbacks": 0,
+      "path_blocks": [
+        {
+          "chunk": "chunk-001",
+          "first_contour": 92,
+          "last_contour": 919,
+          "first_layer": 1,
+          "last_layer": 9,
+          "path_count": 828,
+          "region": {
+            "bottom_mm": 0.0,
+            "top_mm": 4.0,
+            "reference_height_mm": 2.0,
+            "first_layer": 1,
+            "last_layer": 9,
+            "area_mm2": 1764.0,
+            "islands": 1,
+            "holes": 0,
+            "maximum_boundary_tolerance_mm": 4e-06
+          },
+          "previous": [
+            -19.898916666666665,
+            20.1225,
+            4.0
+          ],
+          "last_role": "solid"
+        },
+        {
+          "chunk": "chunk-001",
+          "first_contour": 932,
+          "last_contour": 3151,
+          "first_layer": 11,
+          "last_layer": 195,
+          "path_count": 2220,
+          "region": {
+            "bottom_mm": 4.01,
+            "top_mm": 78.4,
+            "reference_height_mm": 41.205,
+            "first_layer": 11,
+            "last_layer": 195,
+            "area_mm2": 36.0,
+            "islands": 1,
+            "holes": 0,
+            "maximum_boundary_tolerance_mm": 4e-06
+          },
+          "previous": [
+            -0.21225000000000005,
+            2.1225,
+            78.4
+          ],
+          "last_role": "solid"
+        }
+      ],
+      "schedule_count": 2,
+      "chunk_counts": {
+        "chunk-001": 3152,
+        "chunk-002": 6
+      },
+      "instructions": 14720,
+      "edge_position": 3,
+      "path_state_id": "9c0ae8b7c3fe44c2b7581d08e30673c0",
+      "path_runtime": {
+        "_contour_fallback": false,
+        "_fallback_anchor": null,
+        "_fallback_tangent": null,
+        "_field_adjustment": null,
+        "_last_source_tangent": [
+          8.56882406130784e-15,
+          -0.017541160386140717,
+          -0.9998461420100134
+        ],
+        "_layer_thickness": 0.4,
+        "_source_heading_required": false,
+        "_prefer_bed_yaw": false,
+        "_annular_spindle_axis": null
+      },
+      "beads": [
+        [
+          14719,
+          0.5062322139808818,
+          0.21118587072461076
+        ]
+      ],
+      "quality_degradation": {
+        "segments": 41,
+        "maximum_degrees": 40.00000000007859,
+        "limit_degrees": null,
+        "posture_policy": "unrestricted"
+      },
+      "resume_pose": {
+        "retracted": false,
+        "target_start_normal": [
+          -0.9999999999999998,
+          8.167358104564553e-16,
+          -9.169913695885294e-17
+        ]
+      },
+      "chunk_material_ranges": {
+        "chunk-001": [
+          [
+            0,
+            4328
+          ]
+        ]
+      },
+      "chunk_material_spans": {
+        "chunk-001": [
+          [
+            0,
+            4328
+          ]
+        ]
+      },
+      "task_bead_start": 4328,
+      "sphere_count": 278115,
+      "bead_count": 4378,
+      "command": {
+        "kind": "extrude",
+        "joints": [
+          1.1102448583781,
+          -0.0844981980728882,
+          7.56164558147195,
+          0.670100870511081,
+          53.30410914807082,
+          -0.031410722186917234,
+          0.0,
+          0.0
+        ],
+        "point": [
+          -5.399999999999999,
+          0.0009821468861869187,
+          5.409091099825771
+        ],
+        "normal": [
+          -0.9999999999999998,
+          8.167358104564553e-16,
+          -9.169913695885294e-17
+        ],
+        "seconds": 0.027500000000000035,
+        "extrusion": 0.004607166388225451,
+        "chunk": "chunk-002",
+        "layer": 5,
+        "mode": "quality_fallback",
+        "role": "wall",
+        "bead_height": 0.5062322139808818
+      }
+    }
+  },
+  "shortcuts": [
+    {
+      "region": {
+        "bottom_mm": 0.0,
+        "top_mm": 4.0,
+        "reference_height_mm": 2.0,
+        "first_layer": 1,
+        "last_layer": 9,
+        "area_mm2": 1764.0,
+        "islands": 1,
+        "holes": 0,
+        "maximum_boundary_tolerance_mm": 4e-06
+      },
+      "source_layers": [
+        1,
+        2
+      ],
+      "copies": 4,
+      "template_instructions": 755,
+      "part_translation_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "proof": "continuous affine swept-box separation; chronological advancing front; complete inscribed bead-footprint support induction; interval joint limits"
+    },
+    {
+      "region": {
+        "bottom_mm": 4.01,
+        "top_mm": 78.4,
+        "reference_height_mm": 41.205,
+        "first_layer": 11,
+        "last_layer": 195,
+        "area_mm2": 36.0,
+        "islands": 1,
+        "holes": 0,
+        "maximum_boundary_tolerance_mm": 4e-06
+      },
+      "source_layers": [
+        11,
+        12
+      ],
+      "copies": 92,
+      "template_instructions": 117,
+      "part_translation_axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "proof": "continuous affine swept-box separation; chronological advancing front; complete inscribed bead-footprint support induction; interval joint limits"
+    }
+  ]
+}

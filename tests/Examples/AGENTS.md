@@ -19,3 +19,19 @@ Revision .127: `test_branch_coherence_v127.py` replays two actual chunk-002 cont
 Revision .129: `test_rounded_outline_v129.py` uses actual contour 920 from run 20261127T014847-e6f9c86f, with 6859 instruction prefix and exact occupancy/material pages. Require at least 95% actual rotary and simultaneous translation for the recorded 576 edges, preserved TCP/normal/golden geometry and extrusion. Native R-tree replay remains a separate test. The fixture records a running snapshot, not a terminal model failure.
 
 Revision .146: `test_recorded_flank_v146.py` uses actual completed v145 wall geometry and triangular prism slope, side, winding and rigid-frame controls. Prepared-motion subprocess checks actual deposited flank geometry with an independent substrate; do not treat it as full chronological gear validation.
+
+Revision .187: retain latest contour 976 and isolated chunk-003 contour 257 fixtures; independent stroke proposal is advisory and direct reconstruction did not establish a complete new route.
+
+- v188: `test_recorded_helix_motion_v188.py`, exact prepared annular metadata and contiguous material pages from revision 187 run; sibling timeout remains advisory.
+
+- v189: preserve exact contour 3925 material prefix and prospective enclosing-bead witness. Direct reversed short-first seam replays the complete contour. Retain sibling speculative timeout.
+
+- v190: recorded contour 870 false-positive local access rejection and sibling timeout; `test_recorded_helix_motion_v190.py`.
+
+- v191: exact contour 1862 and sibling contour 266 failure; permanent matched baseline failure and new production seam commit. Preserve full chronological material prefix and original mapped height markers.
+
+- Revision 192: `test_recorded_helix_motion_v192.py` retains contour 1865 and speculative sibling timeout; exact-index replay is not a native or full-model test.
+
+- Revision 193 latest geometry-preparation failure: `test_recorded_helix_geometry_v193.py`, fixtures `helix_v193_diagnostics`. Recorded keys are witnesses, not fabricated platform compatibility; native geometry completion remains unverified.
+
+- Revision 201: `test_recorded_open_wall_v201.py`, stress_15/07.stl chunk 002 layer 5 contour 6 point 4; contiguous recorded pre-contour material prefix and exact variable widths. Test the new fixed-frame commit and per-interval flow; do not claim the Windows timeout reproduced when both reconstructed runs completed.

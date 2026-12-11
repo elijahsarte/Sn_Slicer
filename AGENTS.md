@@ -110,3 +110,47 @@ Revision .127: see `docs/CORE_ALGORITHM_CHANGES_v127.md` for the additive change
 - Revision 2026-11-30.145: `docs/CORE_ALGORITHM_CHANGES_v145.md`. Preserve polygonal material and holes across cross-section overlays; zero-dimensional/one-dimensional remnants are not material area. Reject a failed planar proposal without terminating unrelated candidates; never accept unchecked geometry. Inspect `annular_radial_paths_ready` and `annular_remainder_begin` to distinguish periodic path preparation from complementary-sector preparation. Native selection remains unverified. Tests: `tests/test_section_area_v145.py`, `tests/Examples/test_recorded_annular_v145.py`.
 
 - Revision 2026-12-02.146: `docs/CORE_ALGORITHM_CHANGES_v146.md`; finite source-facet wall finishing under smoothing, actual bead-side and core coverage acceptance, unchanged fallback and annular ordering. Test `python -m pytest -q tests/Examples/test_recorded_flank_v146.py`.
+
+- Revision 2026-12-02.147: `docs/CORE_ALGORITHM_CHANGES_v147.md`; retain atomic failure reasons, bed-rooted geodesic recovery, checked mesh-variant search and recorded-helix fixtures.
+
+- Revision 2026-12-02.148: `docs/CORE_ALGORITHM_CHANGES_v148.md`; original notebook unchanged, full Cartesian support-route direction and checked incremental centered-cell compatibility recovery. Retain existing radial alternatives and all physical gates. Regressions: `tests/test_notebook_continuation_v148.py`, `tests/Examples/test_recorded_helix_routes_v148.py`. Native helix completion unverified.
+
+- Revision 2026-12-02.149: `docs/CORE_ALGORITHM_CHANGES_v149.md` (canonical history absent from archive). Recheck provisional supporting cores; narrower-footprint recuts must use original geometry, unchanged lower slab and exact partition/attachment certificates. Tests: `tests/test_core_refinement_v149.py` and `tests/Examples/test_recorded_helix_partition_v149.py`. Section-intersection proof is not native Boolean certification or full print validation.
+
+- Revision 2026-12-03.150: `docs/CORE_ALGORITHM_CHANGES_v150.md` (addendum because canonical history was absent in the supplied ZIP). Distinguish a completed shortcut and an owner wait for unprepared branch geometry; keep explicit live status and independent worker telemetry, an adjustable cooperative initial field-search allowance (zero disables), and unchanged geometry/motion acceptance criteria. Tests: `python -m pytest -q tests/test_geometry_search_wait_v150.py tests/Examples/test_recorded_helix_worker_wait_v150.py`; matched numerical benchmark: `python -m tools.benchmark_sparse_refinement_v150`.
+
+- Revision 2026-12-03.151: `docs/CORE_ALGORITHM_CHANGES_v151.md`. Preserve exact attachment positions and the full production field/support/normal gates. Try notebook incremental deformation for real parent attachments and extend contact heights harmonically before stretching geodesic build coordinates. Newest archive exceeded connector download limit; recorded regression is from revision 149, not a confirmed revision 150 reproduction.
+
+- Revision 2026-12-06.185: `docs/CORE_ALGORITHM_CHANGES_v185.md`; tests `tests/test_future_access_v185.py` and `tests/Examples/test_recorded_helix_motion_v185.py`. Preserve whole-ball containment certificate and transactional isolation; bounded lookahead is advisory, not a complete future-access proof.
+
+- Revision 2026-12-06.186: `docs/CORE_ALGORITHM_CHANGES_v186.md`; candidate-level forward-access screen reuses the exact post-deposition private geometry; preserve whole-wall final screen and separate exit-collision versus future-access diagnostics. Tests: `tests/test_prospective_access_v186.py`, `tests/Examples/test_recorded_helix_motion_v186.py`. Both matched reconstructed replays completed; do not claim causal full-model recovery.
+
+- Revision 2026-12-06.187: `docs/CORE_ALGORITHM_CHANGES_v187.md`; independent stroke recovery with exact source edge attributes and certified physical seams, complete-wall atomicity. Direct physical recovery declined; do not claim full correction. Tests `tests/test_independent_profiled_wall_v187.py` and `tests/Examples/test_recorded_helix_motion_v187.py`.
+
+- Revision 2026-12-06.188: `docs/CORE_ALGORITHM_CHANGES_v188.md`. Preserve radial chart hints for genuinely winding normals, test ordinary arrival only as an independently validated transactional proposal for constant-normal zero-winding contours. Exact prepared path metadata and material pages are required in replay tests.
+
+- Revision 2026-12-06.189: `docs/CORE_ALGORITHM_CHANGES_v189.md`; preserve the distinct upcoming short-edge target inside a scoped current-wall candidate gate and prioritize nearby short-first narrow-wall seams. Tests: `tests/test_local_future_access_v189.py`, `tests/Examples/test_recorded_helix_motion_v189.py`. Direct successful alternative is not full-model completion.
+
+- Revision 2026-12-06.190: `docs/CORE_ALGORITHM_CHANGES_v190.md`. Preserve actual collision checks; distinguish locally continuing samples from distinct strokes in local future-access screening; recorded regression and matched replay in `tests/Examples/test_recorded_helix_motion_v190.py`.
+
+- Revision 2026-12-06.191: `docs/CORE_ALGORITHM_CHANGES_v191.md`. Use bounded complete private sharp-return seam proposals for variable-normal walls; preserve markers and all access/collision gates. Recorded replay: `tests/Examples/test_recorded_helix_motion_v191.py`.
+
+- Revision 2026-12-06.192: `docs/CORE_ALGORITHM_CHANGES_v192.md`; exact opposite sharp-return traversals and recorded replay tests in `tests/test_bidirectional_sharp_return_v192.py` and `tests/Examples/test_recorded_helix_motion_v192.py`.
+
+- Revision 2026-12-06.193: `docs/CORE_ALGORITHM_CHANGES_v193.md`. Fresh runs reuse only matching, completed geometry archives; retain geometry fingerprint compatibility and recheck all motion/material. Tests: `python -m pytest -q tests/test_historical_preparation_v193.py tests/Examples/test_recorded_helix_geometry_v193.py`.
+
+- Revision 2026-12-06.194: `docs/CORE_ALGORITHM_CHANGES_v194.md`. Keep atomic scheduling independent of live workers on geometry-cache hits; preserve full-layer shortcut eligibility. Tests: `python -m pytest -q tests/test_cache_only_schedule_v194.py tests/Examples/test_recorded_helix_shortcut_v194.py`.
+
+- Revision 2026-12-06.195: `docs/CORE_ALGORITHM_CHANGES_v195.md`. Protect obtuse-return seams with exact bidirectional profile replay and keep cached shortcut scheduling intact.
+
+- Revision 2026-12-06.196: `docs/CORE_ALGORITHM_CHANGES_v196.md`. Run `tests/test_roundoff_seam_v196.py` and `tests/Examples/test_recorded_helix_motion_v196.py`. Defer local future-access advisory only in an atomic complete-wall trial after an observed local rejection; keep physical validation and inter-contour forward access mandatory. Preserve true height markers and exact scalar closure.
+
+- Revision 2026-12-07.197: `docs/CORE_ALGORITHM_CHANGES_v197.md`. Reserve half of the actual optional sharp-return search allowance for the complete-wall proof. A strict timeout or local-access rejection may trigger that private proof, but never waive physical validation or inter-contour protection. Regressions: `tests/Examples/test_recorded_helix_motion_v197.py`; preserve shortcut and prior seam tests.
+
+- Revision 2026-12-10.198: `docs/CORE_ALGORITHM_CHANGES_v198.md`. Keep prior short-return seam priorities; admit long returning corners in remaining bounded slots if a short mapped edge elsewhere can trigger the local advisory. Regression: `tests/test_long_return_wall_v198.py`, `tests/Examples/test_recorded_helix_motion_v198.py`. Do not waive physical or later-contour checks.
+
+- Revision 2026-12-10.199: `docs/CORE_ALGORITHM_CHANGES_v199.md`. Keep existing sharp-return ranking; if no sharp seam exists, use accumulated local-short-target screening to offer an isolated strict original-order trial and conditional complete-wall proof. Preserve actual motion, support, post-deposition and next-contour validation, scalar markers, and the whole-section shortcut policy. Regressions: `tests/test_accumulated_turn_wall_v199.py`, `tests/Examples/test_recorded_helix_motion_v199.py`.
+
+- Revision 2026-12-11.200: `docs/CORE_ALGORITHM_CHANGES_v200.md`. Reserve separate bounded whole-wall proof and strict seam allowances; preserve individual segment caps and enclosing deadlines, all motion/access validation, and whole-section shortcut scheduling. Tests: `tests/test_whole_wall_budget_v200.py`, `tests/Examples/test_recorded_helix_motion_v200.py`.
+
+- Revision 2026-12-11.201: `docs/CORE_ALGORITHM_CHANGES_v201.md`. Extend complete fixed-frame wall verification to generated monotone straight open non-profiled strokes; preserve every variable-width mapped flow interval, collision and future-access checks, original fallback and shortcut scheduling. Tests: `tests/test_open_coherent_wall_v201.py`, `tests/Examples/test_recorded_open_wall_v201.py`. The Windows timeout did not reproduce in the matched local replay; both variants finished.

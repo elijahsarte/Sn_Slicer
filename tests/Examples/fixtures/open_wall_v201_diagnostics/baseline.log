@@ -1,0 +1,13 @@
+PRE 278103 4366
+local_collision_recovery {'candidates': 24, 'point': array([-5.40000000e+00,  4.61851052e-03,  5.61636383e+00])}
+local_collision_recovery {'candidates': 24, 'point': array([-5.40000000e+00,  2.80032870e-03,  5.51272746e+00])}
+local_collision_recovery {'candidates': 24, 'point': array([-5.40000000e+00,  9.82146886e-04,  5.40909110e+00])}
+local_collision_recovery {'candidates': 24, 'point': array([-5.40000000e+00, -8.36034932e-04,  5.30545474e+00])}
+local_collision_recovery {'candidates': 24, 'point': array([-5.40000000e+00, -2.65421675e-03,  5.20181837e+00])}
+local_collision_recovery {'candidates': 24, 'point': array([-5.40000000e+00, -4.47239857e-03,  5.09818201e+00])}
+local_collision_recovery {'candidates': 24, 'point': array([-5.4       , -0.00629058,  4.99454565])}
+local_collision_recovery {'candidates': 24, 'point': array([-5.4       , -0.00810876,  4.89090928])}
+local_collision_recovery {'candidates': 24, 'point': array([-5.4       , -0.00992694,  4.78727292])}
+local_collision_recovery {'candidates': 24, 'point': array([-5.4       , -0.01174513,  4.68363655])}
+local_collision_recovery {'candidates': 24, 'point': array([-5.4       , -0.01356331,  4.58000019])}
+PASS COMPLETE PATH 2.1556547350000983 0.049185641920164225 0.04917263085403323 coherent commits 0
