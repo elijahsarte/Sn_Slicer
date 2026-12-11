@@ -246,3 +246,83 @@ def try_sharp_return_seams(p, chunk, path, mapped, material_area, path_index):
         if exc.code!='SEGMENT_TIME_LIMIT':raise
         p.audit.checkpoint()
     return False
+
+
+def stationary_local_proof_eligible(path, mapped, points, normals, ends, settings):
+    """The same advisory screen can obstruct a stationary profiled wall.
+
+    Unlike seam rotation, an original-order proof does not need to remove an
+    optional spindle hint or rearrange any scalar boundary. Use the actual
+    compacted points/ends that the live planner would screen.
+    """
+    if (path.role!='wall' or path.arc is not None or path.front is not None
+            or path.widths is not None or path.extrusion is not None
+            or mapped.thickness_scales is None or len(points)<4
+            or not all(_closed_to_roundoff(a) for a in (path.points,mapped.source_points,points))
+            or not np.isfinite(points).all() or not np.isfinite(normals).all()
+            or np.max(np.linalg.norm(normals-normals[0],axis=1))>1e-8):
+        return False
+    return any(local_short_targets(points,ends,i,settings,-1) for i in range(len(ends)))
+
+
+@timed('deposition.stationary_local_wall_proof')
+def try_stationary_local_proof(p, chunk, path, mapped, points, normals, ends,
+                               strategies, material_area, path_index):
+    """Last atomic original-order proof after the stationary alternatives.
+
+    Defer only the same-wall advisory prediction in the private transaction.
+    All physical checks and subsequent-wall screening remain mandatory.
+    """
+    if (getattr(p,'_in_profiled_seam_trial',False) or getattr(p,'_in_edge_recovery',False)
+            or getattr(p,'_verify_prefix',None) is not None or p.settings.intent!='auto'
+            or p.settings.intent_regions or np.any(strategies)
+            or not p.world.has_material_geometry() or p.world.material_geometry is not p.support
+            or p.world.assumed_solids
+            or not stationary_local_proof_eligible(path,mapped,points,normals,ends,p.settings)):
+        return False
+    thickness=path.thickness if path.thickness is not None else p.settings.layer_height
+    scales=mapped.volume_scales
+    expected=float(np.sum(np.linalg.norm(np.diff(mapped.source_points,axis=0),axis=1)*
+                           (scales[:-1]*.5+scales[1:]*.5))*thickness*p.settings.line_width/material_area)
+    if not np.isfinite(expected) or expected<=0:return False
+    _,proof=whole_wall_allowances(p.settings)
+    try:
+        with p.audit.optional_search_deadline(2*proof):
+            hard=p.audit._deadline
+            seconds=min(proof,max(0.,hard-time.monotonic()))
+            if seconds<=0:return False
+            trial=EdgeTrial(p);t=trial.planner
+            t._context=dict(p._context);t._resume_path_boundary=None
+            t._path_beads=[];trial.path_n=0
+            t._in_profiled_seam_trial=True;t._in_edge_recovery=False
+            t._defer_local_access_in_complete_trial=True
+            t._complete_wall_progress=WallProofProgress(t.audit,hard,p.settings.segment_time_limit)
+            with t.audit.deadline(seconds,operation='stationary_local_wall_proof'):
+                with advisory_path_motion():
+                    result=t._plan_path_impl(chunk,path,mapped,material_area,path_index)
+                actual=sum(c.extrusion for c in t.plan.instructions[trial.n:] if c.kind=='extrude')
+                endpoint=transform_points(chunk.to_part,mapped.points[-1:])[0]
+                if (not result or len(t.support.beads)<=trial.b or not np.isfinite(actual)
+                        or abs(actual-expected)>max(1e-12,.05*expected)
+                        or np.linalg.norm(t.current_point-endpoint)>t.settings.position_tolerance+1e-9
+                        or not t.world.check_pose(t.kinematics.forward(t.q),endpoint).clear
+                        or not preserves_future_access(p,trial)):
+                    return False
+                t.audit.checkpoint()
+            p.audit.checkpoint()
+            p._path_beads=[];trial.commit()
+            for name in ('_active_chunk','_context','_path_index','_supported_path','_field_active','_curve',
+                         '_annular_spindle_axis','_annular_arrival_path','_prefer_bed_yaw'):
+                if hasattr(t,name):setattr(p,name,getattr(t,name))
+            p.plan.stats['stationary_local_wall_proofs']=p.plan.stats.get('stationary_local_wall_proofs',0)+1
+            p.audit.emit('stationary_local_wall_proof_committed','Validated original-order stationary profiled wall',
+                         data={'source_filament_mm':expected,'executed_filament_mm':actual,
+                               'beads':len(p.support.beads)-trial.b,'spindle_hint_preserved':path.annular_axis is not None,
+                               'proof_completed_edges':t._complete_wall_progress.completed_edges,
+                               'proof_extensions':t._complete_wall_progress.extensions})
+            return True
+    except PlanningError as exc:
+        if exc.code not in _RETRYABLE:raise
+        p.audit.emit('stationary_local_wall_proof_declined','Private original-order wall proof declined',level='INFO',data={'code':exc.code})
+        p.audit.checkpoint()
+    return False

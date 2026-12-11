@@ -3082,6 +3082,10 @@ class Planner:
             if try_independent_wall(self,path,mapped,points,normals,ends,strategies,amounts,thickness):
                 self._annular_arrival_path=None
                 return True
+            from .sharp_return_wall import try_stationary_local_proof
+            if try_stationary_local_proof(self,chunk,path,mapped,points,normals,ends,strategies,material_area,path_index):
+                self._annular_arrival_path=None
+                return True
             # A constant-normal mapped wall can have redundant source samples
             # even when the inverse chart is not identity. After the original
             # coherent proposal fails, avoid forcing a microscopic straight

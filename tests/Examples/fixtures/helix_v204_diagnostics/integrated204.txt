@@ -1,0 +1,3 @@
+PRE 317720 13991
+stationary_local_wall_proof_committed {'source_filament_mm': 0.08942657878466936, 'executed_filament_mm': 0.08942657878466928, 'beads': 29, 'spindle_hint_preserved': True, 'proof_completed_edges': 6, 'proof_extensions': 0}
+PASS COMPLETE PATH 20.228753614000084 0.08942657878466928 0.08942657878466936 unhinted commits 0 independent commits 0 stationary proofs 1 beads 29
