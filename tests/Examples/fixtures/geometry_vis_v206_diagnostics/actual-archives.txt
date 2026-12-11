@@ -1,0 +1,2 @@
+chunk-002 verified original Windows index digest 03161be7184740051ecdc63e880ee86ff998e4c621542042d15eb3f0f9198614 paths 6460 bytes 15932174 copy_and_hash_seconds 0.292508
+chunk-003 verified original Windows index digest 259750c2f2b7e487a54877928690bc7ac68f4e8d3e74acc6c4a41de41b3deca4 paths 6465 bytes 16032333 copy_and_hash_seconds 0.357974

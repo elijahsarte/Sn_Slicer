@@ -1,0 +1,1 @@
+BASELINE REPRODUCED: both prior complete archive excerpts missed after visualization-only change; no files recovered.
