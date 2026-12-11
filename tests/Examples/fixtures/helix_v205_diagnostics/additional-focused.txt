@@ -1,0 +1,35 @@
+.........F.....................................                          [100%]
+=================================== FAILURES ===================================
+_ test_real_sloped_substrate_mean_height_loses_contact_but_bounded_profile_does_not _
+
+    def test_real_sloped_substrate_mean_height_loses_contact_but_bounded_profile_does_not():
+        heights=np.array([.21695533115391266,.23517875851071138])
+>       support=MaterialSupport(Settings(layer_height=.4,line_width=.45),None)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_height_profile.py:52: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+sn_slicer/support.py:179: in __init__
+    self.index = _new_spatial_index() if bead_index is None else bead_index
+                 ^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+entries = None
+
+    def _new_spatial_index(entries=None):
+        # Native R-tree remains the production default. A caller can explicitly
+        # supply a compatible read-only index for independently audited fixtures.
+>       from rtree import index as spatial_index
+E       ModuleNotFoundError: No module named 'rtree'
+
+sn_slicer/support.py:165: ModuleNotFoundError
+=============================== warnings summary ===============================
+../../../opt/pyvenv/lib/python3.13/site-packages/_pytest/config/__init__.py:1428
+  /opt/pyvenv/lib/python3.13/site-packages/_pytest/config/__init__.py:1428: PytestConfigWarning: Unknown config option: qt_api
+  
+    self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/test_height_profile.py::test_real_sloped_substrate_mean_height_loses_contact_but_bounded_profile_does_not - ModuleNotFoundError: No module named 'rtree'
+1 failed, 46 passed, 1 warning in 1.45s

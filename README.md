@@ -61,7 +61,14 @@ python -m sn_slicer "examples/stress_15/01.stl"
 ```
 
 Add `--open-only` to inspect the model before slicing, or `--headless` to
-slice in the terminal.
+slice in the terminal. Use `--disable-live-slicing-vis` to keep the desktop
+window, progress, logs and saved replay but suppress live toolpath/geometry
+updates throughout that invocation (including automatic slicing). The replay
+controls remain available. For example:
+
+```powershell
+python -m sn_slicer "examples/stress_15/01.stl" --disable-live-slicing-vis
+```
 
 `requirements.txt` installs Sn Slicer and its runtime dependencies from
 `pyproject.toml`. Use the extras below to add CUDA, CAD import, or test tools.

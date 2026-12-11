@@ -482,6 +482,7 @@ class MainWindow(W.QMainWindow):
         self.document = self.plan = self.worker = self.last_audit = None
         self.last_session = None
         self._session_finished = False
+        self._disable_live_slicing_vis = False
         self.events = EventSpool()
         self.replay_events = self.events
         self.replay_index = 0
@@ -944,7 +945,10 @@ class MainWindow(W.QMainWindow):
         self.viewport.set_machine(self.machine, meshes=resume.component_meshes if resume else None); self.log_model.clear()
         self.export_button.setEnabled(False); self.save_replay_button.setEnabled(False); self.play_button.setEnabled(False)
         self.settings.visual_enabled = self.visual_toggle.isChecked()
-        self.worker = SliceWorker(self.document, self.machine.model_copy(deep=True), self.settings.model_copy(deep=True), self.events, self)
+        worker_settings = self.settings.model_copy(deep=True)
+        if self._disable_live_slicing_vis:
+            worker_settings.visual_enabled = False
+        self.worker = SliceWorker(self.document, self.machine.model_copy(deep=True), worker_settings, self.events, self)
         if resume is None:
             for name in ("fill_layout_version", "layer_section_version", "instruction_shortcut_version",'schedule_version'):
                 setattr(self.worker.settings, name, Settings.model_fields[name].default)
@@ -1258,20 +1262,23 @@ class MainWindow(W.QMainWindow):
                 if follow: self.log.scrollToBottom()
         if self._indexed_view and not replay:
             return
-        if event.get("visual") or event["stage"] == "failure":
-            self.viewport.ingest(event, self.visual_toggle.isChecked())
         stage, data = event['stage'], event.get('data', {})
-        if event_blocks(event) or (stage == 'chunk_complete' and not data.get('already_indexed')):
-            store = self.replay_events if replay else self.events
-            target = self.replay_index if position is None else position
-            index = store.replay_view
-            _, start, end = index.window(target, self.viewport.paths.limit)
-            self.viewport.paths.seek(index, start, end)
-            final = event_endpoint(event)
-            if final is not None:
-                self.viewport.previous = np.asarray(final['point'])
-                self.viewport.pending_q = final['joints']
-            self.viewport.dirty = True
+        # Retain the event spool and status updates, but do not ingest geometry
+        # or seek shortcut blocks for live events when explicitly disabled.
+        if replay or not self._disable_live_slicing_vis:
+            if event.get("visual") or event["stage"] == "failure":
+                self.viewport.ingest(event, self.visual_toggle.isChecked())
+            if event_blocks(event) or (stage == 'chunk_complete' and not data.get('already_indexed')):
+                store = self.replay_events if replay else self.events
+                target = self.replay_index if position is None else position
+                index = store.replay_view
+                _, start, end = index.window(target, self.viewport.paths.limit)
+                self.viewport.paths.seek(index, start, end)
+                final = event_endpoint(event)
+                if final is not None:
+                    self.viewport.previous = np.asarray(final['point'])
+                    self.viewport.pending_q = final['joints']
+                self.viewport.dirty = True
         # A finished worker can still have events waiting for the bounded UI
         # drain. Draw and log them without replacing the final outcome.
         if self._session_finished and not replay:
@@ -1280,8 +1287,13 @@ class MainWindow(W.QMainWindow):
             self.stats_label.setText(f"{data['instructions']:,} instructions · chunk completed")
         elif stage == 'instruction_cycle':
             self.stats_label.setText(f"{data['start_index']+data['count']:,} instructions")
-        if event["stage"] not in ("ik_candidate", "ik_iteration", "collision", "inverse_map", "collision_sample"):
-            self.stage_label.setText(display_text(event["message"]))
+        # Geometry workers report their own stages in the preview and journal.
+        # Their candidate events must not overwrite the owner-thread status
+        # (especially the wait immediately following a shortcut commit).
+        from .live_status import owner_status
+        status = owner_status(event)
+        if status is not None:
+            self.stage_label.setText(display_text(status[0]))
         if event["stage"] == "instruction":
             index = event.get("data", {}).get("index", 0)
             layer = event.get("context", {}).get("layer", 0)
@@ -1289,8 +1301,8 @@ class MainWindow(W.QMainWindow):
             rotating = event.get('data', {}).get('rotating_axes')
             if rotating is not None:
                 self.stats_label.setText(self.stats_label.text()+f"\nRotary axes moving · {', '.join(rotating) or 'none'}")
-        context = event.get("context", {})
-        self.progress_label.setText(f"{context.get('chunk', 'Preparing')} · {event['elapsed']:.1f}s")
+        if status is not None:
+            self.progress_label.setText(f"{status[1]} · {event['elapsed']:.1f}s")
 
     def drain_events(self, limit=250):
         count = 0; deadline = time.perf_counter()+.009
@@ -1334,7 +1346,7 @@ class MainWindow(W.QMainWindow):
         self._replay_overlays = None
         self.settings.visual_enabled = visible
         if self.worker and self.worker.isRunning() and self.worker.audit:
-            self.worker.audit.settings.visual_enabled = visible
+            self.worker.audit.settings.visual_enabled = visible and not self._disable_live_slicing_vis
         if visible:
             if self.viewport.pending_q is None and self.viewport.current_q is not None:
                 self.viewport.pending_q = self.viewport.current_q
@@ -1644,7 +1656,8 @@ class MainWindow(W.QMainWindow):
             self._compact_dock = False
 
 
-def launch(model=None, machine_path=None, settings_path=None, scale=1, demo=None, slice_on_open=False):
+def launch(model=None, machine_path=None, settings_path=None, scale=1, demo=None, slice_on_open=False,
+           disable_live_slicing_vis=False):
     from .crash import install_crash_handler
     install_crash_handler()
     if W.QApplication.instance() is None:
@@ -1656,6 +1669,9 @@ def launch(model=None, machine_path=None, settings_path=None, scale=1, demo=None
     # depend on platform/VTK fallback fonts that look like decorative faces.
     application.setFont(QtGui.QFont('Segoe UI', 9))
     window = MainWindow()
+    window._disable_live_slicing_vis = bool(disable_live_slicing_vis)
+    if disable_live_slicing_vis:
+        window.visual_toggle.setText("Replay visualization (live slicing disabled)")
     if not machine_path:
         try:
             machine = load_active_machine()
@@ -1705,7 +1721,8 @@ def launch(model=None, machine_path=None, settings_path=None, scale=1, demo=None
                 window.load_sample(demo)
             capture_validation('model-ready')
             if slice_on_open and window.document is not None:
-                window.visual_toggle.setChecked(True)
+                if not disable_live_slicing_vis:
+                    window.visual_toggle.setChecked(True)
                 window.start_slice()
                 if validation_directory and window.worker:
                     window.worker.finished.connect(capture_outcome)

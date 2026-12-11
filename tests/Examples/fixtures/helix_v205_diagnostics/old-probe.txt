@@ -1,0 +1,75 @@
+EDGE PRE 311196 12215 targets 1
+Traceback (most recent call last):
+  File "/mnt/data/v205/tests/Examples/test_recorded_profiled_wall_v205.py", line 81, in <module>
+    print_height_profile(p,pts[i-1],pts[i],ns[i-1],ns[i],unit(pts[i]-pts[i-1]),bool(s['strategies'][1]),s['amounts'][1],s['physical_heights'][i-1:i+1],s['scales'][i-1:i+1],s['thickness'])
+    ~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v205/sn_slicer/height_profile.py", line 39, in print_height_profile
+    if try_height_profile(p,start,end,start_normal,end_normal,tangent,rotary,extrusion,
+       ~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                          heights,volume_scales,nominal_thickness,count,print_height_profile):
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v205/sn_slicer/deposition_recovery.py", line 369, in try_height_profile
+    raise failure
+  File "/mnt/data/v205/sn_slicer/deposition_recovery.py", line 349, in try_height_profile
+    execute(t,start,end,start_normal,end_normal,tangent,rotary,extrusion,
+    ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+            heights,volume_scales,nominal_thickness,_before_piece=before_piece)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v205/sn_slicer/height_profile.py", line 67, in print_height_profile
+    p.print_segment(end if i+1==count else (1-u[i+1])*start+u[i+1]*end,
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                    end_normal if i+1==count else normal1,tangent,rotary,float(amount))
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v205/sn_slicer/planner.py", line 1205, in print_segment
+    return self._print_segment(point, normal, tangent, rotary, extrusion, depth, budget)
+           ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v205/sn_slicer/planner.py", line 2116, in _print_segment
+    return self._print_segment_with_budget(point, normal, tangent, rotary, extrusion, depth, budget)
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v205/sn_slicer/performance.py", line 185, in wrapped
+    if p is None: return fn(*args, **kwargs)
+                         ~~^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v205/sn_slicer/planner.py", line 2365, in _print_segment_with_budget
+    return self._print_segment(point,normal,tangent,rotary,extrusion,depth,budget)
+           ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v205/sn_slicer/planner.py", line 2116, in _print_segment
+    return self._print_segment_with_budget(point, normal, tangent, rotary, extrusion, depth, budget)
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v205/sn_slicer/performance.py", line 185, in wrapped
+    if p is None: return fn(*args, **kwargs)
+                         ~~^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v205/sn_slicer/planner.py", line 2634, in _print_segment_with_budget
+    return self._print_segment(point,normal,tangent,rotary,extrusion,depth,budget)
+           ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v205/sn_slicer/planner.py", line 2116, in _print_segment
+    return self._print_segment_with_budget(point, normal, tangent, rotary, extrusion, depth, budget)
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v205/sn_slicer/performance.py", line 185, in wrapped
+    if p is None: return fn(*args, **kwargs)
+                         ~~^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v205/sn_slicer/planner.py", line 2294, in _print_segment_with_budget
+    endpoint_collision = (self.world._check_swept_pose(candidate.pose,point)
+                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v205/sn_slicer/collision.py", line 651, in _check_swept_pose
+    result = self.check_pose(pose, contact)
+  File "/mnt/data/v205/sn_slicer/performance.py", line 185, in wrapped
+    if p is None: return fn(*args, **kwargs)
+                         ~~^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v205/sn_slicer/collision.py", line 622, in check_pose
+    and bead_separated(self,component,pose,self.material_geometry,
+        ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    matrix=part_frame,allow_touch=True)):
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v205/sn_slicer/performance.py", line 185, in wrapped
+    if p is None: return fn(*args, **kwargs)
+                         ~~^^^^^^^^^^^^^^^^^
+  File "/mnt/data/v205/sn_slicer/material_collision.py", line 61, in bead_separated
+    world.audit.checkpoint()
+    ~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/mnt/data/v205/sn_slicer/deposition_recovery.py", line 62, in checkpoint
+    self.owner.checkpoint()
+    ~~~~~~~~~~~~~~~~~~~~~^^
+  File "/mnt/data/v205/sn_slicer/audit.py", line 295, in checkpoint
+    raise PlanningError("SEGMENT_TIME_LIMIT", "Slicing timed out because this segment took too long.", **self._deadline_details)
+sn_slicer.audit.PlanningError: Slicing timed out because this segment took too long.
+Causes: SEGMENT_TIME_LIMIT: Slicing timed out because this segment took too long.

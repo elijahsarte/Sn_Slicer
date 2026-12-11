@@ -25,6 +25,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Sn Slicer hybrid multi-axis slicer")
     parser.add_argument("model", nargs="?", help="3D file to open and slice in the GUI (STL/OBJ/3MF/STEP and other supported formats)")
     parser.add_argument("--headless", action="store_true", help="Slice without opening the GUI")
+    parser.add_argument("--disable-live-slicing-vis", action="store_true",
+                        help="Keep the GUI and progress/logging, but suppress live slicing visualization")
     parser.add_argument('--progress-interval',type=float,default=10.,help='Headless status interval in seconds; 0 disables periodic status')
     gui_start = parser.add_mutually_exclusive_group()
     gui_start.add_argument("--slice-on-open", dest="slice_on_open", action="store_true",
@@ -74,7 +76,8 @@ def main(argv=None):
         from .gui import launch
         slice_on_open = bool(args.model) if args.slice_on_open is None else args.slice_on_open
         return launch(args.model, machine_path=args.machine, settings_path=args.settings, scale=args.scale,
-                      demo=args.demo, slice_on_open=slice_on_open)
+                      demo=args.demo, slice_on_open=slice_on_open,
+                      disable_live_slicing_vis=args.disable_live_slicing_vis)
 
     # Load the desktop entry point before importing the headless native stack.
     # Importing that stack first can crash Qt during initialization on Windows.
@@ -131,6 +134,8 @@ def main(argv=None):
         settings.record_state=True
     if args.override_quality_limit is not None:
         print('[settings] Legacy quality-limit option ignored: posture angles are unrestricted.',flush=True)
+    if args.disable_live_slicing_vis:
+        settings.visual_enabled = False
     last_progress=time.monotonic()
     def progress(event):
         nonlocal last_progress

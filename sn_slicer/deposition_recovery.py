@@ -61,6 +61,14 @@ class TrialAudit:
     def checkpoint(self):
         self.owner.checkpoint()
 
+    @property
+    def _deadline(self):
+        return getattr(self.owner,'_deadline',None)
+
+    @_deadline.setter
+    def _deadline(self,value):
+        self.owner._deadline=value
+
     def _record(self, name, args, kwargs):
         if len(self.records)>=50000:
             raise PlanningError('RECOVERY_TRIAL_LIMIT','Speculative edge journal reached its bounded capacity')
@@ -282,6 +290,17 @@ def recovery_policies(p):
     return policies
 
 
+def direct_profile_probe_seconds(settings, count):
+    """Budget a complete direct profile, not one scalar-height interval.
+
+    Preserve the old small allowance for a single piece; scale by actual
+    interval count, capped at the configured single-segment limit. The
+    caller's TrialAudit also bounds this by any enclosing deadline.
+    """
+    segment=float(settings.segment_time_limit)
+    return min(segment, min(3.,segment*.2)*max(1,int(count)))
+
+
 def try_height_profile(p,start,end,start_normal,end_normal,tangent,rotary,extrusion,
                        heights,volume_scales,nominal_thickness,count,execute):
     first=start+(end-start)/count
@@ -295,6 +314,7 @@ def try_height_profile(p,start,end,start_normal,end_normal,tangent,rotary,extrus
     # not an exemption of the real parent substrate or occupied material.
     # All scalar height pieces and subdivided descendants must finish.
     failure=None
+    causes=[]
     # A blocked held-normal endpoint is not a proof that the ordinary
     # deposition search is blocked. Try the complete edge without a forced
     # non-extruding re-arrival, in a private, strictly bounded trial. An
@@ -325,7 +345,7 @@ def try_height_profile(p,start,end,start_normal,end_normal,tangent,rotary,extrus
             t.current_point=np.asarray(start_point).copy()
             seams.append((old,old+1))
         try:
-            with t.audit.deadline(min(3.,p.settings.segment_time_limit*.2) if policy=='direct_probe' else p.settings.segment_time_limit,point=end,operation='whole_source_edge_recovery'):
+            with t.audit.deadline(direct_profile_probe_seconds(p.settings,count) if policy=='direct_probe' else p.settings.segment_time_limit,point=end,operation='whole_source_edge_recovery'):
                 execute(t,start,end,start_normal,end_normal,tangent,rotary,extrusion,
                         heights,volume_scales,nominal_thickness,_before_piece=before_piece)
                 if len(t.support.beads)<=trial.b or not np.allclose(t.current_point,end,atol=1e-8,rtol=0):
@@ -336,7 +356,7 @@ def try_height_profile(p,start,end,start_normal,end_normal,tangent,rotary,extrus
                 t.audit.checkpoint()
         except PlanningError as exc:
             if exc.code not in _RETRYABLE:raise
-            t.audit.reject(exc);failure=exc;continue
+            t.audit.reject(exc);failure=exc;causes.append(exc.as_reason());continue
         trial.commit()
         p.plan.stats['whole_edge_recoveries']=p.plan.stats.get('whole_edge_recoveries',0)+1
         p.audit.emit('edge_recovery_committed','Published a fully checked source edge',
@@ -344,7 +364,10 @@ def try_height_profile(p,start,end,start_normal,end_normal,tangent,rotary,extrus
                            'instructions':len(p.plan.instructions)-trial.n,'beads':len(p.support.beads)-trial.b})
         return True
     # Exhausted candidates: leave the accepted prefix exactly intact.
-    raise failure
+    if failure is not None:
+        failure.details['causes'] = causes
+        raise failure
+    return False
 
 
 def try_scaled_segment(p,point,normal,tangent,rotary,extrusion,depth):
@@ -372,6 +395,7 @@ def try_scaled_segment(p,point,normal,tangent,rotary,extrusion,depth):
         from .math3d import unit
         tangent0=unit(np.cross(p._curve['normal'],start-p._curve['center']))*p._curve['direction']
     failure=None
+    causes=[]
     for unguided in ([True,False] if getattr(getattr(p,'_active_chunk',None),'substrate',None) is not None else [True]):
         trial=EdgeTrial(p);t=trial.planner;t._recovery_unguided_arrival=unguided
         try:
@@ -388,12 +412,15 @@ def try_scaled_segment(p,point,normal,tangent,rotary,extrusion,depth):
                 t.audit.checkpoint()
         except PlanningError as exc:
             if exc.code not in _RETRYABLE:raise
-            t.audit.reject(exc);failure=exc;continue
+            t.audit.reject(exc);failure=exc;causes.append(exc.as_reason());continue
         trial.commit()
         p.plan.stats['scaled_seam_recoveries']=p.plan.stats.get('scaled_seam_recoveries',0)+1
         p.audit.emit('scaled_seam_recovery','Reacquired a shared vertex for a shorter deposition move',data={'point':start,'position_tolerance_mm':cap})
         return True
-    raise failure
+    if failure is not None:
+        failure.details['causes'] = causes
+        raise failure
+    return False
 
 
 def try_upright_segment(p,point,normal,tangent,rotary,extrusion,depth):
@@ -469,3 +496,31 @@ def try_upright_segment(p,point,normal,tangent,rotary,extrusion,depth):
         if exc.code!='SEGMENT_TIME_LIMIT':raise
         p.audit.checkpoint()
     return False
+
+
+def prospective_bead_rejection(p,q,point,trace,normals,height,width,affine):
+    """Check the exact post-command material union without mutating the owner.
+
+    The ordinary sweep still checks the complete incoming motion. This gate
+    evaluates the identical executed bead geometry (including volume-derived
+    width and adjusted height) at the endpoint, with the ordinary contact and
+    collision predicates. No future bead is admitted as support.
+    """
+    trial=EdgeTrial(p);t=trial.planner
+    t.world.record_deposits=False
+    t._deposit_trace(trace,normals,height,width,affine)
+    if not t.world.check_pose(t.kinematics.forward(q),point).clear:
+        return 'POST_DEPOSITION_COLLISION'
+    # Use the same exact private geometry to reject a trapping candidate
+    # while alternative postures for this source edge remain available.
+    from .future_access import preserves_future_access, preserves_local_access
+    if not preserves_local_access(p,trial):
+        return 'LOCAL_FUTURE_ACCESS_BLOCKED'
+    if not preserves_future_access(p,trial):
+        return 'FUTURE_ACCESS_BLOCKED'
+    return None
+
+
+def prospective_bead_exit_clear(p,q,point,trace,normals,height,width,affine):
+    """Compatibility predicate for the full prospective material gate."""
+    return prospective_bead_rejection(p,q,point,trace,normals,height,width,affine) is None

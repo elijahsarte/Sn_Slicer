@@ -1,8 +1,9 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2026-12-11.204"
-ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES_v204.md"
+ALGORITHM_REVISION = "2026-12-11.205"
+ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES_v205.md"
 ALGORITHM_CHANGES = (
+    "scale-transactional-direct-profile-continuation-probe-by-actual-scalar-height-interval-count-within-segment-cap",
     "prove-original-order-stationary-profiled-walls-with-same-wall-advisory-deferred-after-existing-recoveries",
     "extend-bounded-private-complete-wall-proof-only-at-validated-chronological-source-edge-boundaries",
     "include-original-forward-unhinted-profiled-wall-and-retry-timed-out-chronology-with-independent-complete-wall-budget",
