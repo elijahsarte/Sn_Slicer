@@ -1,3 +1,36 @@
+# 2026-12-20.296 — restore next-contour screening at partial boundaries
+
+The .295 native Stress 03 continuation restored all 84776 commands,
+123411 beads and 340972 occupancy spheres at the end of contour 2037
+(artifacts/v458). Its next contour has a partial checkpoint at command
+85028, event 12611, edge position 88. An instrumented .295 restart at
+that boundary reached the source-edge dispatcher with zero future targets
+(artifacts/v462). The original whole-chunk planner would peek at the
+88 samples of contour 2039 and select 16 targets. No observed physical
+collision is attributed to this discrepancy.
+
+sn_slicer/planner.py now wraps fresh and resumed source paths in the
+same contour_access_scope from sn_slicer/future_access.py. In whole
+tasks retain the existing next-path selection: for N points take the
+integer indices of min(16,N) equally spaced positions from 0 to N−1,
+transform by the current chunk frame and use the configured position
+tolerance as radius. Restore the cursor immediately after peeking.
+Non-whole tasks and unsupported paths retain the empty target set.
+Restore the prior targets on normal completion or exceptions. This
+bounded screen cannot certify continuous access to every future point.
+
+tests/Examples/test_stress03_future2038_v296.py uses the adjacent path
+and recorded frame in fixtures/stress03_future2038_v296.npz. A synthetic
+enclosing bead exercises the rejection, with cursor identity, non-whole
+scheduling and exception cleanup checked separately. The historical
+test_future_access_v185.py module was absent in this checkout.
+
+The focused suite passed 229 checks (v464). Native .296 replay v465
+restored all 16 expected positions within 1e-12 mm. At the intentional
+stop after contour 2038, v466 verified identical commands 85028–85030
+(zero based), path hash and byte-identical incremental material arrays
+(12 spheres and three beads). This checks one partial restart only.
+
 # 2026-12-20.295 — prove a profiled alternate start before committing the wall
 
 Stress 03 .290 trial 20261220T074321-c07cf2fd, chunk 002, layer 154,

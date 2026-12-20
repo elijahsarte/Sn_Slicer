@@ -21,6 +21,18 @@ def future_targets(cursor, chunk, path, mapped, settings):
                  for point in transform_points(chunk.to_part, points[indices]))
 
 
+@contextmanager
+def contour_access_scope(planner, cursor, chunk, path, mapped, whole):
+    """Use the same next-contour targets on fresh and resumed source edges."""
+    prior = getattr(planner, '_future_access_targets', ())
+    planner._future_access_targets = (
+        future_targets(cursor, chunk, path, mapped, planner.settings) if whole else ())
+    try:
+        yield
+    finally:
+        planner._future_access_targets = prior
+
+
 def local_short_targets(points, ends, position, settings, path_index):
     """Screen nearby short returns, excluding samples continuing the same line."""
     i = int(ends[position])

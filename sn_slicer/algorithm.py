@@ -1,8 +1,9 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2026-12-20.295"
+ALGORITHM_REVISION = "2026-12-20.296"
 ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES.md"
 ALGORITHM_CHANGES = (
+    "restore-next-contour-access-targets-on-source-edge-resume",
     "verify-first-alternate-profiled-wall-before-live-edge-commit",
     "retain-nested-rejection-reasons-for-private-wall-trials",
     "retain-ordered-geometry-shortcut-adoptions-across-interruptions",

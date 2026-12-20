@@ -3995,6 +3995,7 @@ class Planner:
                 prepared = prepare_remaining([] if defer_fields or self._parallel_preparer else [c for c in chunks if c.id not in historical_geometry],
                                              self.settings,self.audit,prepared,geometry_source)
             material_area = np.pi*(self.machine.filament_diameter/2)**2
+            from .future_access import contour_access_scope
             checkpoints = self.settings.record_state or self.settings.record_replay or waiting is not None
             digest = hashlib.sha256()
             path_blocks = []
@@ -4218,7 +4219,8 @@ class Planner:
                                     ('material_page','resume_pose','path_runtime','edge_position','path_state_id','beads','instructions')}
                                 try:
                                     with self.audit.scope(layer=path.layer,contour=path_index,evaluation='toolpath'):
-                                        self._continue_saved_edges(chunk,resume,path_index)
+                                        with contour_access_scope(self, cursor, chunk, path, mapped, task.whole):
+                                            self._continue_saved_edges(chunk,resume,path_index)
                                     path_count+=1
                                     self._emit_resume_checkpoint('resume_checkpoint','Completed recovered source path',level='DEBUG',
                                         data={**self._resume_path_boundary,'instructions':len(self.plan.instructions),'beads':self._path_beads,
@@ -4234,14 +4236,10 @@ class Planner:
                                 "path_hash":digest.hexdigest(),"printable_paths":path_count,"fallbacks":self.fallback_count,
                                 "path_blocks":path_blocks,"schedule_count":len(scheduler.history),
                                 "chunk_counts":{**path_counts,chunk.id:path_count}} if checkpoints else None)
-                            from .future_access import future_targets
-                            self._future_access_targets=()
                             try:
-                                if task.whole:
-                                    self._future_access_targets=future_targets(cursor,chunk,path,mapped,self.settings)
-                                printable = self._plan_path(chunk, path, mapped, material_area, path_index)
+                                with contour_access_scope(self, cursor, chunk, path, mapped, task.whole):
+                                    printable = self._plan_path(chunk, path, mapped, material_area, path_index)
                             finally:
-                                self._future_access_targets=()
                                 self._resume_path_boundary=None
                             if printable:
                                 path_count += 1
