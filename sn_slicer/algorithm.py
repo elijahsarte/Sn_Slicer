@@ -1,8 +1,9 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2026-12-20.300"
+ALGORITHM_REVISION = "2026-12-20.301"
 ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES.md"
 ALGORITHM_CHANGES = (
+    "probe-profiled-stroke-roll-and-pitch-before-enclosing-upcoming-targets",
     "retain-profiled-wall-seam-alternatives-at-restored-first-edge",
     "retry-enclosing-beads-from-a-checked-private-transverse-reorientation",
     "screen-local-targets-for-legacy-paths-without-front-metadata",

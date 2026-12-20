@@ -1,3 +1,59 @@
+# 2026-12-20.301 — recover profiled strokes that enclose the next contour
+
+Stress 03 .300 run 20261220T085238-2739bf9d, chunk 002 layer 156
+contour 2066. Checkpoint 38564 had 90544 commands through source
+edge 46. The second of three height intervals on edge 47 encountered
+51 FUTURE_ACCESS_BLOCKED rejections and stopped at 90552 commands.
+The .299 transverse recovery was restricted to a deferred private wall
+trial. Extending just its 3, 6 and 12 degree guides in v508 resolved
+that interval but the wider third interval then failed. Even an expanded
+roll-only probe failed (v512, v516). These are bounded search outcomes.
+
+In sn_slicer/planner.py allow a depth-zero straight profiled segment
+with a recorded inter-contour rejection to offer a private reorientation.
+In sn_slicer/deposition_recovery.py keep the original guide pairs in
+deferred wall trials. Otherwise let a be the unit chord, n the source
+start normal, s = unit(a × n), b = s × a. For roll θ from −90 to 90
+degrees in steps of 3, set u = b cos θ + s sin θ. For pitch offsets
+0, ±10, ±20, ±30, ±45 and ±60 degrees use β = asin(a · n) + offset,
+skipping |β| ≥ 90 degrees. The guide is u cos β + a sin β. Using
+the greater angular error against the two source normals, predict the
+same ordinary or tilt-adjusted height h as the deposition planner.
+Predict a straight bead of width E π(d/2)² / (L h), where E is the
+original interval filament, d the configured filament diameter and L
+the chord length. Discard only optional guides whose predicted prism
+encloses an entire sampled next-target ball. This estimate cannot
+certify the executed geometry or rule out other solutions.
+
+Try up to 45 guides ordered by estimated normal error in groups of three.
+Rank the actual IK candidates within each group by candidate_quality,
+including actual nominal normal error. Keep the existing segment
+work and time bounds, four candidate attempts per group, original
+fallback, preflight, physical travel, motion, support, volume, post-
+deposition and seam checks. Verify local and next-contour targets on
+the real private suffix before commit. No change to the source height
+intervals, acceptance thresholds or geometric objective order.
+
+tests/Examples/test_stress03_profile2066_v301.py uses the recorded
+edge and both rejection traces from 20261220T085712-67d440fd. It
+reconstructs their actual bead prisms and checks the new proposals at
+the original interval flow. Isolated .301 replay v520 completed the
+wall at 90646 commands before the intentional boundary stop, with
+state and replay recording disabled for the probe. Full production
+logging remains enabled in v522. See artifacts/v500, v508, v512,
+v516, v518 and v520 for subsystem reports in profile.html.
+
+250 focused checks passed (v521). Fully logged v522 accepted roll/pitch
+(−6, 0) and (−21, −20) degrees at events 677 and 811. The resulting
+actual end-normal errors were 5.990472 and 28.821805 degrees. The last
+motion therefore uses substantial orientation fallback. Event 812
+completed edge 47 with three extrusions and three beads, 0.00447857870794021
+mm filament vs 0.004478578707936758 nominal. The endpoint and contour
+hash matched (v523), with event 1818 completing contour 2066 at 90646
+commands. This verifies local recovery only. The historical held-only
+Stress 04 contour 177 checks still failed under both indexes on .300
+(v502), with three real rotary moves and two mode switches.
+
 # 2026-12-20.300 — retain seam recovery at a restored first edge
 
 Stress 03 .299 production run 20261220T083322-b5e20703 completed

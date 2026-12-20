@@ -585,9 +585,67 @@ def try_arc_subdivision(p, split, point, normal, tangent, rotary, extrusion, bud
     return True
 
 
+def _profile_access_guides(p, start, point, start_normal, normal, extrusion):
+    """Rank bounded orientation probes using an ideal straight, held bead.
+
+    These approximate prisms are proposal filters only. The actual swept
+    trace and deposited material still need their own independent proof.
+    """
+    from .future_access import _contains_ball
+    from .math3d import angle
+    from .quality import deposition_height
+
+    chord = point - start
+    length = np.linalg.norm(chord)
+    if length <= PATH_POSITION_EPSILON:
+        return
+    axis = chord / length
+    side = np.cross(axis, start_normal)
+    if np.linalg.norm(side) < 1e-8:
+        return
+    side /= np.linalg.norm(side)
+    base = np.cross(side, axis)
+    initial_pitch = np.arcsin(np.clip(start_normal @ axis, -1., 1.))
+    area = extrusion * np.pi * (p.machine.filament_diameter / 2)**2 / length
+    proposals = []
+    for roll in range(-90, 91, 3):
+        p.audit.checkpoint()
+        theta = np.deg2rad(roll)
+        up = base*np.cos(theta) + side*np.sin(theta)
+        axes = np.column_stack((axis, np.cross(up, axis), up))
+        for pitch in (0, -10, 10, -20, 20, -30, 30, -45, 45, -60, 60):
+            beta = initial_pitch + np.deg2rad(pitch)
+            if abs(beta) >= np.pi/2:
+                continue
+            guide = up*np.cos(beta) + axis*np.sin(beta)
+            error = max(angle(guide, start_normal), angle(guide, normal))
+            height = p._layer_thickness
+            if error > p.settings.orientation_tolerance:
+                height = deposition_height(height, error)
+            bead = ((start+point-height*up)/2, axes,
+                    np.array([length, area/height, height])/2)
+            if not any(_contains_ball(bead, x, r) for _, x, r in p._future_access_targets):
+                proposals.append((error, roll, pitch, guide))
+    # Nearer source orientations get the first search slots. Rank actual
+    # machine candidates from each group by the ordinary golden objectives.
+    proposals.sort(key=lambda item: item[0])
+    for i in range(0, min(45, len(proposals)), 3):
+        yield [(roll, pitch, guide) for _, roll, pitch, guide in proposals[i:i+3]]
+
+
+def _transverse_guides(parallel, transverse, side):
+    for degrees in (3., 6., 12.):
+        theta = np.deg2rad(degrees)
+        group = []
+        for sign in (-1, 1):
+            guide = parallel + np.cos(theta)*transverse + sign*np.sin(theta)*side
+            group.append((sign*degrees, 0., guide/np.linalg.norm(guide)))
+        yield group
+
+
 def try_access_reframe(p, point, normal, tangent, rotary, extrusion, start_normal,
                        quality_limit, budget):
-    """Try a transverse bead tilt inside an already private whole-wall proof.
+    """Try a private stroke from a checked nonextruding reorientation.
 
     Rotate the arrival guide about the source chord, leaving both source
     normals and all TCP targets intact. A different endpoint alone can leave
@@ -597,9 +655,11 @@ def try_access_reframe(p, point, normal, tangent, rotary, extrusion, start_norma
     from .math3d import angle
     from .kinematics import Candidate
     from .quality import candidate_quality
-    from .future_access import preserves_future_access
+    from .future_access import preserves_future_access, preserves_local_access
 
-    if (not isinstance(p.audit, TrialAudit) or not p.support.beads
+    profiled = (getattr(p, '_height_profile', None) is not None
+                and not getattr(p, '_defer_local_access_in_complete_trial', False))
+    if (not (profiled or isinstance(p.audit, TrialAudit)) or not p.support.beads
             or not getattr(p, '_future_access_targets', ())
             or p._verify_prefix is not None or p.world.material_geometry is not p.support
             or p.world.assumed_solids or not p.world.has_material_geometry()):
@@ -619,20 +679,19 @@ def try_access_reframe(p, point, normal, tangent, rotary, extrusion, start_norma
     # Take only a bounded share of the enclosing source-edge deadline.
     try:
         with p.audit.optional_search_deadline(min(6., .2*p.settings.segment_time_limit)):
-            for degrees in (3., 6., 12.):
-                theta = np.deg2rad(degrees)
+            groups = (_profile_access_guides(p, start, point, start_normal, normal, extrusion)
+                      if profiled else _transverse_guides(parallel, transverse, side))
+            for guides in groups:
                 options = []
-                for sign in (-1, 1):
-                    guide = parallel + np.cos(theta)*transverse + sign*np.sin(theta)*side
-                    guide /= np.linalg.norm(guide)
+                for roll, pitch, guide in guides:
                     for c in p._candidates(point, guide, tangent, rotary, expand=False):
                         bed = c.pose.frames[p.machine.bed][:3,:3]
                         error = angle(c.pose.up, bed @ normal)
                         if error <= quality_limit and p.world.check_pose(c.pose, point).clear:
-                            options.append(Candidate(c.pose, c.score, c.position_error, error,
+                            options.append((Candidate(c.pose, c.score, c.position_error, error,
                                 c.tangent_error, c.rotary, True, error > p.settings.orientation_tolerance,
-                                c.endpoint_key))
-                for c in sorted(options, key=candidate_quality)[:4]:
+                                c.endpoint_key), roll, pitch))
+                for c, roll, pitch in sorted(options, key=lambda row: candidate_quality(row[0]))[:4]:
                     if budget['remaining'] <= 1:
                         return False
                     budget['remaining'] -= 1
@@ -647,6 +706,7 @@ def try_access_reframe(p, point, normal, tangent, rotary, extrusion, start_norma
                             t._print_segment(point, normal, tangent, rotary, extrusion, 0, work)
                             if (len(t.support.beads) <= trial.b
                                     or not seam_overlap(t.support.beads[trial.b-1], t.support.beads[trial.b])
+                                    or not preserves_local_access(p, trial)
                                     or not preserves_future_access(p, trial)):
                                 continue
                             t.audit.checkpoint()
@@ -654,7 +714,7 @@ def try_access_reframe(p, point, normal, tangent, rotary, extrusion, start_norma
                         if exc.code not in _RETRYABLE:
                             raise
                         p.audit.emit('access_reframe_declined', 'Private access reorientation declined',
-                                     data={'degrees': degrees, 'reason': exc.as_reason()})
+                                     data={'degrees': abs(roll), 'roll': roll, 'pitch': pitch, 'reason': exc.as_reason()})
                         p.audit.checkpoint()
                         continue
                     p.audit.checkpoint()
@@ -672,5 +732,5 @@ def try_access_reframe(p, point, normal, tangent, rotary, extrusion, start_norma
     # Publish outside the retry handler. A commit failure must propagate.
     trial.commit()
     p.audit.emit('access_reframe_committed', 'Reoriented at the prior TCP and verified the stroke',
-                 data={'degrees': degrees, 'normal_error': c.orientation_error, 'point': point})
+                 data={'degrees': abs(roll), 'roll': roll, 'pitch': pitch, 'normal_error': c.orientation_error, 'point': point})
     return True

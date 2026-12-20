@@ -2674,8 +2674,8 @@ class Planner:
             raise PlanningError('NO_DEPOSITION_ROUTE','Fixed-frame proposal failed a deposition check',
                                 point=point, causes=reasons.records())
         if (depth == 0 and self._curve is None
-                and getattr(self, '_in_profiled_seam_trial', False)
-                and getattr(self, '_defer_local_access_in_complete_trial', False)
+                and getattr(self, '_height_profile', None) is not None
+                and getattr(self, '_future_access_targets', ())
                 and not budget.get('access_reframe')
                 and any(row.get('code') == 'FUTURE_ACCESS_BLOCKED' for row in reasons.records())):
             from .deposition_recovery import try_access_reframe
