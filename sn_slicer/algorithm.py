@@ -1,8 +1,9 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2026-12-20.290"
+ALGORITHM_REVISION = "2026-12-20.291"
 ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES.md"
 ALGORITHM_CHANGES = (
+    "verify-partial-edge-progress-against-accepted-nominal-endpoint",
     "restore-profiled-wall-front-for-local-access-screening",
     "exclude-incomplete-edge-events-from-completed-contour-boundaries",
     "validate-partial-source-edge-boundaries-before-contour-continuation",

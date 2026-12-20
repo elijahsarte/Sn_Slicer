@@ -3540,6 +3540,9 @@ class Planner:
 
     @timed('recovery.prefix')
     def _restore_prefix(self, resume):
+        if getattr(resume, 'checkpoint', None) and resume.checkpoint.get('edge_position') is not None:
+            from .resume_index import validate_edge_progress
+            validate_edge_progress(resume.path_state, resume.checkpoint, resume.instructions)
         # Both indexed restoration and FK replay use checkpoint dimensions.
         # Validate the entire prefix before either mutates physical state.
         for index, command in enumerate(resume.instructions):

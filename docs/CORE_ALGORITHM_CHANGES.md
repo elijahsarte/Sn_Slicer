@@ -1,3 +1,32 @@
+# 2026-12-20.291 — cross-check edge progress against the nominal target
+
+The Stress 03 contour 13 fixture in .290 has three edges. At command
+20286 the first is complete. Changing only the cursor to 2 still passed
+the range checks. Native .290 attempted the wrong remaining edge and
+reported NO_DEPOSITION_ROUTE (artifacts/v413/log). This was injected
+checkpoint damage. No inference about machine feasibility follows.
+
+sn_slicer/planner.py calls sn_slicer/resume_index.py before either
+material restoration path. Require the checkpoint count to match the
+command prefix. Cursor 0 requires the original path entry count. For
+a positive cursor p, require a longer prefix ending in extrusion and
+compare its nominal target with points[ends[p−1]] componentwise to
+1e−10 mm absolute tolerance. These are two records of the intended
+endpoint, independent of actual joint reach or TCP deviations.
+Inconsistency raises RESUME_GEOMETRY_MISMATCH. Repeated endpoints or
+coordinated damage can still mask an incorrect cursor.
+
+tests/Examples/test_stress03_edge_progress_v291.py uses the original
+command and path metadata with placeholders for earlier commands.
+Both shifted cursors passed unchecked on .290 (artifacts/v414/log).
+The intact cursor was accepted. Native .291 rejected the damaged copy
+with zero commands restored (artifacts/v416). The intact replay completed
+both remaining edges with exact commands and byte-identical incremental
+material arrays (artifacts/v417 and v419). Across two Stress 03 snapshots
+the new guard accepted all 16909 recorded partial boundaries, including
+2417 entries before the first edge (artifacts/v418/log).
+The combined stress and recovery selection passed 156 tests (artifacts/v415/log).
+
 # 2026-12-20.290 — restore profiled wall access screening
 
 The .283 Stress 03 run 20261220T070713-781f646f recorded a three-edge

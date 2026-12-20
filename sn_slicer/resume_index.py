@@ -130,3 +130,33 @@ def validate_edge_boundary(state, checkpoint, bead_count):
         raise PlanningError('RESUME_GEOMETRY_MISMATCH',
                             'Invalid source-edge cursor, endpoint order or frozen support boundary')
     return int(position), int(limit)
+
+
+def validate_edge_progress(state, checkpoint, commands):
+    """Compare the cursor with the accepted nominal command, independent of FK."""
+    from .audit import PlanningError
+
+    try:
+        position = checkpoint['edge_position']
+        begin = state['path_begin']
+        count = len(commands)
+        valid = (type(position) is int and 0 <= position < len(state['ends'])
+                 and type(begin) is int and 0 <= begin <= count
+                 and count == checkpoint['instructions'])
+        if valid and position == 0:
+            valid = count == begin
+        elif valid:
+            end = state['ends'][position-1]
+            command = commands[-1]
+            target = np.asarray(state['points'][end], dtype=float)
+            point = np.asarray(command.point, dtype=float)
+            valid = (count > begin and command.kind == 'extrude'
+                     and target.shape == point.shape == (3,)
+                     and np.isfinite(target).all()
+                     and np.allclose(point, target, rtol=0., atol=1e-10))
+    except (KeyError, IndexError, TypeError, ValueError, OverflowError):
+        valid = False
+    if not valid:
+        raise PlanningError('RESUME_GEOMETRY_MISMATCH',
+                            'Saved source-edge progress disagrees with the command prefix',
+                            instruction=len(commands))
