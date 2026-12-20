@@ -67,3 +67,39 @@ def test_profile_guide_leaves_all_sampled_targets_open_at_original_flow(piece):
             width = amounts[piece]*np.pi*(diameter/2)**2/(np.linalg.norm(end-start)*height)
             support.add(start, end, guide, height, width)
             assert not any(_contains_ball(support.beads[-1], x, r) for _, x, r in targets)
+
+
+def test_logged_edge_47_replays_checked_endpoints_filament_and_access():
+    """Native .301 v522 checkpoint 812. Recheck FK and logged bead geometry."""
+    from sn_slicer.config import Machine
+    from sn_slicer.deposition_recovery import seam_overlap
+    from sn_slicer.kinematics import Kinematics
+
+    fixtures = Path(__file__).parent/'fixtures'
+    manifest = json.loads((fixtures/'stress03_native_settings_v107.json').read_text())
+    machine = Machine.model_validate(manifest['machine'])
+    kinematics = Kinematics(machine)
+    with gzip.open(fixtures/'stress03_profile2066_v301.json.gz', 'rt') as f:
+        s = json.load(f)['state']
+    with np.load(fixtures/'stress03_profile2066_2_v301.npz') as blocked:
+        targets = list(zip(blocked['targets'], blocked['radii']))
+    with np.load(fixtures/'stress03_accepted2066_v301.npz') as accepted:
+        beads = list(zip(accepted['centers'], accepted['axes'], accepted['halves']))
+        assert len(beads) == 3
+        assert all(seam_overlap(a, b) for a, b in zip(beads, beads[1:]))
+        assert not any(_contains_ball(bead, x, r) for bead in beads for x, r in targets)
+        a, b = np.asarray(s['points'][46:48])
+        u, _, amounts = height_profile_intervals(np.asarray(s['physical_heights'][46:48]),
+            s['scales'][46:48], s['amounts'][46], s['thickness'])
+        np.testing.assert_allclose(accepted['extrusion'], amounts, rtol=1e-9, atol=1e-12)
+        for i, (center, axes, half) in enumerate(beads):
+            q0, q1 = accepted['q0'][i], accepted['q1'][i]
+            assert np.all(np.minimum(q0, q1) >= kinematics.minimum)
+            assert np.all(np.maximum(q0, q1) <= kinematics.maximum)
+            points, _ = kinematics.part_poses(np.stack([q0,q1]))
+            expected = a + u[i:i+2,None]*(b-a)
+            np.testing.assert_allclose(points, expected, atol=1e-9, rtol=0.)
+            np.testing.assert_allclose(center+axes[:,2]*half[2], points.mean(axis=0), atol=1e-9, rtol=0.)
+            assert 2*half[2] == pytest.approx(accepted['height'][i])
+            volume = accepted['extrusion'][i]*np.pi*(machine.filament_diameter/2)**2
+            assert 8*np.prod(half) == pytest.approx(volume, rel=1e-9)
