@@ -3434,7 +3434,7 @@ class Planner:
                         defer_local=(getattr(self,'_defer_local_access_in_complete_trial',False)
                                      and getattr(self,'_in_profiled_seam_trial',False)
                                      and isinstance(self.audit,TrialAudit))
-                        targets=local_short_targets(points,ends,position,self.settings,path_index) if path.role=='wall' and path.front is None and not defer_local else ()
+                        targets=local_short_targets(points,ends,position,self.settings,path_index) if path.role=='wall' and getattr(path,'front',None) is None and not defer_local else ()
                         with local_access_scope(self,targets):
                             print_height_profile(self,points[i-1],points[i],normals[i-1],normals[i],tangent,
                                                  point_rotary,float(amounts[i-1]),physical_heights[i-1:i+1],scales[i-1:i+1],thickness)

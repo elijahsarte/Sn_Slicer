@@ -1,3 +1,28 @@
+# 2026-12-20.298 — support legacy direct profiled edge replay
+
+The .297 suite and isolated Stress 15 replay (artifacts/v474 and v477)
+failed before printing the remaining contour. Historical direct callers
+can provide only role, layer, widths and extrusion. sn_slicer/planner.py
+read path.front unconditionally in the profiled wall branch, even though
+the indexed restore adapter already defaults an absent front to None.
+
+In _execute_path_edges a missing front now has the same meaning as
+explicit None. Keep local short-return screening for ordinary profiled
+walls, unless the existing isolated whole-wall deferral applies. Explicit
+lateral fronts remain excluded from this screen. No motion or material
+acceptance criterion changes. tests/test_legacy_wall_front_v298.py
+checks the actual dispatcher in all three cases. Only the absent field
+failed on .297 (v479), and all three passed on .298 (v480).
+
+Native direct replay of tests/Examples/calibrate_position_v133.py with
+factor 0.005 from edge 447 (v478) restored 235404 commands. All seven
+remaining source edges and 15 scalar intervals passed with 31 added
+commands, a maximum relative sample deviation of 5.76e-13 and commanded
+filament 0.07623459972967657 mm against 0.07623459972967701 mm nominal.
+This establishes one direct contour continuation only.
+The focused suite passed 233 checks (v481). The longer suite started
+on .297 and its subprocesses can import the updated checkout.
+
 # 2026-12-20.297 — retain private wall enclosure evidence
 
 Stress 03 .295 run 20261220T081431-8845d200 stopped in chunk 002,
