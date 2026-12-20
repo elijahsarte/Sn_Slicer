@@ -1,3 +1,32 @@
+# 2026-12-20.292 — retain the verification target after a second interruption
+
+Stress 03 .283 trial 20261220T070713-781f646f, chunk 002, layer 61,
+contour 783. The checkpoint covers 41022 commands at edge position 6.
+Command 41023 still requires reproduction. Interrupting recovery at the
+machine event on .291 left the accepted prefix intact but silently lost
+the pending command on reload (artifacts/v420/log).
+
+sn_slicer/recovery.py now reads the inherited verification prefix in a
+state log. For n available records and a longer target of length m,
+retain only checkpoints through n and append target records [n,m) for
+verification. Reject a conflicting explicit requested count. While this
+suffix remains pending, automatic retry cannot classify it as a failed
+child edge and discard it. Explicit selection of the earlier checkpoint
+remains available. This cannot recover targets absent from older logs
+and does not change replay file decoding.
+
+tests/Examples/test_stress03_pending_v292.py uses the final 19 commands
+in fixtures/stress03_pending_v292.json with rebased checkpoint metadata
+and placeholder material for selection. The pending case failed on .291
+(artifacts/v422/log). The full .292 interruption restored both the exact
+41022-command boundary and 41023-command verification prefix
+(artifacts/v423/log). The combined selection passed 158 tests. A second
+selection with the failed-edge guard assertion passed 17 tests
+(artifacts/v424 and v425).
+Native continuation from the interrupted child verified the pending command
+and reached 41061 with 39 identical commands and five byte-identical
+material arrays against the direct restart (artifacts/v426 and v427).
+
 # 2026-12-20.291 — cross-check edge progress against the nominal target
 
 The Stress 03 contour 13 fixture in .290 has three edges. At command

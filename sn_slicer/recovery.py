@@ -49,6 +49,7 @@ class SavedSlice:
     path_states: dict = field(default_factory=dict)
     terminal_result: dict | None = None
     source_revision: str | None = None
+    pending_verification: bool = False
 
     @cached_property
     def _checkpoint_index(self):
@@ -100,6 +101,9 @@ class SavedSlice:
         failure, an exact indexed material boundary, and a source-edge cursor.
         Do not rewind unrelated paths, arbitrary selections, or completed jobs.
         """
+        if self.pending_verification:
+            # Unreproduced parent commands are not a failed child trial.
+            return None
         terminal = self.terminal_result or {}
         if terminal.get('stage') != 'failure':
             return None
@@ -177,6 +181,7 @@ def load_saved_slice(path, *, allow_preview=False):
     selected_chunks = None
     terminal_result = None
     source_revision = None
+    pending_verification = False
     # The replay stores many tiny exact numeric pages and repetitive static
     # checkpoint fields. Retain arrays, not millions of boxed Python floats.
     # Consecutive equal static values share references; checkpoint data is
@@ -304,6 +309,17 @@ def load_saved_slice(path, *, allow_preview=False):
                 if inherited.get('path_state') is not None:
                     state=inherited['path_state'];path_states[state['id']]=state
                 selection_history=inherited.get('selection_history',[])
+            # A second interruption may precede even the first verification
+            # command. Only existing child records may own checkpoints.
+            target = inherited.get('verification_prefix')
+            if target and len(records) < len(target):
+                requested = inherited.get('requested_instruction_count')
+                if requested is not None and requested != len(target):
+                    raise PlanningError('RESUME_PREFIX', 'Inconsistent inherited verification count')
+                copied = len(records)
+                checkpoints = [c for c in checkpoints if c.get('instructions', -1) <= copied]
+                records.extend((i, Instruction(**target[i])) for i in range(copied, len(target)))
+                pending_verification = True
             chunk_test=reader.state('chunk_test',{})
             if not chunk_test and inherited.get('selected_chunks'):
                 chunk_test={'selected':inherited['selected_chunks']}
@@ -329,4 +345,4 @@ def load_saved_slice(path, *, allow_preview=False):
     selection_history=_schedule_positions(selection_history,instructions)
     return SavedSlice(path, document, machine, settings, instructions, checkpoints,
                       component_meshes, selected_chunks, selection_history, shortcut_adoptions,path_states,
-                      terminal_result, source_revision)
+                      terminal_result, source_revision, pending_verification)
