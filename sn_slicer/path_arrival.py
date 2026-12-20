@@ -105,7 +105,7 @@ def reversed_open_path(path, mapped):
                     volume_scales=mapped.volume_scales[::-1].copy(), thickness_scales=thickness))
 
 
-def plan_with_arrival_recovery(planner, chunk, path, mapped, material_area, path_index):
+def plan_with_arrival_recovery(planner, chunk, path, mapped, material_area, path_index, *, resume_first=None):
     """Retry another exact start before any material from this path is emitted."""
     boundary = len(planner.plan.instructions)
     allow_edge_retry = getattr(planner.settings, 'instruction_shortcut_version', 0) >= 6
@@ -117,12 +117,21 @@ def plan_with_arrival_recovery(planner, chunk, path, mapped, material_area, path
 
     try:
         with advisory_path_motion():
+            if resume_first is not None:
+                return resume_first()
             return planner._plan_path_impl(chunk, path, mapped, material_area, path_index)
     except PlanningError as original:
-        arrival_failure = (original.code in {'NO_ARRIVAL_ROUTE', 'BUILD_DIRECTION_UNREACHABLE'}
+        arrival_failure = (resume_first is None and original.code in {'NO_ARRIVAL_ROUTE', 'BUILD_DIRECTION_UNREACHABLE'}
                            and len(planner.plan.instructions) == boundary)
+        # An expired restored first segment may offer just one private
+        # whole-wall alternative. Never restart that segment or extend
+        # its enclosing deadline, and never retry after an extrusion.
+        timed_out = (resume_first is not None and original.code == 'SEGMENT_TIME_LIMIT'
+                     and path.role == 'wall' and mapped.thickness_scales is not None
+                     and _closed_to_roundoff(path.points))
         first_edge_failure = (allow_edge_retry and getattr(planner, '_verify_prefix', None) is None
-                              and original.code in {'NO_DEPOSITION_ROUTE', 'UNSUPPORTED_MOTION'} and untouched())
+                              and (timed_out or original.code in {'NO_DEPOSITION_ROUTE', 'UNSUPPORTED_MOTION'})
+                              and untouched())
         if not (arrival_failure or first_edge_failure):
             raise
         reverse = reversed_open_path(path, mapped)
@@ -156,6 +165,8 @@ def plan_with_arrival_recovery(planner, chunk, path, mapped, material_area, path
                     planner.audit.emit('arrival_seam_recovered', 'Validated the alternate wall in a private trial',
                                        data={'source_vertex':position, 'original_geometry_retained':True})
                     return True
+            if timed_out:
+                raise original
             try:
                 with advisory_path_motion():
                     result = planner._plan_path_impl(chunk, proposal, values, material_area, path_index,

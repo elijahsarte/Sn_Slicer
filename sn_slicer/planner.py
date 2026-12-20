@@ -3255,7 +3255,7 @@ class Planner:
                   'quality_degradation':self.plan.stats.get('quality_degradation')})
         self._edge_bead_cursor=len(self._path_beads)
 
-    def _continue_saved_edges(self,chunk,resume,path_index):
+    def _continue_saved_edges(self,chunk,resume,path_index, *, prepared=None):
         from types import SimpleNamespace
         from .support import SupportedPath
         state=resume.path_state; checkpoint=resume.checkpoint
@@ -3295,11 +3295,27 @@ class Planner:
         arrays[7]=float(state['thickness'])
         previous=self._path_support;self._path_support=self.support.frozen()
         self._path_support._bead_limit=limit
-        try:
+        def continue_edges():
             return self._execute_path_edges(chunk,path,mapped,*arrays,
                 {int(k):v for k,v in state['roundoff_transfers'].items()},
                 {int(k):v for k,v in state['recovered'].items()},path_index,
                 position_start=position,path_state_id=state['id'])
+
+        try:
+            # At the original arrival, no extrusion has yet fixed a seam.
+            # Execute the saved state first. Use the verified prepared path
+            # only for alternatives, since compaction can remove markers.
+            if (prepared is not None and position == 0 and not self._path_beads
+                    and state['path_begin'] == len(self.plan.instructions)
+                    and path.role == 'wall' and path.front is None and self._curve is None):
+                original, values, area = prepared
+                if (original.role == path.role and original.front is None
+                        and values.thickness_scales is not None
+                        and np.array_equal(mapped.source_points[0], values.source_points[0])):
+                    from .path_arrival import plan_with_arrival_recovery
+                    return plan_with_arrival_recovery(self, chunk, original, values, area, path_index,
+                                                      resume_first=continue_edges)
+            return continue_edges()
         finally:self._path_support=previous
 
     def _execute_path_edges(self,chunk,path,mapped,points,normals,edges,lengths,ends,strategies,
@@ -4230,7 +4246,7 @@ class Planner:
                                 try:
                                     with self.audit.scope(layer=path.layer,contour=path_index,evaluation='toolpath'):
                                         with contour_access_scope(self, cursor, chunk, path, mapped, task.whole):
-                                            self._continue_saved_edges(chunk,resume,path_index)
+                                            self._continue_saved_edges(chunk,resume,path_index, prepared=(path, mapped, material_area))
                                     path_count+=1
                                     self._emit_resume_checkpoint('resume_checkpoint','Completed recovered source path',level='DEBUG',
                                         data={**self._resume_path_boundary,'instructions':len(self.plan.instructions),'beads':self._path_beads,

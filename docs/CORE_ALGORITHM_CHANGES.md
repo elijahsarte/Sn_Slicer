@@ -1,3 +1,53 @@
+# 2026-12-20.300 — retain seam recovery at a restored first edge
+
+Stress 03 .299 production run 20261220T083322-b5e20703 completed
+contour 2048 of chunk 002, layer 155 in the same trial as contour
+2047. Events 6165 and 6166 recorded a strict timeout and rejected
+post-deposition exit, respectively. After the ordinary arrival at
+86744 commands (event 6195), the first edge failed with NO_DEPOSITION_ROUTE.
+The alternate seam at vertex 31 saw 58 local advisory rejections before
+a deferred private trial completed 196 edges and 434 beads. The final
+87178-command checkpoint, event 20392, precedes the harness's intentional
+Boundary exception. The independent production continuation v491 restored
+that checkpoint.
+
+Restoring event 6195 instead bypassed the fresh planner's arrival
+alternatives. Isolated .299 replay 20261220T083934-5778d32c timed out
+at (−2.122854, 5.924336, 24.334131) after only retract, transform and
+unretract, with no alternate offered. The timing outcome differs from
+the original first-edge error. Both can leave a wall untouched.
+
+sn_slicer/planner.py now passes the hash-checked prepared contour into
+the partial dispatcher. Require cursor zero, no path beads, unchanged
+path-begin count, a profiled wall with the original source start and
+no lateral front or arc. Keep the restored frozen support, contour
+lookahead and compacted state for the first attempt. In
+sn_slicer/path_arrival.py use that attempt in the existing first-edge
+recovery policy. A restored closed wall whose segment deadline expired
+can offer just one private alternate wall with the normal arrival cap,
+after checking the enclosing deadline. A declined proof propagates
+the original timeout. Never extend the failed segment. No alternative
+after an extrusion, during prefix verification, or on cancellation.
+
+tests/Examples/test_stress03_arrival2048_v300.py replays the captured
+state and original geometry with motion and proof spies. Its fixture
+retains the 201 compacted and 266 prepared samples separately. The
+tests check the alternate vertex, original exception, frozen support
+and suffix protections. The isolated trials disable replay and state
+recording to fit the workspace. Production logging remains unchanged.
+
+248 focused tests passed (v497). Native .300 replay v496 declined the
+private wall on a deadline after 376 private commands, preserving the
+original timeout at 86747 commands. A repeat with less competing work
+(v498) completed contour 2048 at 87186 commands before the intentional
+harness stop. Comparing with v487 from the same 86744 boundary (v501),
+all 394 extrusion instructions matched exactly and the retry added
+eight transform commands. Both reported 434 beads and 1.529656687675545
+mm of filament. This is timing-sensitive recovery of one wall. Profiles
+are in artifacts/v{487,491,492,496,498}/profile.html. The separate .297
+full suite was interrupted during native preparation with failures
+already reported and no final summary.
+
 # 2026-12-20.299 — reorient at the prior TCP after trapping the next wall
 
 Stress 03 .297 replay 20261220T082638-a217823d started at 86367
