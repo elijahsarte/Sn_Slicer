@@ -1,0 +1,89 @@
+[
+  {
+    "chunk": "chunk-001",
+    "path_index": 27,
+    "first_available_layer": 1,
+    "regions": [
+      {
+        "bottom_mm": 0.0,
+        "top_mm": 4.0,
+        "reference_height_mm": 2.0,
+        "first_layer": 1,
+        "last_layer": 8,
+        "area_mm2": 615.3126446902008,
+        "islands": 1,
+        "holes": 0,
+        "maximum_boundary_tolerance_mm": 4e-06
+      },
+      {
+        "bottom_mm": 4.0,
+        "top_mm": 27.200000000000003,
+        "reference_height_mm": 15.600000000000001,
+        "first_layer": 11,
+        "last_layer": 66,
+        "area_mm2": 81.0,
+        "islands": 1,
+        "holes": 0,
+        "maximum_boundary_tolerance_mm": 4e-06
+      }
+    ],
+    "virtual_subchunks": [
+      {
+        "type": "homogeneous",
+        "bottom_mm": 0.0,
+        "top_mm": 4.0,
+        "first_layer": 1,
+        "last_layer": 8,
+        "islands": 1
+      },
+      {
+        "type": "homogeneous",
+        "bottom_mm": 4.0,
+        "top_mm": 27.200000000000003,
+        "first_layer": 11,
+        "last_layer": 66,
+        "islands": 1
+      }
+    ],
+    "committed_prefix_unchanged": true
+  },
+  {
+    "chunk": "chunk-002",
+    "path_index": 0,
+    "first_available_layer": 0,
+    "regions": [
+      {
+        "bottom_mm": 19.61652933499841,
+        "top_mm": 23.321575874329888,
+        "reference_height_mm": 21.46905260466415,
+        "first_layer": 57,
+        "last_layer": 64,
+        "area_mm2": 144.00000000000009,
+        "islands": 4,
+        "holes": 0,
+        "maximum_boundary_tolerance_mm": 4e-06
+      }
+    ],
+    "virtual_subchunks": [
+      {
+        "type": "variable",
+        "bottom_mm": -2.860548774860611,
+        "top_mm": 19.61652933499841
+      },
+      {
+        "type": "homogeneous",
+        "bottom_mm": 19.61652933499841,
+        "top_mm": 23.321575874329888,
+        "first_layer": 57,
+        "last_layer": 64,
+        "islands": 4
+      },
+      {
+        "type": "variable",
+        "bottom_mm": 23.321575874329888,
+        "top_mm": 46.921575231453836
+      }
+    ],
+    "committed_prefix_unchanged": true
+  }
+]

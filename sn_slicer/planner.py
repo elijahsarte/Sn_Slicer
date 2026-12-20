@@ -3765,6 +3765,7 @@ class Planner:
                     inherited_page=dict(sphere_start=0,bead_start=0,centers=c,radii=r,bead_centers=b,bead_axes=a,bead_halves=h,complete_geometry=resume.material_pages[-1]['complete_geometry'])
                 self.audit.set_state('inherited_resume',{
                     'instructions':[asdict(i) for i in resume.instructions],
+                    'shortcut_adoptions':resume.shortcut_adoptions,
                     'checkpoint':inherited_checkpoint,'material_page':inherited_page,'path_state':getattr(resume,'path_state',None),'beads':[[i,*shape] for i,shape in resume.beads.items()],
                     'selected_chunks':resume.selected_chunks,'selection_history':resume.selection_history,
                     'verification_prefix':[asdict(i) for i in resume.verification_prefix]

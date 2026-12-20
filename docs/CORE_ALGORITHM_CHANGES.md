@@ -1,3 +1,30 @@
+# 2026-12-20.293 — preserve section certificates on repeated restart
+
+Stress 03 trial 20261220T070713-781f646f recorded shortcut adoptions at
+events 4825 and 157371 (chunk 001 path 27 and chunk 002 path 0).
+Interrupting .292 recovery at the machine event preserved the 41022
+accepted commands and the 41023-command verification target but lost
+both adoptions (artifacts/v429/log). The prepared-path replay in .292
+still succeeded. The observed failure was missing certificate history.
+
+sn_slicer/planner.py now embeds shortcut_adoptions with inherited state
+before prefix reconstruction. sn_slicer/recovery.py preserves parent
+order, matches child events by chunk and path index, suppresses an
+identical replay, and rejects conflicting records at a parent position
+with RESUME_GEOMETRY_MISMATCH. Later independent child events remain.
+The existing geometry certificate regeneration and path hash checks
+still apply. Logs predating this change cannot supply missing records.
+
+tests/Examples/test_stress03_adoptions_v293.py and the recorded fixture
+fixtures/stress03_adoptions_v293.json exercise interruption before,
+between and after installations, a synthetic conflicting record and a
+later event. The first two interruptions lost records on .292
+(artifacts/v430/log). The full .293 child journal preserved the exact
+adoptions, command prefix and verification target (artifacts/v431/log).
+The combined selection passed 163 tests (artifacts/v432). Native continuation
+matched all 39 remaining commands through contour 783 and all five
+material arrays byte for byte (artifacts/v433 and v434).
+
 # 2026-12-20.292 — retain the verification target after a second interruption
 
 Stress 03 .283 trial 20261220T070713-781f646f, chunk 002, layer 61,

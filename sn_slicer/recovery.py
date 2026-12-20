@@ -298,6 +298,21 @@ def load_saved_slice(path, *, allow_preview=False):
             selection_history=[reader.event_data(seq)[1] for seq, in reader.db.execute(
                 "SELECT sequence FROM events WHERE stage='schedule_batch' ORDER BY sequence")]
             inherited=reader.state('inherited_resume',{})
+            # The child can stop before replaying all parent certificates.
+            # Preserve parent order and do not apply a replayed event twice.
+            parent_events = inherited.get('shortcut_adoptions', [])
+            if parent_events:
+                positions = {(e['chunk'], e['path_index']): e for e in parent_events}
+                merged = list(parent_events)
+                for event in shortcut_adoptions:
+                    key = event['chunk'], event['path_index']
+                    if key not in positions:
+                        merged.append(event)
+                    elif positions[key] != event:
+                        raise PlanningError('RESUME_GEOMETRY_MISMATCH',
+                                            'Conflicting inherited section certificates',
+                                            chunk=key[0], contour=key[1])
+                shortcut_adoptions = merged
             inherited_count=len(inherited.get('instructions',[]))
             if (len(records)<inherited_count or (inherited_count and len(records)==inherited_count
                     and not any(c.get('instructions')==inherited_count for c in checkpoints))):
