@@ -2673,6 +2673,16 @@ class Planner:
         if budget.get('fixed_contour_only'):
             raise PlanningError('NO_DEPOSITION_ROUTE','Fixed-frame proposal failed a deposition check',
                                 point=point, causes=reasons.records())
+        if (depth == 0 and self._curve is None
+                and getattr(self, '_in_profiled_seam_trial', False)
+                and getattr(self, '_defer_local_access_in_complete_trial', False)
+                and not budget.get('access_reframe')
+                and any(row.get('code') == 'FUTURE_ACCESS_BLOCKED' for row in reasons.records())):
+            from .deposition_recovery import try_access_reframe
+            budget['access_reframe'] = True
+            if try_access_reframe(self, point, normal, tangent, rotary, extrusion,
+                                  source_start_normal, quality_limit, budget):
+                return
         if depth==0 and not budget.get('preferred_tried'):
             # A provisional split must not starve the independent contact-pose
             # family. Try that family once at the original edge before any

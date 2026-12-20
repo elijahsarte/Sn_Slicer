@@ -1,3 +1,54 @@
+# 2026-12-20.299 — reorient at the prior TCP after trapping the next wall
+
+Stress 03 .297 replay 20261220T082638-a217823d started at 86367
+commands, chunk 002 layer 155 contour 2047. The ordinary direct stroke
+to (−5.31374206, 5.58421071, 21.89931272) and the half step both
+enclosed target 11 (sample 194) on contour 2048. In each captured
+trace all four bead prisms enclosed its 0.08 mm ball. Existing endpoint
+alternatives could still leave the early part of a stroke blocking
+that target. Rotating the sampled normals around their stroke axes by
++3 degrees avoided that predicate in isolation. The test-only controls
+in tests/Examples/test_stress03_access2047_v297.py use the real traces
+and check the modeled prisms, without assuming the rotations are reachable.
+
+sn_slicer/planner.py now offers one bounded retry at depth zero on
+FUTURE_ACCESS_BLOCKED in a deferred, private profiled seam trial.
+sn_slicer/deposition_recovery.py rotates the start normal n around
+the unit source chord a. With v = a(a·n), use the normalized guide
+v + (n−v)cos θ ± (a×n)sin θ for θ = 3, 6, 12 degrees. Solve the
+original endpoint through the configured machine. Compare both signs
+per radius by candidate_quality using the actual end normal error.
+Try up to four candidates per radius. Charge each to the segment work
+budget, leaving at least one unit. Limit the optional search to the
+lesser of six seconds and 20% of the configured segment cap under
+the enclosing optional deadline. Each private attempt has at most
+two seconds within that limit.
+
+Reorient without extrusion at the actual prior TCP using the normal
+alignment, travel and collision checks. Execute one forced stroke on
+private material, keeping original normals, tangent, volume and source
+points. Require the usual motion checks, actual bead seam overlap and
+next-contour access before publishing to the still-private wall. The
+whole-wall proof remains mandatory. Failed proposals leave ordinary
+fallback available. tests/test_access_reframe_v299.py covers ranking,
+rollback, seam gaps, collisions, work bounds, cancellation and live
+planner exclusion. These finite guides cannot prove infeasibility.
+
+Native production replay v487 began from the same .295 checkpoint
+as the failing .296/.297 trials. At event 4706 the first 3-degree
+proposal still enclosed the next target. Event 4722 accepted another
+with 3.789502 degrees of actual source-normal error. Event 6162
+completed all 156 edges, 354 beads and 343 extrusion commands.
+The 86739-command checkpoint has the same path hash as experimental
+v484 at 86737. There were two additional travel commands and 48
+different extrusion records. Maximum absolute component differences
+(v489/strokes.log) were 0.007672 mm for bead centers, 0.025792 for
+axes, 0.007633 mm for bead half extents, 0.00006411 mm for sphere
+centers and 0.006013 mm for radii. Executed filament was 1.3057689168
+mm vs 1.3057689092 mm nominal. This is a complete wall result only.
+241 focused checks passed (v488). The separate full suite started on
+.297 and has failures. No full-suite or complete-model claim.
+
 # 2026-12-20.298 — support legacy direct profiled edge replay
 
 The .297 suite and isolated Stress 15 replay (artifacts/v474 and v477)

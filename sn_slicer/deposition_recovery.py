@@ -583,3 +583,94 @@ def try_arc_subdivision(p, split, point, normal, tangent, rotary, extrusion, bud
                        'work': allowance - work['remaining']})
     trial.commit()
     return True
+
+
+def try_access_reframe(p, point, normal, tangent, rotary, extrusion, start_normal,
+                       quality_limit, budget):
+    """Try a transverse bead tilt inside an already private whole-wall proof.
+
+    Rotate the arrival guide about the source chord, leaving both source
+    normals and all TCP targets intact. A different endpoint alone can leave
+    the first deposited samples obstructing the following contour. Reorient
+    at the previous TCP before testing the entire stroke on private material.
+    """
+    from .math3d import angle
+    from .kinematics import Candidate
+    from .quality import candidate_quality
+    from .future_access import preserves_future_access
+
+    if (not isinstance(p.audit, TrialAudit) or not p.support.beads
+            or not getattr(p, '_future_access_targets', ())
+            or p._verify_prefix is not None or p.world.material_geometry is not p.support
+            or p.world.assumed_solids or not p.world.has_material_geometry()):
+        return False
+    start = p.current_point.copy()
+    chord = point - start
+    length = np.linalg.norm(chord)
+    if length <= PATH_POSITION_EPSILON:
+        return False
+    axis = chord / length
+    parallel = axis * np.dot(axis, start_normal)
+    transverse = start_normal - parallel
+    side = np.cross(axis, start_normal)
+    if np.linalg.norm(side) < 1e-8:
+        return False
+
+    # Take only a bounded share of the enclosing source-edge deadline.
+    try:
+        with p.audit.optional_search_deadline(min(6., .2*p.settings.segment_time_limit)):
+            for degrees in (3., 6., 12.):
+                theta = np.deg2rad(degrees)
+                options = []
+                for sign in (-1, 1):
+                    guide = parallel + np.cos(theta)*transverse + sign*np.sin(theta)*side
+                    guide /= np.linalg.norm(guide)
+                    for c in p._candidates(point, guide, tangent, rotary, expand=False):
+                        bed = c.pose.frames[p.machine.bed][:3,:3]
+                        error = angle(c.pose.up, bed @ normal)
+                        if error <= quality_limit and p.world.check_pose(c.pose, point).clear:
+                            options.append(Candidate(c.pose, c.score, c.position_error, error,
+                                c.tangent_error, c.rotary, True, error > p.settings.orientation_tolerance,
+                                c.endpoint_key))
+                for c in sorted(options, key=candidate_quality)[:4]:
+                    if budget['remaining'] <= 1:
+                        return False
+                    budget['remaining'] -= 1
+                    trial = EdgeTrial(p)
+                    t = trial.planner
+                    try:
+                        with t.audit.deadline(2., operation='access_reframe'):
+                            if not t._align_clearance_pose(c, start, start_normal, quality_limit, point, normal):
+                                continue
+                            work = dict(remaining=1, fixed_contour_only=True, forced_options=[c],
+                                        forced_mode='rotary' if rotary else 'quality_fallback')
+                            t._print_segment(point, normal, tangent, rotary, extrusion, 0, work)
+                            if (len(t.support.beads) <= trial.b
+                                    or not seam_overlap(t.support.beads[trial.b-1], t.support.beads[trial.b])
+                                    or not preserves_future_access(p, trial)):
+                                continue
+                            t.audit.checkpoint()
+                    except PlanningError as exc:
+                        if exc.code not in _RETRYABLE:
+                            raise
+                        p.audit.emit('access_reframe_declined', 'Private access reorientation declined',
+                                     data={'degrees': degrees, 'reason': exc.as_reason()})
+                        p.audit.checkpoint()
+                        continue
+                    p.audit.checkpoint()
+                    break
+                else:
+                    continue
+                break
+            else:
+                return False
+    except PlanningError as exc:
+        if exc.code != 'SEGMENT_TIME_LIMIT':
+            raise
+        p.audit.checkpoint()
+        return False
+    # Publish outside the retry handler. A commit failure must propagate.
+    trial.commit()
+    p.audit.emit('access_reframe_committed', 'Reoriented at the prior TCP and verified the stroke',
+                 data={'degrees': degrees, 'normal_error': c.orientation_error, 'point': point})
+    return True
