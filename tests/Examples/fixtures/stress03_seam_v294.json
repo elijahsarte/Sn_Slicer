@@ -1,0 +1,61 @@
+{
+  "reason": {
+    "code": "NO_DEPOSITION_ROUTE",
+    "message": "No feasible deposition route found in the bounded search; export is blocked",
+    "details": {
+      "point": [
+        -4.9627962741168545,
+        4.8829883421675415,
+        21.21261825914744
+      ],
+      "normal": [
+        -0.5963117913481777,
+        0.6036939847697376,
+        0.5291179644010998
+      ],
+      "chunk": "chunk-002",
+      "layer": 152,
+      "depth": 1
+    },
+    "causes": [
+      {
+        "code": "LOCAL_FUTURE_ACCESS_BLOCKED",
+        "count": 10,
+        "details": {
+          "point": [
+            -4.9627962741168545,
+            4.8829883421675415,
+            21.21261825914744
+          ]
+        }
+      },
+      {
+        "code": "SOURCE_EDGE_REJECTIONS",
+        "point": [
+          -4.958667933069516,
+          4.898029422403951,
+          21.21137100179024
+        ],
+        "causes": [
+          {
+            "code": "LOCAL_FUTURE_ACCESS_BLOCKED",
+            "count": 57,
+            "details": {
+              "point": [
+                -4.958667933069516,
+                4.898029422403951,
+                21.21137100179024
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "commands": 79434,
+  "context": {
+    "chunk": "chunk-002",
+    "layer": 152,
+    "role": "wall"
+  }
+}

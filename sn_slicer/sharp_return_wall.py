@@ -228,10 +228,15 @@ def try_sharp_return_seams(p, chunk, path, mapped, material_area, path_index):
                         return reason.get('code')=='LOCAL_FUTURE_ACCESS_BLOCKED' or any(
                             has_local(child) for child in reason.get('causes',()))
                     strict_timed_out |= not defer_local and exc.code=='SEGMENT_TIME_LIMIT'
-                    local_rejected |= has_local(exc.as_reason()) or any(
+                    reason = exc.as_reason()
+                    local_rejected |= has_local(reason) or any(
                         name=='emit' and args and args[0]=='local_future_access_declined'
                         for name,args,_,_ in t.audit.records)
-                    p.audit.emit('sharp_return_seam_declined','Private sharp-return wall trial declined',level='INFO',data={'source_vertex':vertex,'reverse':reverse,'code':exc.code})
+                    p.audit.emit('sharp_return_seam_declined', 'Private sharp-return wall trial declined',
+                                 level='INFO', data={'source_vertex':vertex, 'reverse':reverse,
+                                                     'code':exc.code, 'reason':reason,
+                                                     'deferred_local_advisory':defer_local,
+                                                     'private_commands':len(t.plan.instructions)-trial.n})
                     p.audit.checkpoint();continue
                 p._path_beads=[];trial.commit()
                 for name in ('_active_chunk','_context','_path_index','_supported_path','_field_active','_curve',

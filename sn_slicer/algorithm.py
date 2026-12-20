@@ -1,8 +1,9 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2026-12-20.293"
+ALGORITHM_REVISION = "2026-12-20.294"
 ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES.md"
 ALGORITHM_CHANGES = (
+    "retain-nested-rejection-reasons-for-private-wall-trials",
     "retain-ordered-geometry-shortcut-adoptions-across-interruptions",
     "retain-unverified-parent-commands-across-repeated-recovery",
     "verify-partial-edge-progress-against-accepted-nominal-endpoint",

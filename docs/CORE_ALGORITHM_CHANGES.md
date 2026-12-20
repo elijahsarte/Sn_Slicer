@@ -1,3 +1,49 @@
+# 2026-12-20.294 — retain private wall rejection details
+
+Stress 03 .290 trial 20261220T074321-c07cf2fd, chunk 002, layer 152,
+contour 2013. At event 367665 the journal recorded NO_DEPOSITION_ROUTE
+at vertex zero but omitted the cause tree. An instrumented .293 replay
+from checkpoint 367663 (79180 commands) reproduced the rejection after
+254 private commands. The exception included LOCAL_FUTURE_ACCESS_BLOCKED
+both directly and under SOURCE_EDGE_REJECTIONS. The same run later
+completed the contour through command 79793 (artifacts/v435). This is
+a bounded proposal rejection, not a conclusion about the whole contour.
+
+sn_slicer/sharp_return_wall.py now attaches the existing PlanningError
+reason tree, deferred advisory flag and private command count to each
+sharp_return_seam_declined event. The count is the private instruction
+list length minus the immutable owner prefix length. Keep the original
+code, vertex and direction fields. No private instructions become
+material, and proposal ordering, deadlines and validation are unchanged.
+This covers exception-based declines only. Boolean proof failures do
+not produce a reason tree.
+
+tests/Examples/test_stress03_seam_v294.py replays the captured exception
+from fixtures/stress03_seam_v294.json through strict and deferred trial
+handling with a stand-in planner. The prior producer lacked the extra event
+fields (artifacts/v437/log). The combined selection passed 164 tests.
+During the first native .294 replay the strict trial timed out after
+218 private commands. The journal retained that reason with its point,
+normal and work limit. Both .293 and .294 reached 79793. All five
+material arrays and all extrusion commands were identical. Commands
+79782 and 79783 (zero-based) were non-extruding transforms with different
+withdrawals, up to 3.000000000000007 mm per coordinate and 3.7733670161
+in joint coordinates. Timing differed by at most 4.52e-17 seconds.
+The comparison used closed journals (artifacts/v435, v438 and v445).
+The deliberate test stop after checkpoint publication is reported as a
+failure by the harness. It is not a production export.
+A second .294 replay with the test suites finished reproduced all 254
+private commands by count and the exact .293 nested reason tree. Both
+withdrawal commands still differed from .293 while the material arrays
+remained identical (artifacts/v446 and v447). The cause of this route
+variation remains unresolved.
+
+The separate Stress 04 selection on .293 had 87 passes and the known
+v125 material-order assertion failure (artifacts/v436). Separating planes
+for all 22949 beads at poses 1, 2 and 4 establish minimum gaps of
+0.150575298, 0.152568877 and 0.159420179 mm against 0.15 mm required
+(artifacts/v443). The original assertion and predicates are unchanged.
+
 # 2026-12-20.293 — preserve section certificates on repeated restart
 
 Stress 03 trial 20261220T070713-781f646f recorded shortcut adoptions at
