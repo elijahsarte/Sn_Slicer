@@ -205,7 +205,19 @@ def seam_overlap(previous, following):
     """
     c0,a0,h0=previous;c1,a1,h1=following
     end=c0+a0[:,0]*h0[0];start=c1-a1[:,0]*h1[0]
-    return bool(np.linalg.norm(end-start)+1e-9 < min(h0[1:])+min(h1[1:]))
+    r0, r1 = min(h0[1:]), min(h1[1:])
+    if np.linalg.norm(end-start)+1e-9 < r0+r1:
+        return True
+    # Tall, narrow prisms can share their top-edge volume even when the
+    # mid-height balls lie far apart. At depth r from each deposition
+    # surface a radius-r ball fits inside both axial limits and the round
+    # endpoint disk whenever r <= min(half_height, half_width).
+    r = min(r0, r1)
+    if not r > 0:
+        return False
+    end_cap = end + (h0[2]-r)*a0[:,2]
+    start_cap = start + (h1[2]-r)*a1[:,2]
+    return bool(np.linalg.norm(end_cap-start_cap)+1e-9 < 2*r)
 
 
 def _held_endpoint_clear(p, start, target, tangent, rotary):
@@ -524,3 +536,50 @@ def prospective_bead_rejection(p,q,point,trace,normals,height,width,affine):
 def prospective_bead_exit_clear(p,q,point,trace,normals,height,width,affine):
     """Compatibility predicate for the full prospective material gate."""
     return prospective_bead_rejection(p,q,point,trace,normals,height,width,affine) is None
+
+
+def try_arc_subdivision(p, split, point, normal, tangent, rotary, extrusion, budget):
+    """Try both arc halves on private material before expanding clearance search."""
+    from .future_access import preserves_future_access, preserves_local_access
+
+    if (p._curve is None or p._field_active or p._verify_prefix is not None
+            or p.world.assumed_solids or p.world.material_geometry is not p.support
+            or not p.world.has_material_geometry() or p._retracted
+            or not np.isfinite(extrusion) or extrusion <= 0):
+        return False
+    allowance = min(32, budget['remaining'] // 2)
+    if allowance < 2:
+        return False
+    work = dict(remaining=allowance, arc_proof=True, aligned=True, preferred_tried=True)
+    midpoint, middle_normal, middle_tangent, _ = split
+    trial = EdgeTrial(p)
+    t = trial.planner
+    try:
+        with p.audit.optional_search_deadline(min(3., p.settings.segment_time_limit * .15)):
+            for target, up, heading in ((midpoint, middle_normal, middle_tangent),
+                                        (point, normal, tangent)):
+                start = len(t.plan.instructions)
+                beads = len(t.support.beads)
+                t._print_segment(target, up, heading, rotary, extrusion / 2, 1, work)
+                amount = sum(c.extrusion for c in t.plan.instructions[start:] if c.kind == 'extrude')
+                if (not np.isfinite(amount) or amount <= 0 or len(t.support.beads) <= beads
+                        or abs(amount - extrusion / 2) > .05 * extrusion / 2 + 1e-12
+                        or not np.allclose(t.current_point, target, atol=1e-8, rtol=0)):
+                    raise PlanningError('NO_DEPOSITION_ROUTE', 'Private arc missed material or endpoint',
+                                        target=target, expected=extrusion / 2, actual=amount)
+            if not preserves_future_access(p, trial) or not preserves_local_access(p, trial):
+                raise PlanningError('NO_DEPOSITION_ROUTE', 'Private arc obstructed a later target')
+            t.audit.checkpoint()
+    except PlanningError as exc:
+        if exc.code not in _RETRYABLE:
+            raise
+        p.audit.checkpoint()
+        t.audit.reject(exc)
+        return False
+    finally:
+        budget['remaining'] -= allowance - max(0, work['remaining'])
+    t.audit.emit('arc_subdivision_verified', 'Validated both halves of the source arc',
+                 data={'commands': len(t.plan.instructions) - trial.n,
+                       'work': allowance - work['remaining']})
+    trial.commit()
+    return True

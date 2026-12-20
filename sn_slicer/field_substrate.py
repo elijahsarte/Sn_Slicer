@@ -69,12 +69,88 @@ def _plane_contact(triangle, origin, normal):
     return a if length_sq == 0. else a+np.clip(np.dot(origin-a, edge)/length_sq, 0., 1.)*edge
 
 
+def _closest_polygon_offset(polygon):
+    """Closest candidate to the origin on a convex, origin-relative face."""
+    edges = np.roll(polygon,-1,axis=0)-polygon
+    squares = np.einsum('ij,ij->i',edges,edges)
+    dots = np.einsum('ij,ij->i',edges,polygon)
+    fractions = np.clip(np.divide(-dots,squares,out=np.zeros_like(dots),where=squares>0.),0.,1.)
+    closest = polygon+fractions[:,None]*edges
+    near = closest[np.argmin(np.linalg.norm(closest,axis=1))]
+    for i in range(1,len(polygon)-1):
+        # Only use explicitly feasible barycentric combinations.
+        basis = (polygon[i:i+2]-polygon[0]).T
+        try:
+            u,v = np.linalg.solve(basis.T@basis,-basis.T@polygon[0])
+        except np.linalg.LinAlgError:
+            continue
+        if u>=0. and v>=0. and u+v<=1.:
+            point = (1.-u-v)*polygon[0]+u*polygon[i]+v*polygon[i+1]
+            if point@point < near@near:
+                near = point
+    return near
+
+
+def _grazing_contact(triangle, top, normal, height, tolerance):
+    """A point on the actual parent face in the saturated height band."""
+    # In top-relative coordinates, |v.n| <= h and |v| = 3h imply
+    # |cos(theta)| <= 1/3. Clip first so interpolation stays on the
+    # triangle and in the axial slab even for long, oblique faces.
+    polygon = triangle-top
+    for sign in (1.,-1.):
+        d = sign*(polygon@normal)-height
+        if np.all(d>0.):
+            return None
+        if np.any(d>0.):
+            clipped = []
+            for i,b in enumerate(polygon):
+                a = polygon[i-1]
+                if (d[i-1]>0.) != (d[i]>0.):
+                    clipped.append(a+(b-a)*(d[i-1]/(d[i-1]-d[i])))
+                if d[i]<=0.:
+                    clipped.append(b)
+            polygon = np.asarray(clipped)
+
+    # The maximum radius occurs at a vertex. The minimum occurs on
+    # an edge or at the orthogonal projection into the face interior.
+    radii = np.linalg.norm(polygon,axis=1)
+    far = polygon[np.argmax(radii)]
+    radius = 3*height
+    if radii.max() < radius-tolerance:
+        return None
+    near = _closest_polygon_offset(polygon)
+    if np.linalg.norm(near)>radius+tolerance:
+        return None
+    if np.linalg.norm(near)>=radius:
+        return top+near
+    if radii.max()<=radius:
+        return top+far
+    # The segment from the minimum to the maximum crosses the sphere.
+    direction = far-near
+    a,b,c = direction@direction,near@direction,near@near-radius**2
+    if a<=0.:
+        return None
+    t = (np.sqrt(max(0.,b*b-a*c))-b)/a
+    return top+near+t*direction if 0.<=t<=1. else None
+
+
 def _tilted_parent_support(top, normal, height, tolerance, substrate, audit):
     """Propose real contact points whose tops stay at the original target."""
     from .quality import deposition_height
 
+    def fits(point):
+        vector = top-point
+        length = float(np.linalg.norm(vector))
+        if not 1e-12 < length <= 3*height+tolerance:
+            return False
+        deviation = np.degrees(np.arccos(np.clip((vector/length)@normal, -1., 1.)))
+        return abs(length-deposition_height(height, deviation)) <= tolerance
+
     triangles, tree = substrate.triangles, substrate.triangles_tree
-    radius = np.sqrt(8.)*height+tolerance
+    # _plane_contact accepts vertices up to 1e-10 off the plane. Apply
+    # tolerance to the full accepted length before projecting into it.
+    axial_min = max(0., height - 1e-10)
+    radius = np.sqrt((3*height + tolerance)**2 - axial_min**2)
     reach = radius*np.sqrt(np.maximum(0., 1.-normal**2))+1e-8
     for sign in (1., -1.):
         origin = top-sign*height*normal
@@ -82,22 +158,34 @@ def _tilted_parent_support(top, normal, height, tolerance, substrate, audit):
         faces = list(tree.intersection(bounds))
         if len(faces) > 64:
             centers = substrate.triangles_center[faces]
-            nearest = np.argsort(np.linalg.norm(centers-origin, axis=1), kind='stable')[:64]
+            # A long face can reach the contact disk even when its centroid
+            # is far away. Use distance for ordering only.
+            nearest = np.argsort(np.linalg.norm(centers-origin, axis=1), kind='stable')
             faces = [faces[i] for i in nearest]
         for face in faces:
             audit.checkpoint()
             point = _plane_contact(triangles[face], origin, normal)
-            if point is None:
-                continue
-            vector = top-point
-            length = float(np.linalg.norm(vector))
-            if length <= 1e-12 or length > 3*height+tolerance:
-                continue
-            direction = vector/length
-            deviation = np.degrees(np.arccos(np.clip(direction@normal, -1., 1.)))
-            thickness = deposition_height(height, deviation)
-            if abs(length-thickness) <= tolerance:
+            if point is not None and fits(point):
                 return True
+    # The ordinary planes omit the capped, grazing portion of the
+    # deposition-height law. A broad-phase overlap is never a witness.
+    extent = 3*height+tolerance+1e-8
+    for face in tree.intersection(tuple(top-extent)+tuple(top+extent)):
+        audit.checkpoint()
+        triangle = triangles[face]
+        point = _grazing_contact(triangle, top, normal, height, tolerance)
+        if point is not None and fits(point):
+            return True
+        # A nearby face can miss both exact planes. In the unsaturated
+        # branch, the length error is L * |a-h| / a for axial distance
+        # a <= L. The axial band only screens candidates for the full test.
+        offsets = triangle-top
+        axial = offsets@normal
+        if (np.max(np.abs(axial)) < height-tolerance or
+                np.min(axial) > height+tolerance or np.max(axial) < -height-tolerance):
+            continue
+        if fits(top+_closest_polygon_offset(offsets)):
+            return True
     return False
 
 
@@ -143,9 +231,31 @@ def _parent_inverse_rows(tree, inverse, base, points):
 
 
 @timed('support.parent_contact')
+def _parent_contains(mesh, points, audit):
+    """Recover an ill-conditioned ray query on a closed oriented parent.
+
+    Called only for probes already farther than the contact tolerance from
+    the surface. A numerically unresolved winding supplies no inside proof.
+    """
+    from .proximity import closed_membership
+    inside, _ = closed_membership(mesh, points, audit)
+    return inside
+
+
+def _parent_miss_coordinates(point, normal, chart_to_chunk):
+    """Report both rigid frames without changing the physical contact query."""
+    chunk_point, chunk_normal = point, normal
+    if chart_to_chunk is not None:
+        rotation = chart_to_chunk[:3, :3]
+        chunk_point = rotation @ point + chart_to_chunk[:3, 3]
+        chunk_normal = rotation @ normal
+    return dict(underside_in_chunk_mm=chunk_point, build_normal=chunk_normal,
+                underside_in_chart_mm=point, build_normal_in_chart=normal)
+
+
 def parent_witness(candidate, original, cells, jacobians, vertex_normals, substrate, settings, audit,
                    diagnostics=None, *, layer_domain=None, cell_inverse=None, build_gradient=None,
-                   allow_tilt=False):
+                   allow_tilt=False, chart_to_chunk=None):
     triangles = candidate[cells]
     spacing=min(settings.line_width,settings.layer_height)/2
     tolerance=min(.03,settings.layer_height*.05)
@@ -166,7 +276,7 @@ def parent_witness(candidate, original, cells, jacobians, vertex_normals, substr
         if not missing.any():
             return True
         remaining = np.flatnonzero(missing)
-        outside = remaining[~substrate.contains(batch[remaining])]
+        outside = remaining[~_parent_contains(substrate, batch[remaining], audit)]
         triangles, tree = substrate.triangles, substrate.triangles_tree
         for i in outside:
             audit.checkpoint()
@@ -186,7 +296,8 @@ def parent_witness(candidate, original, cells, jacobians, vertex_normals, substr
                     continue
                 if diagnostics is not None:
                     diagnostics['first_parent_miss'] = {
-                        'underside_in_chunk_mm': point, 'build_normal': normal, 'height_mm': heights[i],
+                        **_parent_miss_coordinates(point, normal, chart_to_chunk),
+                        'height_mm': heights[i],
                         'nearest_surface_distance_mm': distance[i], 'nearest_axial_separation_mm': axial[i],
                         'nearest_lateral_separation_mm': lateral[i], 'allowed_axial_mm': tolerance,
                         'allowed_lateral_mm': radius,
@@ -218,6 +329,9 @@ def parent_witness(candidate, original, cells, jacobians, vertex_normals, substr
             layer_spacing = LayerSpacing(original, candidate, cells, jacobians,
                                          gap_allowance=settings.chord_tolerance, domain=layer_domain,
                                          build_gradient=build_gradient)
+        # Adjacent edges share endpoints. Keep the inverse batches and
+        # their rejection order intact. Tilted retries count each witness.
+        seen = set()
         for start in range(0, len(samples), 16):
             block = samples[start:start+16]
             points = np.column_stack((block, np.full(len(block), z)))
@@ -226,6 +340,11 @@ def parent_witness(candidate, original, cells, jacobians, vertex_normals, substr
                 audit.checkpoint()
                 if match is None:
                     return False
+                if not allow_tilt:
+                    key = source.tobytes()
+                    if key in seen:
+                        continue
+                    seen.add(key)
                 cell, weights = match
                 point = weights @ original[cells[cell]]
                 blend = weights @ vertex_normals[cells[cell]]
@@ -238,7 +357,7 @@ def parent_witness(candidate, original, cells, jacobians, vertex_normals, substr
                     if exc.code != 'FIELD_LAYER_HEIGHT':raise
                     return False
                 probes.append((point-normal*height, normal, height))
-            if not contact(probes):
+            if probes and not contact(probes):
                 return False
         return True
     return check

@@ -34,6 +34,7 @@ def attachment_distance(original, links, lengths, fixed, positions):
     return dijkstra(graph,indices=count,directed=False)[:count]
 
 
+@timed('field.attachment_coordinate')
 def attachment_coordinate(original, cells, fixed, positions, audit):
     """Reuse the unmodified shortest paths and smoothing operator on one chart."""
     import itertools
@@ -70,6 +71,7 @@ def attachment_coordinate(original, cells, fixed, positions, audit):
     return candidate
 
 
+@timed('field.geodesic_candidate')
 def geodesic_build_candidate(original, cells, edges, determinants, fixed, positions, audit, max_angle,
                              distance_smoothing=0., gradient_solver=None, *, coordinate=None):
     """New alternate chart: edge-geodesic distance is the build coordinate.

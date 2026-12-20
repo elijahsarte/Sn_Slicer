@@ -35,7 +35,7 @@ def wall_directions(normal):
             yield unit(n*np.cos(a)+(v*np.cos(b)+w*np.sin(b))*np.sin(a))
 
 
-def _fixed_wall_trial(p, candidate, points, normal, amounts, thickness, *, profiles=None):
+def _fixed_wall_trial(p, candidate, points, normal, amounts, thickness, *, profiles=None, require_seam=False):
     """Check actual arrival and every source edge, including the new bead's exit."""
     trial=EdgeTrial(p); t=trial.planner; kin=t.kinematics
     start=points[0]
@@ -81,6 +81,10 @@ def _fixed_wall_trial(p, candidate, points, normal, amounts, thickness, *, profi
     if profiles is not None:
         t._height_profile=getattr(p,'_height_profile',None)
     if (profiles is not None or np.linalg.norm(points[0]-points[-1])>PATH_POSITION_EPSILON) and not preserves_future_access(p,trial):return False
+    if require_seam:
+        from .deposition_recovery import seam_overlap
+        if not trial.b or not seam_overlap(t.support.beads[trial.b-1], t.support.beads[trial.b]):
+            return False
     trial.commit()
     p.plan.stats['coherent_wall_recoveries']=p.plan.stats.get('coherent_wall_recoveries',0)+1
     p.audit.emit('coherent_wall_committed','Validated complete fixed-frame wall before publishing its first bead',
@@ -563,4 +567,53 @@ def try_coherent_wall(p,path,mapped,points,normals,ends,strategies,amounts,thick
         except PlanningError as exc:
             if exc.code not in _RETRYABLE:raise
             p.audit.checkpoint()
+    return False
+
+
+def try_collision_seam(p, point, normal, tangent, extrusion):
+    """Retry an uncommitted straight edge after a colliding continuation."""
+    from .deposition_recovery import _eligible
+    if (p._field_active or p._curve is not None or getattr(p,'_in_edge_recovery',False)
+            or p.settings.intent != 'auto' or p.settings.intent_regions
+            or getattr(p,'_height_profile',None) is not None
+            or getattr(p,'_target_start_normal',None) is None
+            or not np.array_equal(p._target_start_normal, normal)
+            or not _eligible(p,p.current_point,field_only=False)
+            or not p.kinematics.generic_ik.affine_translation_axes):
+        return False
+    points = np.array([p.current_point, point])
+    if np.linalg.norm(points[1]-points[0]) <= PATH_POSITION_EPSILON:
+        return False
+    p.audit.emit('collision_seam_begin','Testing independent checked arrivals for the obstructed source edge',
+                 data={'start':points[0], 'end':point})
+    seen = set()
+    viable = 0
+    try:
+        with p.audit.optional_search_deadline(min(8., p.settings.segment_time_limit)):
+            for direction, heading in profiled_directions(p, points[0], normal, tangent):
+                p.audit.checkpoint()
+                candidates = p.kinematics.generic_ik.upright_arrival_candidates(
+                    points[0],direction,heading,p.q,p.settings,p.audit,rotary=False)
+                for c in sorted(candidates,key=candidate_quality):
+                    key = c.pose.q.tobytes()
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    actual_up = c.pose.frames[p.machine.bed][:3,:3].T @ c.pose.up
+                    if not _fixed_wall_preflight(p,c,points,actual_up):
+                        continue
+                    viable += 1
+                    try:
+                        if _fixed_wall_trial(p,c,points,normal,[extrusion],p._layer_thickness,require_seam=True):
+                            return True
+                    except PlanningError as exc:
+                        if exc.code not in _RETRYABLE:
+                            raise
+                        p.audit.checkpoint()
+    except PlanningError as exc:
+        if exc.code != 'SEGMENT_TIME_LIMIT':
+            raise
+        p.audit.checkpoint()
+    p.audit.emit('collision_seam_declined','Bounded independent seam proposals declined',
+                 data={'distinct_postures':len(seen),'preflight_clear':viable})
     return False

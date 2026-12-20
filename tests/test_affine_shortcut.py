@@ -30,19 +30,25 @@ def box():
     result=trimesh.creation.box([4.,4.,4.]);result.apply_translation([0.,0.,2.]);return result
 
 
-def test_whole_block_skips_template_instruction_planning_and_recovers(tmp_path,monkeypatch):
+@pytest.mark.parametrize("height, expected_layers", [(3.6, 8), (4., 9)])
+def test_whole_block_skips_template_instruction_planning_and_recovers(tmp_path,monkeypatch,height,expected_layers):
     config=Settings(layer_height=.4,walls=1,solid_layers=0,infill=1.,hollow=False,record_state=True,record_replay=False,
                     visual_enabled=False,output_directory=str(tmp_path/'out'))
-    audit=Audit(config,tmp_path/'first');p=Planner(Document(box(),'cube','cube',np.zeros(3)),machine(),config,audit)
+    mesh=box()
+    mesh.apply_scale([1.,1.,height/4.])
+    audit=Audit(config,tmp_path/'first');p=Planner(Document(mesh,'cube','cube',np.zeros(3)),machine(),config,audit)
     layers=[];ordinary=p._plan_path
     def observe(chunk,path,*args):layers.append(path.layer);return ordinary(chunk,path,*args)
     monkeypatch.setattr(p,'_plan_path',observe)
     try:plan=p.run()
     finally:audit.close()
-    assert plan.complete and plan.stats['shortcut_layers']==8
-    assert not set(range(8)).intersection(layers)
+    assert plan.complete and plan.stats['shortcut_layers']==expected_layers
+    # The centered dense certificate starts after the ordinary first layer.
+    assert set(layers)=={0}
     saved=load_saved_slice(audit.state_path)
     boundary=next(c for c in saved.checkpoints if c['path_blocks'])
+    block=boundary['path_blocks'][0]
+    assert (block['first_layer'], block['last_layer'])==(1,expected_layers)
     resume=saved.at(boundary['instructions']);assert resume.checkpoint
     second=Audit(config,tmp_path/'recovered')
     try:restored=Planner(saved.document,saved.machine,config,second).run(resume=resume)

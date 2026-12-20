@@ -76,13 +76,16 @@ def test_mixed_geometry_failures_are_not_reported_as_all_mesher_failures(tmp_pat
     calls=[]
     def build(*args,**kwargs):
         calls.append(1)
-        raise PlanningError('FIELD_DOMAIN_RECOVERY' if len(calls)%2 else 'FIELD_SUBSTRATE_ORDER','Rejected proposal')
+        raise PlanningError('FIELD_DOMAIN_RECOVERY' if len(calls)%2 else 'FIELD_SUBSTRATE_ORDER','Rejected proposal',
+                            mesh_variants=[{'trial': len(calls)}])
     monkeypatch.setattr('sn_slicer.field_charts.RotationField',build);audit=Audit(Settings(record_state=False),tmp_path)
     try:
         with pytest.raises(PlanningError) as failure:prepare_field_chart(source_chunk(),audit.settings,audit)
         assert failure.value.code=='FIELD_CHART_SEARCH'
         assert failure.value.details['machine_printability']=='undetermined'
         assert not failure.value.details['kinematics_evaluated']
+        records = failure.value.details['rigid_chart_attempts']
+        assert [r['mesh_variants'][0]['trial'] for r in records] == list(range(1, len(calls)+1))
         assert {r['code'] for r in failure.value.details['rigid_chart_attempts']}=={'FIELD_DOMAIN_RECOVERY','FIELD_SUBSTRATE_ORDER'}
     finally:audit.close()
 
@@ -129,5 +132,37 @@ def test_nearby_axis_does_not_hide_exact_tilt_of_real_parent_contact(tmp_path):
         fitted, extent_below = accepted[0]
         np.testing.assert_allclose(fitted[:3, 2], normal, atol=1e-12)
         assert extent_below < 1e-12
+    finally:
+        audit.close()
+
+
+def test_chart_timeout_preserves_finished_variants_and_active_frame(tmp_path, monkeypatch):
+    from sn_slicer import field_charts
+
+    clock = [0.]
+    monkeypatch.setattr(field_charts, 'monotonic', lambda: clock[0])
+    attempts = [{'mode': 'unrefined', 'code': 'FIELD_DOMAIN_CONDITIONING', 'bad_cells': 1}]
+    variants = [{'permutation': (0, 1, 2), 'code': 'FIELD_CELL_LIMIT', 'meshing_attempts': attempts}]
+
+    def build(mesh, settings, audit, *args, **kwargs):
+        if '_chart_to_source' not in kwargs:
+            raise PlanningError('FIELD_FOLD', 'First proposal rejected', mesh_variants=variants)
+        clock[0] = 2.
+        audit.checkpoint()
+        raise AssertionError('An expired field search must stop')
+
+    monkeypatch.setattr(field_charts, 'RotationField', build)
+    settings = Settings(record_state=False, field_search_time_limit=1, allow_planar_fallback=False)
+    audit = Audit(settings, tmp_path)
+    try:
+        with pytest.raises(PlanningError) as failure:
+            prepare_field_chart(source_chunk(), settings, audit)
+        assert failure.value.code == 'FIELD_SEARCH_TIME_LIMIT'
+        details = failure.value.details
+        assert details['phase'] == 'geometry_preparation'
+        assert details['machine_printability'] == 'undetermined'
+        assert details['active_frame'] == 0
+        assert details['rigid_chart_attempts'] == [
+            {'frame': 'original', 'code': 'FIELD_FOLD', 'mesh_variants': variants}]
     finally:
         audit.close()

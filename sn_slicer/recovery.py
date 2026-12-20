@@ -81,7 +81,10 @@ class SavedSlice:
         else:
             history = [choice for choice in self.selection_history
                        if choice.get('start_instruction',count) < count]
-        return ResumePoint(self.source, self.instructions[:boundary],checkpoint,
+        # Checkpoint-free replays expose the selection through the legacy
+        # instructions API. Only a checkpoint can authorize direct restoration.
+        commands = verify if verify and not self.checkpoints else self.instructions[:boundary]
+        return ResumePoint(self.source, commands, checkpoint,
                            self.component_meshes,beads,self.selected_chunks,history,
                            verification_prefix=verify,requested_instruction_count=count,
                            shortcut_adoptions=self.shortcut_adoptions,
@@ -201,6 +204,10 @@ def load_saved_slice(path, *, allow_preview=False):
         if stage == 'resume_path_state':
             path_states[data['id']]=data
         elif stage in ('resume_checkpoint','resume_edge_checkpoint'):
+            if stage == 'resume_edge_checkpoint' and data.get('edge_position') is None:
+                # Keep even an otherwise stripped event identifiable as partial.
+                # Its material delta may still be needed by later checkpoints.
+                data = dict(data, incomplete_edge=True)
             checkpoints.append(compact_checkpoint(data))
             if stage=='resume_checkpoint' and 'chunk' in data and 'contour' in data:
                 last_contour[data['chunk']] = data['contour']

@@ -88,13 +88,50 @@ def _batch_separated(component,matrix,bounds,middle,margin,material,ids,*,tip_cu
     lo,hi=_component_projection(component,matrix,bounds,middle,directions,offset=offset,tip_cut=tip_cut)
     local_bead=np.einsum('bki,bij->bkj',directions,axes)
     ext=half[:,0,None]*abs(local_bead[:,:,0])+half[:,1,None]*_radial_norm(local_bead)+half[:,2,None]*abs(local_bead[:,:,2])
-    centers=np.einsum('bki,bi->bk',directions,centers)
-    gaps=np.maximum(lo-(centers+ext),(centers-ext)-hi)
+    projected=np.einsum('bki,bi->bk',directions,centers)
+    gaps=np.maximum(lo-(projected+ext),(projected-ext)-hi)
     if allow_touch:
         # A zero center-to-center direction is not a separating plane.
         valid=np.linalg.norm(directions,axis=-1)>.5
-        return bool(np.all(np.any((gaps>=margin)&valid,axis=1)))
-    return bool(np.all(np.any(gaps>margin,axis=1)))
+        clear = np.any((gaps >= margin) & valid, axis=1)
+    else:
+        clear = np.any(gaps > margin, axis=1)
+    if clear.all():
+        return True
+    if component.geometry.kind != 'cone':
+        return False
+    # Side normals can separate a bead even when neither solid's axes nor
+    # the center direction suffice. Every candidate tests both full solids.
+    for i in np.flatnonzero(~clear):
+        if not _cone_side_separated(component, matrix, bounds, middle, offset,
+                                    centers[i], axes[i], half[i], margin, tip_cut, allow_touch):
+            return False
+    return True
+
+
+def _cone_side_separated(component, matrix, bounds, middle, offset, center, axes, half,
+                         margin, tip_cut, allow_touch):
+    """Bounded azimuth search. Only an actual support gap proves clearance."""
+    geometry = component.geometry
+    slope = geometry.radius / geometry.height
+    step = 2 * np.pi / 64
+    angles = step * np.arange(64)
+    for _ in range(3):
+        local = np.column_stack((np.cos(angles), np.sin(angles), np.full(len(angles), -slope)))
+        directions = local @ matrix[:3, :3].T
+        directions /= np.linalg.norm(directions, axis=1)[:, None]
+        _, high = _component_projection(component, matrix, bounds, middle, directions,
+                                        offset=offset, tip_cut=tip_cut)
+        bead = directions @ axes
+        extent = (half[0] * abs(bead[:, 0]) + half[1] * _radial_norm(bead)
+                  + half[2] * abs(bead[:, 2]))
+        gaps = directions @ center - extent - high
+        best = np.argmax(gaps)
+        if gaps[best] > margin or (allow_touch and gaps[best] == margin):
+            return True
+        step /= 8
+        angles = angles[best] + step * np.arange(-8, 9)
+    return False
 
 
 def _component_projection(component,matrix,bounds,middle,directions,*,offset=None,tip_cut=0.):

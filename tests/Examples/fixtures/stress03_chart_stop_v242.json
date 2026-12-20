@@ -1,0 +1,62 @@
+{
+  "piece": "chunk-002-chart-03",
+  "code": "FIELD_SEARCH_TIME_LIMIT",
+  "message": "Initial geometry chart search reached its time allowance",
+  "layout": 1,
+  "chart_attempts": [
+    {
+      "frame": "original",
+      "code": "FIELD_REQUIRES_SUPPORT"
+    },
+    {
+      "frame": 0,
+      "code": "FIELD_REQUIRES_SUPPORT"
+    },
+    {
+      "frame": 1,
+      "code": "FIELD_REQUIRES_SUPPORT"
+    },
+    {
+      "frame": 2,
+      "code": "FIELD_REQUIRES_SUPPORT"
+    },
+    {
+      "frame": 3,
+      "code": "FIELD_REQUIRES_SUPPORT"
+    },
+    {
+      "frame": 4,
+      "code": "FIELD_REQUIRES_SUPPORT"
+    },
+    {
+      "frame": 5,
+      "code": "FIELD_SUBSTRATE_ORDER",
+      "mesh_variants": [
+        {
+          "permutation": [
+            0,
+            1,
+            2
+          ],
+          "code": "FIELD_SUBSTRATE_ORDER"
+        },
+        {
+          "permutation": [
+            1,
+            2,
+            0
+          ],
+          "code": "FIELD_SUBSTRATE_ORDER"
+        },
+        {
+          "permutation": [
+            2,
+            0,
+            1
+          ],
+          "code": "FIELD_SUBSTRATE_ORDER"
+        }
+      ]
+    }
+  ]
+}

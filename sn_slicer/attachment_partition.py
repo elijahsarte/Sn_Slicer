@@ -10,10 +10,11 @@ from .audit import PlanningError
 from .chunks import Chunk, _certified_exact_partition
 from .geometry import polygons, section
 from .math3d import frame, transform_points
-from .proximity import surface_contacts
+from .proximity import closed_membership, indexed_parent, surface_contacts
 
 
 def _attachment_faces(mesh, parent, tolerance, audit):
+    parent = indexed_parent(parent)
     touches = surface_contacts(parent, mesh.vertices, tolerance, audit.checkpoint, inclusive=True)
     candidates = np.flatnonzero(touches[mesh.faces].all(axis=1) & (mesh.area_faces > 0.))
     selected = []
@@ -81,9 +82,17 @@ def _material_components(mesh, audit):
     cavities = [[] for _ in outer]
     for void in (surface for surface in surfaces if surface.volume < 0.):
         audit.checkpoint()
-        choices = [i for i, surface in enumerate(outer)
-                   if np.all(void.bounds[0] > surface.bounds[0]) and np.all(void.bounds[1] < surface.bounds[1])
-                   and surface.contains(void.vertices[:1])[0]]
+        choices = []
+        for i, surface in enumerate(outer):
+            if not (np.all(void.bounds[0] > surface.bounds[0])
+                    and np.all(void.bounds[1] < surface.bounds[1])):
+                continue
+            inside, resolved = closed_membership(surface, void.vertices[:1], audit)
+            if resolved is not None and not resolved[0]:
+                # An unresolved smaller shell could be the true owner.
+                return []
+            if inside[0]:
+                choices.append(i)
         if not choices:
             return []
         # The native Boolean returned valid disjoint boundary surfaces. A

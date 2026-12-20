@@ -56,24 +56,32 @@ def prepare_hollow_solid(mesh, settings, audit):
     cap = settings.hollow_cap_thickness
     tolerance = settings.chord_tolerance
     try:
-        shell_kernel(wall, tolerance)
+        expected_kernel = shell_kernel(wall, tolerance)
     except ValueError as error:
         raise PlanningError('FIELD_SHELL_GEOMETRY', str(error), phase='geometry_preparation') from error
+    audit.emit('field_shell_begin',
+               f'Preparing the complete hollow shell before partitioning with a {settings.field_meshing_time_limit:g} s native allowance',
+               data=dict(vertices=len(mesh.vertices), faces=len(mesh.faces),
+                         seconds=settings.field_meshing_time_limit, phase='geometry_preparation'))
     with TemporaryDirectory(prefix='shell-', dir=audit.directory) as tmp:
         folder = Path(tmp)
         np.savez(folder/'input.npz', vertices=mesh.vertices, faces=mesh.faces)
         command = [sys.executable, '-B', str(Path(__file__).resolve()), str(folder),
                    str(wall), str(cap), str(tolerance)]
-        end = time.monotonic()+settings.field_meshing_time_limit
+        start = time.monotonic()
+        end = start + settings.field_meshing_time_limit
         with (folder/'native.log').open('wb') as log:
             worker = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT,
                                       cwd=folder, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             try:
                 while worker.poll() is None:
                     audit.checkpoint()
-                    if time.monotonic() >= end:
+                    now = time.monotonic()
+                    if now >= end:
                         raise PlanningError('FIELD_SHELL_TIME_LIMIT', 'Whole-source shell exceeded the native time allowance',
-                                            phase='geometry_preparation', seconds=settings.field_meshing_time_limit)
+                                            phase='geometry_preparation', seconds=settings.field_meshing_time_limit,
+                                            elapsed_s=now-start, bounded_search=True, kinematics_evaluated=False,
+                                            machine_printability='undetermined')
                     time.sleep(.05)
             finally:
                 if worker.poll() is None:
@@ -87,13 +95,16 @@ def prepare_hollow_solid(mesh, settings, audit):
         with np.load(target, allow_pickle=False) as data:
             shell = trimesh.Trimesh(data['vertices'], data['faces'], process=False)
             cavity = float(data['cavity_volume'])
-            sides = int(data['kernel_sides'])
+            sides = data['kernel_sides'].item()
             radius = float(data['kernel_radius'])
-    if (not shell.is_volume or not np.allclose(shell.bounds, mesh.bounds, rtol=0., atol=1e-6)
+    volumes = (mesh.volume, shell.volume, cavity)
+    if (not all(np.isfinite(v) and v > 0. for v in volumes)
+            or (sides, radius) != expected_kernel
+            or not shell.is_volume or not np.allclose(shell.bounds, mesh.bounds, rtol=0., atol=1e-6)
             or abs(shell.volume+cavity-mesh.volume) > max(1e-6, abs(mesh.volume)*1e-9)):
         raise PlanningError('FIELD_SHELL_GEOMETRY', 'Whole-source shell failed its boundary or volume checks',
                             phase='geometry_preparation', source_volume=mesh.volume, shell_volume=shell.volume,
-                            cavity_volume=cavity)
+                            cavity_volume=cavity, kernel_matches=(sides, radius) == expected_kernel)
     audit.emit('field_partition_shell', 'Constructed the complete source shell before chart allocation',
                data={'wall_thickness_mm':wall, 'cap_thickness_mm':cap, 'kernel_sides':sides,
                      'maximum_kernel_wall_mm':radius, 'cavity_volume_mm3':cavity, 'shell_volume_mm3':shell.volume})

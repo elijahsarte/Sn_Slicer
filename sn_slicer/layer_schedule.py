@@ -99,6 +99,11 @@ def forecast_bead_dimensions(path,mapped,settings,filament_area):
     return float(np.max(heights)*factor),max(settings.line_width,float(np.max(width,initial=0.)))
 
 
+def atomic_chunk_schedule(instruction_preplan, worker_motion_available, historical_geometry):
+    """Keep whole-chunk ordering when cache hits replace motion workers."""
+    return bool(worker_motion_available or (instruction_preplan and historical_geometry))
+
+
 class SiblingScheduler:
     def __init__(self,planner,chunks,paths,history=()):
         self.p=planner;self.chunks=list(chunks);self.paths=paths
@@ -106,7 +111,8 @@ class SiblingScheduler:
         # Fully-preplanned attached chunks are inserted atomically after ALL
         # declared predecessor chunks. Interleaving incomplete layers would
         # invalidate their independently checked machine programmes.
-        self.atomic_chunks = bool(getattr(planner, '_parallel_instruction_mode', False))
+        self.atomic_chunks = bool(getattr(planner, '_parallel_instruction_mode', False)
+                                  or getattr(planner, '_atomic_chunk_schedule', False))
         self.enabled=(not self.atomic_chunks and planner.settings.interleave_siblings
                       and planner.settings.schedule_version>=2)
         self.candidates={};self.probe_coverage={}

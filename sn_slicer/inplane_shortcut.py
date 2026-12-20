@@ -141,7 +141,7 @@ def _support_checked(p,row,actual,ups,role):
         z=row.points[0,2]-row.thickness
         allowance=row.thickness*np.tan(np.deg2rad(p.settings.max_overhang))+support.tolerance-_MARGIN
         line=LineString(row.points[:,:2]);footprints=[]
-        for (top,h),layer in support.planar_layers.items():
+        for (top,h),layer in support.visible_planar_layers():
             if not top-h/2-support.tolerance+_MARGIN<=z<=top+support.tolerance-_MARGIN:continue
             limit=len(layer['radii']) if support._planar_limits is None else support._planar_limits.get((top,h),0)
             for center,r in zip(layer['centerlines'][:limit],layer['radii'][:limit]):
@@ -158,9 +158,11 @@ def _support_checked(p,row,actual,ups,role):
 @timed('shortcut.inplane_row')
 def try_row(p,chunk,path,mapped,material_area,path_index):
     """Return True only after a fully checked row has actually been committed."""
+    # Reproduce the same affine arithmetic during prefix verification.
+    # Each command still passes through Planner._append before deposition.
     s=p.settings
     if (s.instruction_shortcut_version<9 or not s.fast_slicing or s.backend!='builtin'
-            or p._verify_prefix is not None or getattr(s,'strict_cone_tip_clearance',False)
+            or getattr(s,'strict_cone_tip_clearance',False)
             or getattr(p,'_parallel_instruction_mode',False) or p.plan.preview
             or p.world.assumed_solids or p.support.substrates):return False
     row=row_geometry(chunk,path,mapped,s)

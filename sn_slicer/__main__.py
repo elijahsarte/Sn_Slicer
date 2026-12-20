@@ -8,6 +8,18 @@ import time
 from pathlib import Path
 
 
+def _failure_summary(exc):
+    details = getattr(exc, 'details', None)
+    shell = details.get('partition_shell') if isinstance(details, dict) else None
+    if isinstance(shell, dict) and shell.get('message'):
+        return f"{exc}\nShell preparation also stopped. {shell['message']}"
+    child = details.get('partition_failure') if isinstance(details, dict) else None
+    if isinstance(child, dict) and child.get('message'):
+        piece = child.get('piece') or 'attachment'
+        return f"{exc}\nPartition trial stopped at {piece}. {child['message']}"
+    return str(exc)
+
+
 def _post_terminal_notification(title, message, failed):
     # The native Qt DLLs belong in a fresh GUI process. Geometry workers can
     # already have different versions of native libraries loaded here.
@@ -139,7 +151,7 @@ def main(argv=None):
     last_progress=time.monotonic()
     def progress(event):
         nonlocal last_progress
-        if event["stage"] in ("chunks", "strategy", "rotation_field", "deformation", "complete", "failure", "fallback"):
+        if event["stage"] in ("chunks", "strategy", "rotation_field", "field_shell_begin", "deformation", "complete", "failure", "fallback"):
             print(f"[{event['stage']}] {event['message']}", flush=True)
             last_progress=time.monotonic()
         elif args.progress_interval and time.monotonic()-last_progress>=args.progress_interval:
@@ -205,10 +217,10 @@ def main(argv=None):
         print(f'Interrupted. Recovery log: {audit.state_path}',file=sys.stderr,flush=True)
         return 130
     except Exception as exc:
-        outcome_detail = str(exc)
+        outcome_detail = _failure_summary(exc)
         if not getattr(exc, "_sn_slicer_logged", False):
             audit.failure(exc)
-        print(f"Error: {exc}\nDiagnostics: {audit.directory}", file=sys.stderr)
+        print(f"Error: {outcome_detail}\nDiagnostics: {audit.directory}", file=sys.stderr)
         return 1
     finally:
         try:audit.close()

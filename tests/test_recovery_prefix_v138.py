@@ -24,7 +24,8 @@ def test_trial_prefix_arrays_preserve_order_duplicates_and_private_suffix():
     with pytest.raises(ValueError):trial.geometry_arrays([100])
 
 
-def test_direct_probe_is_first_when_source_position_is_already_valid(monkeypatch):
+@pytest.mark.parametrize('intervals, seconds', [(1, 3.), (4, 12.)])
+def test_direct_probe_is_first_when_source_position_is_already_valid(monkeypatch, intervals, seconds):
     import sn_slicer.deposition_recovery as r
     calls=[]; start=np.zeros(3); end=np.array([.12,0.,0.]); n=np.array([0.,0.,1.]); t=np.array([1.,0.,0.])
     class Audit:
@@ -40,5 +41,6 @@ def test_direct_probe_is_first_when_source_position_is_already_valid(monkeypatch
     p=NS(settings=Settings(),audit=Audit(),_actual_point=lambda:start,plan=NS(stats={},instructions=[]),support=NS(beads=[1,2]))
     def execute(planner,*a,**k):
         planner.support.beads.append(2);planner.current_point=end.copy()
-    assert try_height_profile(p,start,end,n,n,t,False,.1,[.4,.416],[1.,1.],.4,4,execute)
-    assert calls==[3.,'commit']
+    assert try_height_profile(p,start,end,n,n,t,False,.1,[.4,.416],[1.,1.],.4,intervals,execute)
+    # Revision 205 budgets each actual height interval independently.
+    assert calls==[seconds,'commit']

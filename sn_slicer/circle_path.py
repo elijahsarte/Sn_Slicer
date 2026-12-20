@@ -49,7 +49,8 @@ def fit_circle(points,tolerance,max_chord_error=None):
                     'fitted_by':'scipy.optimize.least_squares'}
 
 
-def circle_fraction(start,end,fraction,curve):
+def circle_interpolator(start, end, curve):
+    """Prepare the signed arc once for scalar samples of a fixed source span."""
     center=curve['center'];normal=curve['normal'];radius=curve['radius']
     a=np.asarray(start)-center;b=np.asarray(end)-center
     a-=normal*np.dot(a,normal);b-=normal*np.dot(b,normal)
@@ -57,13 +58,48 @@ def circle_fraction(start,end,fraction,curve):
     theta=np.arctan2(np.dot(normal,np.cross(a,b)),np.dot(a,b))
     # Every source span is at most a quarter turn; subdivisions retain that
     # signed short arc, never introduce an extra winding.
-    return center+radius*(a*np.cos(fraction*theta)+np.cross(normal,a)*np.sin(fraction*theta))
+    transverse = np.cross(normal, a)
+
+    def interpolate(fraction):
+        return center+radius*(a*np.cos(fraction*theta)+transverse*np.sin(fraction*theta))
+
+    return interpolate
+
+
+def circle_fraction(start, end, fraction, curve):
+    return circle_interpolator(start, end, curve)(fraction)
+
+
+def subdivision_tangent(curve, midpoint, held, target):
+    """Preserve the source derivative regardless of any preceding air turn."""
+    if curve is not None:
+        radial = midpoint - curve['center']
+        return unit(np.cross(curve['normal'], radial)) * curve['direction']
+    blend = held + target
+    return unit(blend) if np.linalg.norm(blend) > 1e-8 else target
 
 
 def circle_length(start,end,curve):
     a=np.asarray(start)-curve['center'];b=np.asarray(end)-curve['center']
     angle=np.arctan2(abs(np.dot(curve['normal'],np.cross(a,b))),np.dot(a,b))
     return float(curve['radius']*angle)
+
+
+def affine_arc_excluded(curve, start, end, limit, start_q, end_q, affine_axes):
+    """Necessary midpoint test for an aligned, purely affine translation.
+
+    An admissible line has each endpoint within limit of its source.
+    Its midpoint is therefore within limit of the source chord midpoint.
+    It also has to be within limit of the source arc midpoint.
+    """
+    if not np.isfinite(limit) or limit < 0:
+        return False
+    if any(i not in affine_axes for i in np.flatnonzero(start_q != end_q)):
+        return False
+    midpoint = circle_fraction(start, end, .5, curve)
+    gap = float(np.linalg.norm(midpoint - .5 * (start + end)))
+    scale = max(1., float(np.max(np.abs(midpoint))), float(curve['radius']))
+    return np.isfinite(gap) and gap > 2 * limit + max(1e-9, 64 * np.finfo(float).eps * scale)
 
 
 def _harmonic_bound(errors):

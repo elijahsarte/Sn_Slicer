@@ -8,19 +8,13 @@ from .audit import PlanningError
 from .math3d import unit
 
 
-def print_height_profile(p,start,end,start_normal,end_normal,tangent,rotary,extrusion,
-                         heights,volume_scales,nominal_thickness,*,_before_piece=None):
+def height_profile_intervals(heights, volume_scales, extrusion, nominal_thickness):
+    """Use identical spacing and integrated flow for private and live strokes."""
     tolerance=min(.03,nominal_thickness*.05)*.25
     count=max(1,int(np.ceil(abs(heights[1]-heights[0])/tolerance)))
     if count>4096:
         raise PlanningError('FIELD_HEIGHT_PROFILE_LIMIT','Prepared layer spacing requires too many scalar-height intervals; machine printability remains undetermined',
                             phase='geometry_preparation',intervals=count,height_error_limit_mm=tolerance)
-    if (getattr(p,'_field_active',False)
-            and not getattr(p,'_in_edge_recovery',False)):
-        from .deposition_recovery import try_height_profile
-        if try_height_profile(p,start,end,start_normal,end_normal,tangent,rotary,extrusion,
-                              heights,volume_scales,nominal_thickness,count,print_height_profile):
-            return
     if count==1:
         # Most mapped edges already satisfy the scalar height bound. Their
         # two integration limits are exactly 0/1; avoid allocating a grid,
@@ -33,6 +27,20 @@ def print_height_profile(p,start,end,start_normal,end_normal,tangent,rotary,extr
         cumulative[0]=0.;cumulative[-1]=1.
         amounts=np.diff(cumulative)*extrusion
         amounts[-1]=extrusion-float(amounts[:-1].sum())
+    return u, h, amounts
+
+
+def print_height_profile(p,start,end,start_normal,end_normal,tangent,rotary,extrusion,
+                         heights,volume_scales,nominal_thickness,*,_before_piece=None):
+    tolerance=min(.03,nominal_thickness*.05)*.25
+    u,h,amounts=height_profile_intervals(heights,volume_scales,extrusion,nominal_thickness)
+    count=len(amounts)
+    if (getattr(p,'_field_active',False)
+            and not getattr(p,'_in_edge_recovery',False)):
+        from .deposition_recovery import try_height_profile
+        if try_height_profile(p,start,end,start_normal,end_normal,tangent,rotary,extrusion,
+                              heights,volume_scales,nominal_thickness,count,print_height_profile):
+            return
     old_calculation=p._source_calculation;old_profile=getattr(p,'_height_profile',None)
     if count>1:
         p.audit.emit('height_profile','Resolved varying layer spacing into checked scalar bead heights',

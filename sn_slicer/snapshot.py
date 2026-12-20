@@ -789,3 +789,46 @@ def compact_log(source, target, gui_state=None, progress=None):
         reader.close()
         if temporary.exists(): temporary.unlink()
         raise
+
+
+def trace_instruction_at(reader, sequence, event=None):
+    """Associate evaluations with the next commit, including the first cycle row."""
+    row = reader.db.execute(
+        'SELECT idx FROM instructions WHERE sequence>=? ORDER BY idx LIMIT 1',
+        (int(sequence),)).fetchone()
+    if row is not None:
+        return int(row[0])
+    return int(reader.db.execute('SELECT COALESCE(MAX(idx),-1)+1 FROM instructions').fetchone()[0])
+
+
+def algorithm_trace_window(reader, sequence, instruction, *, previous=10, start_instruction=None,
+                           limit=50000):
+    """Group adjacent recorded stages in a bounded, inclusive instruction window."""
+    end = int(instruction)
+    start = max(0, end-int(previous)) if start_instruction is None else int(start_instruction)
+    if not 0 <= start <= end or limit < 1:
+        raise ValueError('Invalid trace range')
+    # Several translated instructions may have the same commit sequence.
+    # Include that single logged event even for a window starting mid-cycle.
+    first = reader.db.execute('SELECT sequence FROM instructions WHERE idx=?', (start,)).fetchone()
+    until = int(sequence)
+    boundary = min(until, int(first[0])) if first else until
+    prior = reader.db.execute('SELECT sequence FROM instructions WHERE idx<? AND sequence<? '
+                              'ORDER BY idx DESC LIMIT 1', (start, boundary)).fetchone()
+    after = int(prior[0]) if prior else -1
+    rows = reader.db.execute(
+        'SELECT sequence,elapsed,stage,level,message FROM events WHERE sequence>? AND sequence<=? '
+        'ORDER BY sequence DESC LIMIT ?', (after, until, int(limit)+1)).fetchall()
+    truncated = len(rows) > limit
+    if truncated:
+        after = int(rows.pop()[0])
+    groups = []
+    for seq, elapsed, stage, level, message in reversed(rows):
+        if not groups or groups[-1]['phase'] != stage or groups[-1]['level'] != level:
+            groups.append(dict(phase=stage, level=level, count=0, first_sequence=seq,
+                               first_elapsed=elapsed, first_message=message))
+        group = groups[-1]
+        group.update(count=group['count']+1, last_sequence=seq, last_elapsed=elapsed,
+                     last_message=message)
+    return dict(groups=groups, start_instruction=start, end_instruction=end,
+                after_sequence=after, end_sequence=until, truncated=truncated)

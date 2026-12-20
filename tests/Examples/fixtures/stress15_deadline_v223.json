@@ -1,0 +1,211 @@
+{
+  "segment": {
+    "start": [
+      41.83361751537943,
+      48.24335825684689,
+      3.2
+    ],
+    "end": [
+      41.83361751537943,
+      43.57220894414617,
+      3.2
+    ],
+    "point": [
+      41.83361751537943,
+      43.57220894414617,
+      3.2
+    ],
+    "normal": [
+      0.0,
+      0.0,
+      1.0
+    ],
+    "tangent": [
+      0.0,
+      -1.0,
+      0.0
+    ],
+    "depth": 2,
+    "remaining_work": 91,
+    "midpoint": null,
+    "context": {
+      "evaluation": "pose_and_collision",
+      "chunk": "chunk-001",
+      "chunk_frame": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "shortcut_chunk": false,
+      "certified_shortcut_available": true,
+      "layer": 7,
+      "contour": 999,
+      "instruction": 4178,
+      "point": 1
+    }
+  },
+  "code": "SEGMENT_TIME_LIMIT",
+  "run": "20261219T070440-7c8a3ee1",
+  "revision": "2026-12-19.221",
+  "q": [
+    20.187289066821034,
+    60.580083612142246,
+    3.200000000000003,
+    5.268085155803416e-16,
+    2.265171292157001e-16,
+    22.499999999995115
+  ],
+  "extrusion": 0.3495668781625303,
+  "row": [
+    [
+      41.83361751537943,
+      62.25680619494904,
+      3.2
+    ],
+    [
+      41.83361751537943,
+      43.57220894414617,
+      3.2
+    ]
+  ],
+  "retry": {
+    "run": "20261219T070918-edb954a4",
+    "revision": "2026-12-19.223",
+    "code": "SEGMENT_TIME_LIMIT",
+    "rejection": {
+      "depth": 1,
+      "start": [
+        41.83361751537943,
+        52.91450756954761,
+        3.2
+      ],
+      "end": [
+        41.83361751537943,
+        43.57220894414617,
+        3.2
+      ],
+      "reason": {
+        "code": "UNSUPPORTED_DEPOSITION",
+        "message": "chunk-001, layer 8, path 1000 (solid): 5 of 94 bead samples have no accepted support. First bead underside at (41.849, 43.986, 2.800) mm in part coordinates. No qualifying bed or earlier-material contact within 0.020 mm along the build direction and 0.420 mm across it. The final 0.595 mm of the path has no end anchor for a bridge. The end anchor probe at (41.850, 43.589, 3.000) mm uses an earlier-bead lateral limit of 0.245 mm.",
+        "details": {
+          "points": [
+            [
+              41.84942975590842,
+              43.985565807032664,
+              3.2000000000000024
+            ],
+            [
+              41.84942975590842,
+              43.985565807032664,
+              3.2000000000000024
+            ],
+            [
+              41.84978113903128,
+              43.787144878976775,
+              3.2000000000000024
+            ],
+            [
+              41.84978113903128,
+              43.787144878976775,
+              3.2000000000000024
+            ],
+            [
+              41.850132522154155,
+              43.588723950920894,
+              3.2000000000000024
+            ]
+          ],
+          "samples": 94,
+          "role": "solid",
+          "direct_contact_samples": 89,
+          "sample_spacing_mm": 0.2,
+          "layer_thickness_mm": 0.4,
+          "max_bridge_span_mm": 5.0,
+          "bridges": [],
+          "chunk": "chunk-001",
+          "layer": 7,
+          "contour": 999,
+          "assessment": "commanded_joint_motion",
+          "bridge_policy": "eligible",
+          "rejected_spans": [
+            {
+              "reason": "missing_end_anchor",
+              "first_sample": 90,
+              "last_sample": 94,
+              "start_anchor_present": true,
+              "end_anchor_present": false,
+              "span_mm": 0.5952637175621618,
+              "chord_mm": 0.5952637175621609
+            }
+          ],
+          "rejected_span_count": 1,
+          "missing_bridge_anchors": {
+            "end": {
+              "point_mm": [
+                41.850132522154155,
+                43.588723950920894,
+                3.000000000000002
+              ],
+              "build_direction": [
+                -1.3393043203912635e-19,
+                1.000757756448987e-17,
+                1.0
+              ],
+              "lateral_limit_mm": 0.245,
+              "axial_limit_mm": 0.020000000000000004
+            }
+          },
+          "unsupported_samples": 5,
+          "first_unsupported_sample": 90,
+          "coordinate_frame": "part (bed-fixed) XYZ",
+          "first_bead_top_mm": [
+            41.84942975590842,
+            43.985565807032664,
+            3.2000000000000024
+          ],
+          "first_bead_underside_mm": [
+            41.84942975590842,
+            43.985565807032664,
+            2.8000000000000025
+          ],
+          "build_direction": [
+            -1.3393043203912635e-19,
+            1.000757756448987e-17,
+            1.0
+          ],
+          "contact_height_tolerance_mm": 0.020000000000000004,
+          "lateral_overhang_allowance_mm": 0.42,
+          "max_overhang_degrees": 45.0,
+          "bed_height_delta_mm": 2.8000000000000025,
+          "inside_bed_footprint": true,
+          "earlier_bead_boxes": 3890,
+          "support_material_scope": "before_source_path",
+          "assumed_test_substrates": 0,
+          "supports_proven_necessary": false
+        },
+        "causes": []
+      }
+    }
+  }
+}

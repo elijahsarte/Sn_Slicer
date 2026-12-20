@@ -185,6 +185,31 @@ def layer_roundoff(low, high, h):
     return 32*np.finfo(float).eps*max(1., abs(low), abs(high), abs(h))
 
 
+def layer_planes(low, high, h, inset):
+    """Return layer count and an interior upper sampling limit.
+
+    Use extent-relative arithmetic roundoff so translating a mesh cannot
+    inflate the tolerance enough to absorb a genuine partial layer.
+    """
+    span = high-low
+    nearest = int(round(span/h))
+    if nearest > 0 and abs(span-nearest*h) <= layer_roundoff(0.,span,h):
+        count = nearest
+    else:
+        count = max(1,int(np.ceil(span/h)))
+    bottom = low+(count-1)*h
+    cap = high-min(inset,(high-bottom)*.25)
+    if cap == high:
+        cap = np.nextafter(high,bottom)
+    if not bottom < cap < high:
+        from .audit import PlanningError
+        raise PlanningError('LAYER_PLANE_PRECISION',
+                            'The terminal layer has no resolved interior section at this coordinate precision.',
+                            phase='geometry_preparation',machine_printability='undetermined',
+                            bottom=float(bottom),top=float(high),layer_count=count)
+    return count,cap
+
+
 def leading_region(mesh, settings, audit):
     """Immediate bounded proof of the leading constant-section slab."""
     regions = homogeneous_regions(mesh, settings, audit, leading_only=True)

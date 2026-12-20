@@ -25,6 +25,14 @@ def _separated(a,b,margin):
     return bool(np.any(a[1]+margin<b[0]) or np.any(b[1]+margin<a[0]))
 
 
+def _minimum_front_gap(centers, extent, fronts, axis, shift, rise):
+    """Minimum projected clearance over the template and all its translations."""
+    template_gap = np.min(centers @ axis - fronts) - extent @ np.abs(axis)
+    # For each template vertex the gap varies linearly in the copy index.
+    # The worst copy is the first or last, including any terminal parity.
+    return float(template_gap + min(0., shift @ axis - rise))
+
+
 def _translated(bounds,shift):
     return np.array([bounds[0]+np.minimum(0.,shift),bounds[1]+np.maximum(0.,shift)])
 
@@ -288,7 +296,7 @@ def prove(planner,chunk,region,items,lift_keys=frozenset()):
         # New material only exists at or below the instantaneous front. This
         # continuous separating plane retains chronology without enumerating
         # copied instructions or checking against nonexistent future material.
-        front_gap=np.min(centers@axis-fronts)-float(extent@abs(axis))
+        front_gap=_minimum_front_gap(centers,extent,fronts,axis,shift,(checked_copies-1)*height)
         if (front_gap<=max_radius+clearance and not _separated(boxes[c.name],future_material,clearance)
                 and not tool_contact):
             raise ValueError('A component lacks separation from the advancing material front')

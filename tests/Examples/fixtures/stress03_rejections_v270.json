@@ -1,0 +1,365 @@
+[
+  {
+    "method": "quartic_compatibility",
+    "strength": 1.0,
+    "finite": true,
+    "minimum_volume_ratio": -156390055.40923032,
+    "above_substrate": false,
+    "supported_order": null
+  },
+  {
+    "method": "linear_compatibility",
+    "strength": 1.0,
+    "finite": true,
+    "minimum_volume_ratio": -53381499.93183308,
+    "above_substrate": false,
+    "supported_order": null
+  },
+  {
+    "method": "linear_compatibility",
+    "strength": 1.25,
+    "finite": true,
+    "minimum_volume_ratio": -43666756.50666432,
+    "above_substrate": false,
+    "supported_order": null
+  },
+  {
+    "method": "volume_weighted_gradient",
+    "strength": 1.25,
+    "finite": true,
+    "minimum_volume_ratio": -5.229882585032363,
+    "above_substrate": true,
+    "supported_order": null
+  },
+  {
+    "method": "linear_compatibility",
+    "strength": 1.5,
+    "finite": true,
+    "minimum_volume_ratio": -40234045.61318822,
+    "above_substrate": false,
+    "supported_order": null
+  },
+  {
+    "method": "volume_weighted_gradient",
+    "strength": 1.5,
+    "finite": true,
+    "minimum_volume_ratio": -5.435594676577947,
+    "above_substrate": true,
+    "supported_order": null
+  },
+  {
+    "method": "linear_compatibility",
+    "strength": 2.0,
+    "finite": true,
+    "minimum_volume_ratio": -38218607.70831915,
+    "above_substrate": false,
+    "supported_order": null
+  },
+  {
+    "method": "volume_weighted_gradient",
+    "strength": 2.0,
+    "finite": true,
+    "minimum_volume_ratio": -6.105072831635537,
+    "above_substrate": false,
+    "supported_order": null
+  },
+  {
+    "method": "linear_compatibility",
+    "strength": 0.5,
+    "finite": true,
+    "minimum_volume_ratio": -10412119.776612476,
+    "above_substrate": false,
+    "supported_order": null
+  },
+  {
+    "method": "volume_weighted_gradient",
+    "strength": 0.5,
+    "finite": true,
+    "minimum_volume_ratio": -3.6664702386002115,
+    "above_substrate": true,
+    "supported_order": null
+  },
+  {
+    "method": "linear_compatibility",
+    "strength": 0.25,
+    "finite": true,
+    "minimum_volume_ratio": -2831603.7516971696,
+    "above_substrate": false,
+    "supported_order": null
+  },
+  {
+    "method": "volume_weighted_gradient",
+    "strength": 0.25,
+    "finite": true,
+    "minimum_volume_ratio": -3.8474192402172958,
+    "above_substrate": true,
+    "supported_order": null
+  },
+  {
+    "method": "linear_compatibility",
+    "strength": 0.125,
+    "finite": true,
+    "minimum_volume_ratio": -1402716.6304315196,
+    "above_substrate": false,
+    "supported_order": null
+  },
+  {
+    "method": "volume_weighted_gradient",
+    "strength": 0.125,
+    "finite": true,
+    "minimum_volume_ratio": -3.520567268549542,
+    "above_substrate": true,
+    "supported_order": null
+  },
+  {
+    "method": "gradient_local_untangling",
+    "strength": 0.125,
+    "finite": true,
+    "minimum_volume_ratio": 0.050999999985397226,
+    "above_substrate": true,
+    "normal_coherent": false,
+    "supported_order": null
+  },
+  {
+    "method": "linear_compatibility",
+    "strength": 0.0625,
+    "finite": true,
+    "minimum_volume_ratio": -635150.5931916038,
+    "above_substrate": false,
+    "supported_order": null
+  },
+  {
+    "method": "volume_weighted_gradient",
+    "strength": 0.0625,
+    "finite": true,
+    "minimum_volume_ratio": -3.2914702362734336,
+    "above_substrate": true,
+    "supported_order": null
+  },
+  {
+    "method": "linear_compatibility",
+    "strength": 0.03125,
+    "finite": true,
+    "minimum_volume_ratio": -243685.31518035874,
+    "above_substrate": false,
+    "supported_order": null
+  },
+  {
+    "method": "volume_weighted_gradient",
+    "strength": 0.03125,
+    "finite": true,
+    "minimum_volume_ratio": -3.166193018808792,
+    "above_substrate": false,
+    "supported_order": null
+  },
+  {
+    "method": "linear_compatibility",
+    "strength": 0.015625,
+    "finite": true,
+    "minimum_volume_ratio": -56832.019928780566,
+    "above_substrate": false,
+    "supported_order": null
+  },
+  {
+    "method": "volume_weighted_gradient",
+    "strength": 0.015625,
+    "finite": true,
+    "minimum_volume_ratio": -3.1016036843269976,
+    "above_substrate": false,
+    "supported_order": null
+  },
+  {
+    "method": "linear_compatibility",
+    "strength": 0.0078125,
+    "finite": true,
+    "minimum_volume_ratio": -9975.965190471426,
+    "above_substrate": false,
+    "supported_order": null
+  },
+  {
+    "method": "volume_weighted_gradient",
+    "strength": 0.0078125,
+    "finite": true,
+    "minimum_volume_ratio": -3.0689129394625017,
+    "above_substrate": false,
+    "supported_order": null
+  },
+  {
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "finite": true,
+    "minimum_volume_ratio": -52.935900461517434,
+    "above_substrate": true,
+    "supported_order": null
+  },
+  {
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "finite": true,
+    "minimum_volume_ratio": -66.16987557689706,
+    "above_substrate": true,
+    "supported_order": null
+  },
+  {
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "finite": true,
+    "minimum_volume_ratio": -79.4038506922762,
+    "above_substrate": true,
+    "supported_order": null
+  },
+  {
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "finite": true,
+    "minimum_volume_ratio": -105.87180092303487,
+    "above_substrate": true,
+    "supported_order": null
+  },
+  {
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "finite": true,
+    "minimum_volume_ratio": -1882.5751012032579,
+    "above_substrate": true,
+    "supported_order": null
+  },
+  {
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "finite": true,
+    "minimum_volume_ratio": -2353.218876503573,
+    "above_substrate": true,
+    "supported_order": null
+  },
+  {
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "finite": true,
+    "minimum_volume_ratio": -2823.8626518056853,
+    "above_substrate": true,
+    "supported_order": null
+  },
+  {
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "finite": true,
+    "minimum_volume_ratio": -3765.150202406516,
+    "above_substrate": true,
+    "supported_order": null
+  },
+  {
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "finite": true,
+    "minimum_volume_ratio": -2082.805626128863,
+    "above_substrate": true,
+    "supported_order": null
+  },
+  {
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "finite": true,
+    "minimum_volume_ratio": -2603.5070326616265,
+    "above_substrate": true,
+    "supported_order": null
+  },
+  {
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "finite": true,
+    "minimum_volume_ratio": -3124.2084391938365,
+    "above_substrate": true,
+    "supported_order": null
+  },
+  {
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "finite": true,
+    "minimum_volume_ratio": -4165.611252257727,
+    "above_substrate": true,
+    "supported_order": null
+  },
+  {
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "finite": true,
+    "minimum_volume_ratio": -1393.7250470262447,
+    "above_substrate": true,
+    "supported_order": null
+  },
+  {
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "finite": true,
+    "minimum_volume_ratio": -1742.1563087829575,
+    "above_substrate": true,
+    "supported_order": null
+  },
+  {
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "finite": true,
+    "minimum_volume_ratio": -2090.5875705390577,
+    "above_substrate": true,
+    "supported_order": null
+  },
+  {
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "finite": true,
+    "minimum_volume_ratio": -2787.4500940524895,
+    "above_substrate": true,
+    "supported_order": null
+  },
+  {
+    "method": "forward_height_repair",
+    "strength": 0.125,
+    "finite": true,
+    "minimum_volume_ratio": 0.0500099999999999,
+    "above_substrate": true,
+    "normal_coherent": true,
+    "supported_order": false,
+    "first_unsupported_height": -0.01154005363064321
+  },
+  {
+    "method": "anchored_forward_height",
+    "strength": 0.125,
+    "finite": true,
+    "minimum_volume_ratio": 0.0500099999999999,
+    "above_substrate": true,
+    "normal_coherent": true,
+    "supported_order": false,
+    "first_unsupported_height": 1e-05
+  },
+  {
+    "method": "anchored_forward_height",
+    "strength": 0.125,
+    "finite": true,
+    "minimum_volume_ratio": 0.10001999999999982,
+    "above_substrate": true,
+    "normal_coherent": true,
+    "supported_order": false,
+    "first_unsupported_height": 1e-05
+  },
+  {
+    "method": "anchored_forward_height",
+    "strength": 0.125,
+    "finite": true,
+    "minimum_volume_ratio": 0.2000399999999999,
+    "above_substrate": true,
+    "normal_coherent": true,
+    "supported_order": false,
+    "first_unsupported_height": 1e-05
+  },
+  {
+    "method": "anchored_forward_height",
+    "strength": 0.125,
+    "finite": true,
+    "minimum_volume_ratio": 0.40007999999999977,
+    "above_substrate": true,
+    "normal_coherent": true,
+    "supported_order": false,
+    "first_unsupported_height": 0.8
+  }
+]

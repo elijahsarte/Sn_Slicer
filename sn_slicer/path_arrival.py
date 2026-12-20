@@ -19,7 +19,7 @@ def _closed_to_roundoff(points):
     return np.isfinite(ends).all() and np.all(np.abs(gap) <= bound) and np.linalg.norm(gap) <= PATH_POSITION_EPSILON
 
 
-def closed_wall_starts(path, mapped):
+def closed_wall_starts(path, mapped, *, source_vertices=None):
     """Yield existing source vertices as alternate starts of one closed wall."""
     if path.role not in ('wall', 'external') or path.arc is not None or len(path.points) < 4:
         return
@@ -39,8 +39,12 @@ def closed_wall_starts(path, mapped):
         return np.concatenate((array[start:-1], array[:start+1]))
 
     seen = {0}
-    for location in (.5, .25, .75, .125, .875, .375, .625):
-        source = int(np.argmin(abs(cumulative[:-1]-cumulative[-1]*location)))
+    if source_vertices is None:
+        source_vertices = (int(np.argmin(abs(cumulative[:-1]-cumulative[-1]*location)))
+                           for location in (.5, .25, .75, .125, .875, .375, .625))
+    for source in source_vertices:
+        if not 0 <= source < len(lengths):
+            continue
         if source in seen:
             continue
         seen.add(source)
@@ -181,3 +185,27 @@ def held_arrival_candidate(kin, point, normal, current, settings):
     deviation = angle(candidate.pose.up, bed @ normal)
     return replace(candidate, orientation_error=deviation,
                    degraded=deviation > settings.orientation_tolerance)
+
+
+def upright_clearance_arrivals(planner, point, normal, tangent, rotary):
+    """Propose upright alternatives while retaining the source normal error."""
+    from .coherent_wall import profiled_directions
+    from .math3d import angle
+    from .quality import candidate_quality
+
+    kin = planner.kinematics
+    seen = set()
+    for direction, heading in profiled_directions(planner, point, normal, tangent):
+        planner.audit.checkpoint()
+        candidates = []
+        for candidate in kin.generic_ik.upright_arrival_candidates(
+                point, direction, heading, planner.q, planner.settings, planner.audit, rotary=rotary):
+            key = candidate.pose.q.tobytes()
+            if key in seen:
+                continue
+            seen.add(key)
+            bed = candidate.pose.frames[kin.machine.bed][:3, :3]
+            error = angle(candidate.pose.up, bed @ normal)
+            candidates.append(replace(candidate, orientation_error=error,
+                                      degraded=error > planner.settings.orientation_tolerance))
+        yield from sorted(candidates, key=candidate_quality)

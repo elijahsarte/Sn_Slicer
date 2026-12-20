@@ -263,10 +263,18 @@ def _chunk_paths(chunk, settings, audit, control, *, allow_partition=True, prefo
             if (not can_partition
                     or error.code not in ('FIELD_CHART_SEARCH','FIELD_REQUIRES_SUPPORT',
                                           'FIELD_SUBSTRATE_ORDER','FIELD_NORMAL_CHART','FIELD_MESHER_TIME_LIMIT',
-                                          'FIELD_CELL_LIMIT','OPEN_CONTOUR')):
+                                          'FIELD_CELL_LIMIT','FIELD_DOMAIN_INTERSECTION',
+                                          'FIELD_SEARCH_TIME_LIMIT','OPEN_CONTOUR')):
                 if staged_decline is not None:
                     error.details['earlier_layout_decline'] = staged_decline
                 raise
+            if error.code == 'FIELD_SEARCH_TIME_LIMIT':
+                # Only the initial chart scope expired. Respect cancellation
+                # and any enclosing deadline before independent layout work.
+                audit.checkpoint()
+                audit.emit('field_partition_after_timeout',
+                           'Initial chart search expired. Checking alternative attachment layouts',
+                           level='WARNING', data={'chunk':chunk.id, **error.details})
             if settings.hollow:
                 from .hollow import sampled_shell_is_solid
                 try:
@@ -279,7 +287,8 @@ def _chunk_paths(chunk, settings, audit, control, *, allow_partition=True, prefo
                 if not contains_no_cavity:
                     from .hollow_solid import prepare_hollow_solid
                     try:
-                        chunk = replace(chunk, mesh=prepare_hollow_solid(chunk.mesh, settings, audit))
+                        shell = timed('geometry.partition_shell')(prepare_hollow_solid)
+                        chunk = replace(chunk, mesh=shell(chunk.mesh, settings, audit))
                     except PlanningError as shell_error:
                         if isinstance(shell_error, Cancelled):
                             raise
@@ -326,6 +335,12 @@ def _chunk_paths(chunk, settings, audit, control, *, allow_partition=True, prefo
 def _layout_decline(error, layout, audit):
     report = {'piece': error.details.get('attachment_piece'), 'code': error.code, 'message': str(error),
               'layout': layout, 'chart_attempts': error.details.get('rigid_chart_attempts')}
+    # A continuation may have exhausted its own layouts before the direct
+    # chart failed. Keep those child outcomes alongside the parent chart.
+    for key in ('earlier_layout_decline', 'exit_code', 'native_diagnostic', 'input_mesh', 'meshing_attempts',
+                'mesh_variants', 'seconds', 'elapsed_s', 'limit_s', 'active_frame'):
+        if key in error.details:
+            report[key] = error.details[key]
     audit.emit('field_partition_layout_rejected', 'An attachment layout failed geometry preparation',
                level='WARNING', data=report)
     return report

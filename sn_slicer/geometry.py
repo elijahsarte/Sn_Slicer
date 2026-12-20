@@ -130,6 +130,61 @@ class HorizontalSections:
         return section(self.mesh, height, _depths=self.depths)
 
 
+def _section_from_edges(mesh, height, local_faces=None):
+    """Recover closed cuts by shared source edge, without joining nearby tips.
+
+    Use the same positive-side convention as mesh_plane. At a vertex on
+    the plane, a triangle with two positive corners connects two crossings
+    at one point. Retain this zero-length link until the cycles are known.
+    """
+    from trimesh.constants import tol
+
+    if not isinstance(mesh, trimesh.Trimesh):
+        return None
+    vertices = np.asarray(mesh.vertices)
+    faces = np.asarray(mesh.faces)
+    if local_faces is not None:
+        faces = faces[local_faces]
+    offsets = vertices[:, 2] - height
+    above = offsets[faces] > tol.merge
+    active = above.any(axis=1) & ~above.all(axis=1)
+    faces, above = faces[active], above[active]
+    if not len(faces):
+        return None
+
+    # Each directed triangle crosses once in each direction. Index both
+    # crossings by (low vertex, high vertex), irrespective of face order.
+    i, j = np.nonzero(above & ~np.roll(above, -1, axis=1))
+    low, high = faces[i, (j + 1) % 3], faces[i, j]
+    starts = list(zip(low, high))
+    i, j = np.nonzero(~above & np.roll(above, -1, axis=1))
+    ends = list(zip(faces[i, j], faces[i, (j + 1) % 3]))
+    following = dict(zip(starts, ends))
+    if len(following) != len(faces) or following.keys() != set(ends):
+        return None
+
+    fraction = np.where(offsets[low] < -tol.merge, -offsets[low], 0.) / (
+        offsets[high] - offsets[low])
+    xy = vertices[low, :2] + fraction[:, None] * (vertices[high, :2] - vertices[low, :2])
+    if not np.isfinite(xy).all():
+        return None
+    locations = dict(zip(starts, xy))
+    result = Polygon()
+    for first in starts:
+        if first not in following:
+            continue
+        key = first
+        ring = []
+        while key in following:
+            ring.append(locations[key])
+            key = following.pop(key)
+        if key != first or len(ring) < 3:
+            return None
+        polygon = area_region(make_valid(Polygon(ring)))
+        result = area_region(result.symmetric_difference(polygon))
+    return result
+
+
 def section(mesh, height, *, _depths=None):
     native=mesh.metadata.get('native_section')
     if native:
@@ -166,6 +221,9 @@ def section(mesh, height, *, _depths=None):
     result = Polygon()
     for ring in path.discrete:
         if len(ring) < 4 or np.linalg.norm(ring[0]-ring[-1]) > 1e-5:
+            recovered = _section_from_edges(mesh, height, options.get('local_faces'))
+            if recovered is not None:
+                return recovered
             raise PlanningError("OPEN_CONTOUR", "Cross section has an open contour", height=height)
         poly = area_region(make_valid(Polygon(ring[:, :2])))
         result = area_region(result.symmetric_difference(poly))

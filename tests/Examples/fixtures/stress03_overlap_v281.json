@@ -1,0 +1,1159 @@
+[
+  {
+    "finite": true,
+    "minimum_volume_ratio": 1.0,
+    "above_substrate": false,
+    "supported_order": null,
+    "method": "undeformed_attachment",
+    "strength": 0.0,
+    "sequence": 10661,
+    "solver": {}
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": -48.09677736484059,
+    "above_substrate": true,
+    "supported_order": null,
+    "method": "linear_compatibility",
+    "strength": 1.0,
+    "sequence": 10662,
+    "solver": {}
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": -2.6207813453258932,
+    "above_substrate": true,
+    "supported_order": null,
+    "method": "volume_weighted_gradient",
+    "strength": 1.0,
+    "sequence": 10663,
+    "solver": {}
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": -45.11142513227593,
+    "above_substrate": true,
+    "supported_order": null,
+    "method": "linear_compatibility",
+    "strength": 1.25,
+    "sequence": 10664,
+    "solver": {}
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": -1.8244698204249203,
+    "above_substrate": true,
+    "supported_order": null,
+    "method": "volume_weighted_gradient",
+    "strength": 1.25,
+    "sequence": 10665,
+    "solver": {}
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": -44.560569471815356,
+    "above_substrate": true,
+    "supported_order": null,
+    "method": "linear_compatibility",
+    "strength": 1.5,
+    "sequence": 10666,
+    "solver": {}
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": -1.6958621344788642,
+    "above_substrate": true,
+    "supported_order": null,
+    "method": "volume_weighted_gradient",
+    "strength": 1.5,
+    "sequence": 10667,
+    "solver": {}
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": -40.98939632755736,
+    "above_substrate": true,
+    "supported_order": null,
+    "method": "linear_compatibility",
+    "strength": 2.0,
+    "sequence": 10668,
+    "solver": {}
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": -1.5767276716014105,
+    "above_substrate": true,
+    "supported_order": null,
+    "method": "volume_weighted_gradient",
+    "strength": 2.0,
+    "sequence": 10669,
+    "solver": {}
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": -17.75532001052423,
+    "above_substrate": true,
+    "supported_order": null,
+    "method": "linear_compatibility",
+    "strength": 0.5,
+    "sequence": 10670,
+    "solver": {}
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": -0.5218504544993032,
+    "above_substrate": true,
+    "supported_order": null,
+    "method": "volume_weighted_gradient",
+    "strength": 0.5,
+    "sequence": 10671,
+    "solver": {}
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": 0.051000000003139756,
+    "above_substrate": true,
+    "normal_coherent": true,
+    "supported_order": false,
+    "unsupported_section": {
+      "first_parent_miss": {
+        "underside_in_chunk_mm": [
+          -2.1582605651059423,
+          1.7451724064171301,
+          1.7188013566656328
+        ],
+        "build_normal": [
+          0.9346418771764049,
+          0.011051970055821876,
+          0.3554186480561356
+        ],
+        "underside_in_chart_mm": [
+          -1.718801356665632,
+          1.7451724064171306,
+          -2.1582605651059414
+        ],
+        "build_normal_in_chart": [
+          -0.3554186480561356,
+          0.011051970055821876,
+          0.9346418771764049
+        ],
+        "height_mm": 0.4368096014676772,
+        "nearest_surface_distance_mm": 1.7666224280599967,
+        "nearest_axial_separation_mm": -0.22931662138319459,
+        "nearest_lateral_separation_mm": 1.7516759661769623,
+        "allowed_axial_mm": 0.020000000000000004,
+        "allowed_lateral_mm": 0.4568096014676772
+      },
+      "previous_section_z_mm": -1.7499900130526496,
+      "section_z_mm": -1.3500000130526497,
+      "section_area_mm2": 6.697235014673863,
+      "excess_area_mm2": 5.2951287011062265,
+      "allowed_growth_mm": 0.3999999999999998,
+      "parent_contact_tested": true
+    },
+    "method": "gradient_local_untangling",
+    "strength": 0.5,
+    "sequence": 10672,
+    "solver": {}
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": -5.369290207665117,
+    "above_substrate": true,
+    "supported_order": null,
+    "method": "linear_compatibility",
+    "strength": 0.25,
+    "sequence": 10673,
+    "solver": {}
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": -0.020298844180868452,
+    "above_substrate": true,
+    "supported_order": null,
+    "method": "volume_weighted_gradient",
+    "strength": 0.25,
+    "sequence": 10674,
+    "solver": {}
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": 0.050999999999132135,
+    "above_substrate": true,
+    "normal_coherent": true,
+    "supported_order": false,
+    "unsupported_section": {
+      "first_parent_miss": {
+        "underside_in_chunk_mm": [
+          -2.1492958475266306,
+          1.7126805919661223,
+          3.727016493440369
+        ],
+        "build_normal": [
+          0.9355105498751308,
+          0.08743571226384414,
+          0.3423083511882885
+        ],
+        "underside_in_chart_mm": [
+          -3.727016493440368,
+          1.7126805919661228,
+          -2.1492958475266297
+        ],
+        "build_normal_in_chart": [
+          -0.3423083511882885,
+          0.08743571226384414,
+          0.9355105498751308
+        ],
+        "height_mm": 0.42682126239116164,
+        "nearest_surface_distance_mm": 3.7483448515884965,
+        "nearest_axial_separation_mm": -0.9022433811485535,
+        "nearest_lateral_separation_mm": 3.638137711467725,
+        "allowed_axial_mm": 0.020000000000000004,
+        "allowed_lateral_mm": 0.4468212623911616
+      },
+      "previous_section_z_mm": -1.7499900130526496,
+      "section_z_mm": -1.3500000130526497,
+      "section_area_mm2": 13.752031801039088,
+      "excess_area_mm2": 12.350725840825817,
+      "allowed_growth_mm": 0.3999999999999998,
+      "parent_contact_tested": true
+    },
+    "method": "gradient_local_untangling",
+    "strength": 0.25,
+    "sequence": 10675,
+    "solver": {}
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": -2.2161788627743215,
+    "above_substrate": true,
+    "supported_order": null,
+    "method": "linear_compatibility",
+    "strength": 0.125,
+    "sequence": 10676,
+    "solver": {}
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": 0.4002129939676304,
+    "above_substrate": true,
+    "normal_coherent": true,
+    "supported_order": false,
+    "unsupported_section": {
+      "first_parent_miss": {
+        "underside_in_chunk_mm": [
+          -2.1567267678839026,
+          -1.7405591315692628,
+          7.124075326168083
+        ],
+        "build_normal": [
+          0.9981529614285495,
+          -0.023168922363237508,
+          0.05615929689680177
+        ],
+        "underside_in_chart_mm": [
+          -7.124075326168082,
+          -1.7405591315692623,
+          -2.1567267678839017
+        ],
+        "build_normal_in_chart": [
+          -0.05615929689680177,
+          -0.023168922363237508,
+          0.9981529614285495
+        ],
+        "height_mm": 0.4074792616625826,
+        "nearest_surface_distance_mm": 7.135676275313344,
+        "nearest_axial_separation_mm": 0.0058924536101567036,
+        "nearest_lateral_separation_mm": 7.135673842396397,
+        "allowed_axial_mm": 0.020000000000000004,
+        "allowed_lateral_mm": 0.42747926166258254
+      },
+      "previous_section_z_mm": -1.7499900130526496,
+      "section_z_mm": -1.3500000130526497,
+      "section_area_mm2": 43.74329332216457,
+      "excess_area_mm2": 42.342111802302654,
+      "allowed_growth_mm": 0.3999999999999998,
+      "parent_contact_tested": true
+    },
+    "method": "volume_weighted_gradient",
+    "strength": 0.125,
+    "sequence": 10677,
+    "solver": {}
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": -0.5964421009737833,
+    "above_substrate": false,
+    "supported_order": null,
+    "method": "linear_compatibility",
+    "strength": 0.0625,
+    "sequence": 10678,
+    "solver": {}
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": 0.6753999192812596,
+    "above_substrate": false,
+    "supported_order": null,
+    "method": "volume_weighted_gradient",
+    "strength": 0.0625,
+    "sequence": 10679,
+    "solver": {}
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": 0.20724242932768655,
+    "above_substrate": false,
+    "supported_order": null,
+    "method": "linear_compatibility",
+    "strength": 0.03125,
+    "sequence": 10680,
+    "solver": {}
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": 0.831460253321356,
+    "above_substrate": false,
+    "supported_order": null,
+    "method": "volume_weighted_gradient",
+    "strength": 0.03125,
+    "sequence": 10681,
+    "solver": {}
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": 0.6053088612710329,
+    "above_substrate": false,
+    "supported_order": null,
+    "method": "linear_compatibility",
+    "strength": 0.015625,
+    "sequence": 10682,
+    "solver": {}
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": 0.9141707486259292,
+    "above_substrate": false,
+    "supported_order": null,
+    "method": "volume_weighted_gradient",
+    "strength": 0.015625,
+    "sequence": 10683,
+    "solver": {}
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": 0.80311660268893,
+    "above_substrate": false,
+    "supported_order": null,
+    "method": "linear_compatibility",
+    "strength": 0.0078125,
+    "sequence": 10684,
+    "solver": {}
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": 0.9566961675607506,
+    "above_substrate": false,
+    "supported_order": null,
+    "method": "volume_weighted_gradient",
+    "strength": 0.0078125,
+    "sequence": 10685,
+    "solver": {}
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": -5.713373792550053,
+    "above_substrate": true,
+    "supported_order": null,
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "sequence": 10686,
+    "solver": {
+      "distance_smoothing": 0.0,
+      "build_coordinate_scale": 1.0
+    }
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": -7.141717240688144,
+    "above_substrate": true,
+    "supported_order": null,
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "sequence": 10687,
+    "solver": {
+      "distance_smoothing": 0.0,
+      "build_coordinate_scale": 1.25
+    }
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": -8.570060688825112,
+    "above_substrate": true,
+    "supported_order": null,
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "sequence": 10688,
+    "solver": {
+      "distance_smoothing": 0.0,
+      "build_coordinate_scale": 1.5
+    }
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": -11.426747585100133,
+    "above_substrate": true,
+    "supported_order": null,
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "sequence": 10689,
+    "solver": {
+      "distance_smoothing": 0.0,
+      "build_coordinate_scale": 2.0
+    }
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": 0.05099999992488263,
+    "above_substrate": true,
+    "normal_coherent": true,
+    "supported_order": false,
+    "unsupported_section": {
+      "first_parent_miss": {
+        "underside_in_chunk_mm": [
+          -0.7457666040224115,
+          -1.6600208981050106,
+          9.098025528273311
+        ],
+        "build_normal": [
+          0.08512309650943096,
+          -0.6782350167311041,
+          0.7298981576359848
+        ],
+        "underside_in_chart_mm": [
+          -9.098025528273311,
+          -1.6600208981050102,
+          -0.7457666040224106
+        ],
+        "build_normal_in_chart": [
+          -0.7298981576359848,
+          -0.6782350167311041,
+          0.08512309650943096
+        ],
+        "height_mm": 0.39130418639500136,
+        "nearest_surface_distance_mm": 8.63643031989143,
+        "nearest_axial_separation_mm": -1.3616217058714075,
+        "nearest_lateral_separation_mm": 8.528418083117163,
+        "allowed_axial_mm": 0.020000000000000004,
+        "allowed_lateral_mm": 0.4113041863950013
+      },
+      "previous_section_z_mm": 7.849999986947352,
+      "section_z_mm": 8.249999986947351,
+      "section_area_mm2": 13.722441608837544,
+      "excess_area_mm2": 1.088834603303535,
+      "allowed_growth_mm": 0.4000099999999994,
+      "parent_contact_tested": true
+    },
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "sequence": 10690,
+    "solver": {
+      "distance_smoothing": 0.01,
+      "build_coordinate_scale": 1.0
+    }
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": 0.050999999939144544,
+    "above_substrate": true,
+    "normal_coherent": true,
+    "supported_order": false,
+    "unsupported_section": {
+      "first_parent_miss": {
+        "underside_in_chunk_mm": [
+          -1.2052835435480747,
+          1.7770379614687721,
+          9.4263166784194
+        ],
+        "build_normal": [
+          -0.32583291883224275,
+          0.6580931572725001,
+          0.678782958946653
+        ],
+        "underside_in_chart_mm": [
+          -9.4263166784194,
+          1.7770379614687726,
+          -1.2052835435480738
+        ],
+        "build_normal_in_chart": [
+          -0.678782958946653,
+          0.6580931572725001,
+          -0.32583291883224275
+        ],
+        "height_mm": 0.29070009133025443,
+        "nearest_surface_distance_mm": 9.055845601457248,
+        "nearest_axial_separation_mm": -3.2765904747673114,
+        "nearest_lateral_separation_mm": 8.442292012131345,
+        "allowed_axial_mm": 0.020000000000000004,
+        "allowed_lateral_mm": 0.3107000913302544
+      },
+      "previous_section_z_mm": 10.249999986947351,
+      "section_z_mm": 10.64999998694735,
+      "section_area_mm2": 12.852215106879996,
+      "excess_area_mm2": 0.6854147575760607,
+      "allowed_growth_mm": 0.40000999999999853,
+      "parent_contact_tested": true
+    },
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "sequence": 10691,
+    "solver": {
+      "distance_smoothing": 0.01,
+      "build_coordinate_scale": 1.25
+    }
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": 0.050999999904755774,
+    "above_substrate": true,
+    "normal_coherent": true,
+    "supported_order": false,
+    "unsupported_section": {
+      "first_parent_miss": {
+        "underside_in_chunk_mm": [
+          -1.1575628254449166,
+          1.7868479365607106,
+          9.413550951408087
+        ],
+        "build_normal": [
+          -0.5032415321602374,
+          0.3899786597576666,
+          0.7711449962507899
+        ],
+        "underside_in_chart_mm": [
+          -9.413550951408086,
+          1.786847936560711,
+          -1.1575628254449157
+        ],
+        "build_normal_in_chart": [
+          -0.7711449962507899,
+          0.3899786597576666,
+          -0.5032415321602374
+        ],
+        "height_mm": 0.2830457522573137,
+        "nearest_surface_distance_mm": 9.016875924936297,
+        "nearest_axial_separation_mm": -5.790308191812447,
+        "nearest_lateral_separation_mm": 6.9120461868773315,
+        "allowed_axial_mm": 0.020000000000000004,
+        "allowed_lateral_mm": 0.30304575225731367
+      },
+      "previous_section_z_mm": 12.64999998694735,
+      "section_z_mm": 13.049999986947352,
+      "section_area_mm2": 12.308109269629318,
+      "excess_area_mm2": 0.4459120844276246,
+      "allowed_growth_mm": 0.4000100000000021,
+      "parent_contact_tested": true
+    },
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "sequence": 10692,
+    "solver": {
+      "distance_smoothing": 0.01,
+      "build_coordinate_scale": 1.5
+    }
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": 0.050999999948500345,
+    "above_substrate": true,
+    "normal_coherent": true,
+    "supported_order": false,
+    "unsupported_section": {
+      "first_parent_miss": {
+        "underside_in_chunk_mm": [
+          -1.8145252217793544,
+          -1.9504270532821602,
+          9.895995589844983
+        ],
+        "build_normal": [
+          -0.07599058422780028,
+          -0.8089082808303576,
+          0.5830032798473717
+        ],
+        "underside_in_chart_mm": [
+          -9.895995589844983,
+          -1.9504270532821597,
+          -1.8145252217793535
+        ],
+        "build_normal_in_chart": [
+          -0.5830032798473717,
+          -0.8089082808303576,
+          -0.07599058422780028
+        ],
+        "height_mm": 0.20538753784261854,
+        "nearest_surface_distance_mm": 9.650023524254248,
+        "nearest_axial_separation_mm": -1.0579408452783983,
+        "nearest_lateral_separation_mm": 9.591856712157037,
+        "allowed_axial_mm": 0.020000000000000004,
+        "allowed_lateral_mm": 0.2253875378426185
+      },
+      "previous_section_z_mm": 18.649999986947353,
+      "section_z_mm": 19.049999986947352,
+      "section_area_mm2": 17.69638295399682,
+      "excess_area_mm2": 0.20521698901717755,
+      "allowed_growth_mm": 0.40000999999999853,
+      "parent_contact_tested": true
+    },
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "sequence": 10693,
+    "solver": {
+      "distance_smoothing": 0.01,
+      "build_coordinate_scale": 2.0
+    }
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": 0.05099999993101514,
+    "above_substrate": true,
+    "normal_coherent": true,
+    "supported_order": false,
+    "unsupported_section": {
+      "first_parent_miss": {
+        "underside_in_chunk_mm": [
+          -0.6387140045687243,
+          1.5233345990585057,
+          9.001966155277273
+        ],
+        "build_normal": [
+          -0.17178222724086423,
+          0.7582767361870035,
+          0.6288936776290197
+        ],
+        "underside_in_chart_mm": [
+          -9.001966155277271,
+          1.523334599058506,
+          -0.6387140045687234
+        ],
+        "build_normal_in_chart": [
+          -0.6288936776290197,
+          0.7582767361870035,
+          -0.17178222724086423
+        ],
+        "height_mm": 0.6162559064573726,
+        "nearest_surface_distance_mm": 8.580532620599058,
+        "nearest_axial_separation_mm": -1.4230308743235662,
+        "nearest_lateral_separation_mm": 8.461709235366484,
+        "allowed_axial_mm": 0.020000000000000004,
+        "allowed_lateral_mm": 0.6362559064573725
+      },
+      "previous_section_z_mm": 7.849999986947352,
+      "section_z_mm": 8.249999986947351,
+      "section_area_mm2": 11.830462409460067,
+      "excess_area_mm2": 0.34962356862223565,
+      "allowed_growth_mm": 0.4000099999999994,
+      "parent_contact_tested": true
+    },
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "sequence": 10694,
+    "solver": {
+      "distance_smoothing": 0.1,
+      "build_coordinate_scale": 1.0
+    }
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": 0.05099999966044248,
+    "above_substrate": true,
+    "normal_coherent": true,
+    "supported_order": false,
+    "unsupported_section": {
+      "first_parent_miss": {
+        "underside_in_chunk_mm": [
+          -1.2114439480272237,
+          1.476929305777554,
+          9.231802669784187
+        ],
+        "build_normal": [
+          -0.2763405418281099,
+          0.6984465079544334,
+          0.660157845116154
+        ],
+        "underside_in_chart_mm": [
+          -9.231802669784187,
+          1.4769293057775545,
+          -1.2114439480272228
+        ],
+        "build_normal_in_chart": [
+          -0.660157845116154,
+          0.6984465079544334,
+          -0.2763405418281099
+        ],
+        "height_mm": 0.7208895986658616,
+        "nearest_surface_distance_mm": 9.058056547266256,
+        "nearest_axial_separation_mm": -2.632733292681531,
+        "nearest_lateral_separation_mm": 8.667012393153673,
+        "allowed_axial_mm": 0.020000000000000004,
+        "allowed_lateral_mm": 0.7408895986658615
+      },
+      "previous_section_z_mm": 10.64999998694735,
+      "section_z_mm": 11.049999986947352,
+      "section_area_mm2": 13.94418511923171,
+      "excess_area_mm2": 1.3018354031777073,
+      "allowed_growth_mm": 0.4000100000000021,
+      "parent_contact_tested": true
+    },
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "sequence": 10695,
+    "solver": {
+      "distance_smoothing": 0.1,
+      "build_coordinate_scale": 1.25
+    }
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": 0.05099999993497761,
+    "above_substrate": true,
+    "normal_coherent": true,
+    "supported_order": false,
+    "unsupported_section": {
+      "first_parent_miss": {
+        "underside_in_chunk_mm": [
+          -0.9879291143285802,
+          1.6269880560142373,
+          9.264140777752733
+        ],
+        "build_normal": [
+          -0.20578499242021256,
+          0.8270575944979758,
+          0.5230948979657849
+        ],
+        "underside_in_chart_mm": [
+          -9.264140777752733,
+          1.6269880560142378,
+          -0.9879291143285793
+        ],
+        "build_normal_in_chart": [
+          -0.5230948979657849,
+          0.8270575944979758,
+          -0.20578499242021256
+        ],
+        "height_mm": 0.5045883461519304,
+        "nearest_surface_distance_mm": 8.894631255361666,
+        "nearest_axial_separation_mm": -0.8308475268959397,
+        "nearest_lateral_separation_mm": 8.855741502319697,
+        "allowed_axial_mm": 0.020000000000000004,
+        "allowed_lateral_mm": 0.5245883461519303
+      },
+      "previous_section_z_mm": 13.049999986947352,
+      "section_z_mm": 13.44999998694735,
+      "section_area_mm2": 12.51146352260444,
+      "excess_area_mm2": 0.97337027612077,
+      "allowed_growth_mm": 0.40000999999999853,
+      "parent_contact_tested": true
+    },
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "sequence": 10696,
+    "solver": {
+      "distance_smoothing": 0.1,
+      "build_coordinate_scale": 1.5
+    }
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": 0.05099999994100781,
+    "above_substrate": true,
+    "normal_coherent": true,
+    "supported_order": false,
+    "unsupported_section": {
+      "first_parent_miss": {
+        "underside_in_chunk_mm": [
+          -0.6839702381938161,
+          1.7561075254580434,
+          9.19525422142232
+        ],
+        "build_normal": [
+          -0.17995084902583466,
+          0.7638471086485689,
+          0.6198026190200415
+        ],
+        "underside_in_chart_mm": [
+          -9.19525422142232,
+          1.7561075254580438,
+          -0.6839702381938152
+        ],
+        "build_normal_in_chart": [
+          -0.6198026190200415,
+          0.7638471086485689,
+          -0.17995084902583466
+        ],
+        "height_mm": 0.3097808322685672,
+        "nearest_surface_distance_mm": 8.629968583673902,
+        "nearest_axial_separation_mm": -1.5012516186068692,
+        "nearest_lateral_separation_mm": 8.498388160870787,
+        "allowed_axial_mm": 0.020000000000000004,
+        "allowed_lateral_mm": 0.32978083226856714
+      },
+      "previous_section_z_mm": 17.849999986947353,
+      "section_z_mm": 18.24999998694735,
+      "section_area_mm2": 11.419441978842059,
+      "excess_area_mm2": 0.3341025804707488,
+      "allowed_growth_mm": 0.40000999999999853,
+      "parent_contact_tested": true
+    },
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "sequence": 10697,
+    "solver": {
+      "distance_smoothing": 0.1,
+      "build_coordinate_scale": 2.0
+    }
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": 0.050999999930120325,
+    "above_substrate": true,
+    "normal_coherent": true,
+    "supported_order": false,
+    "unsupported_section": {
+      "first_parent_miss": {
+        "underside_in_chunk_mm": [
+          -1.8265944652973607,
+          1.5875746427588644,
+          8.49624157690031
+        ],
+        "build_normal": [
+          -0.04643935727409047,
+          0.05459125719412314,
+          0.9974282835040996
+        ],
+        "underside_in_chart_mm": [
+          -8.49624157690031,
+          1.5875746427588648,
+          -1.8265944652973598
+        ],
+        "build_normal_in_chart": [
+          -0.9974282835040996,
+          0.05459125719412314,
+          -0.04643935727409047
+        ],
+        "height_mm": 1.6668207568421538,
+        "nearest_surface_distance_mm": 8.496586823364874,
+        "nearest_axial_separation_mm": -8.477948650604088,
+        "nearest_lateral_separation_mm": 0.5624716212378549,
+        "allowed_axial_mm": 0.020000000000000004,
+        "allowed_lateral_mm": 1.6868207568421536
+      },
+      "previous_section_z_mm": 9.049999986947352,
+      "section_z_mm": 9.44999998694735,
+      "section_area_mm2": 15.314026497645838,
+      "excess_area_mm2": 2.2978748334550105,
+      "allowed_growth_mm": 0.40000999999999853,
+      "parent_contact_tested": true
+    },
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "sequence": 10698,
+    "solver": {
+      "distance_smoothing": 1.0,
+      "build_coordinate_scale": 1.0
+    }
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": 0.05099999996822751,
+    "above_substrate": true,
+    "normal_coherent": true,
+    "supported_order": false,
+    "unsupported_section": {
+      "first_parent_miss": {
+        "underside_in_chunk_mm": [
+          -1.584188005747655,
+          1.406454636994122,
+          9.467490764187115
+        ],
+        "build_normal": [
+          -0.2921236099159114,
+          0.7008577824171125,
+          0.6507397062997338
+        ],
+        "underside_in_chart_mm": [
+          -9.467490764187115,
+          1.4064546369941224,
+          -1.584188005747654
+        ],
+        "build_normal_in_chart": [
+          -0.6507397062997338,
+          0.7008577824171125,
+          -0.2921236099159114
+        ],
+        "height_mm": 0.8704884910343514,
+        "nearest_surface_distance_mm": 9.456651305442877,
+        "nearest_axial_separation_mm": -2.8554774354756094,
+        "nearest_lateral_separation_mm": 9.01523724192681,
+        "allowed_axial_mm": 0.020000000000000004,
+        "allowed_lateral_mm": 0.8904884910343513
+      },
+      "previous_section_z_mm": 11.849999986947353,
+      "section_z_mm": 12.249999986947351,
+      "section_area_mm2": 15.259735589436437,
+      "excess_area_mm2": 2.28255841170312,
+      "allowed_growth_mm": 0.40000999999999853,
+      "parent_contact_tested": true
+    },
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "sequence": 10699,
+    "solver": {
+      "distance_smoothing": 1.0,
+      "build_coordinate_scale": 1.25
+    }
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": 0.05099999994777764,
+    "above_substrate": true,
+    "normal_coherent": true,
+    "supported_order": false,
+    "unsupported_section": {
+      "first_parent_miss": {
+        "underside_in_chunk_mm": [
+          -0.65571153357524,
+          -1.6433849388301836,
+          9.135022415528166
+        ],
+        "build_normal": [
+          0.12655744365536892,
+          -0.8650260159743155,
+          0.485503043392131
+        ],
+        "underside_in_chart_mm": [
+          -9.135022415528164,
+          -1.643384938830183,
+          -0.6557115335752391
+        ],
+        "build_normal_in_chart": [
+          -0.485503043392131,
+          -0.8650260159743155,
+          0.12655744365536892
+        ],
+        "height_mm": 0.4358693243798165,
+        "nearest_surface_distance_mm": 8.626377158746411,
+        "nearest_axial_separation_mm": 1.0975742312598844,
+        "nearest_lateral_separation_mm": 8.556267509365055,
+        "allowed_axial_mm": 0.020000000000000004,
+        "allowed_lateral_mm": 0.4558693243798165
+      },
+      "previous_section_z_mm": 14.649999986947353,
+      "section_z_mm": 15.049999986947352,
+      "section_area_mm2": 15.228381534726784,
+      "excess_area_mm2": 2.2734518873865315,
+      "allowed_growth_mm": 0.40000999999999853,
+      "parent_contact_tested": true
+    },
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "sequence": 10700,
+    "solver": {
+      "distance_smoothing": 1.0,
+      "build_coordinate_scale": 1.5
+    }
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": 0.05099999998897961,
+    "above_substrate": true,
+    "normal_coherent": true,
+    "supported_order": false,
+    "unsupported_section": {
+      "first_parent_miss": {
+        "underside_in_chunk_mm": [
+          -0.5776730394517611,
+          2.060212356509837,
+          9.169155904591133
+        ],
+        "build_normal": [
+          0.0832638681593598,
+          0.95431738182274,
+          0.2869589918614356
+        ],
+        "underside_in_chart_mm": [
+          -9.169155904591133,
+          2.0602123565098376,
+          -0.5776730394517602
+        ],
+        "build_normal_in_chart": [
+          -0.2869589918614356,
+          0.95431738182274,
+          0.0832638681593598
+        ],
+        "height_mm": 0.383386594460776,
+        "nearest_surface_distance_mm": 8.41351056347652,
+        "nearest_axial_separation_mm": 2.3920613164856572,
+        "nearest_lateral_separation_mm": 8.066300432038462,
+        "allowed_axial_mm": 0.020000000000000004,
+        "allowed_lateral_mm": 0.40338659446077596
+      },
+      "previous_section_z_mm": 20.24999998694735,
+      "section_z_mm": 20.649999986947353,
+      "section_area_mm2": 15.194953992836114,
+      "excess_area_mm2": 1.8719217025187496,
+      "allowed_growth_mm": 0.4000100000000021,
+      "parent_contact_tested": true
+    },
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "sequence": 10701,
+    "solver": {
+      "distance_smoothing": 1.0,
+      "build_coordinate_scale": 2.0
+    }
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": 0.051000000003139756,
+    "above_substrate": true,
+    "normal_coherent": true,
+    "supported_order": false,
+    "unsupported_section": {
+      "first_parent_miss": {
+        "underside_in_chunk_mm": [
+          -2.1582605651059423,
+          1.7451724064171301,
+          1.7188013566656328
+        ],
+        "build_normal": [
+          0.9346418771764049,
+          0.011051970055821876,
+          0.3554186480561356
+        ],
+        "underside_in_chart_mm": [
+          -1.718801356665632,
+          1.7451724064171306,
+          -2.1582605651059414
+        ],
+        "build_normal_in_chart": [
+          -0.3554186480561356,
+          0.011051970055821876,
+          0.9346418771764049
+        ],
+        "height_mm": 0.4368096014676772,
+        "nearest_surface_distance_mm": 1.7666224280599967,
+        "nearest_axial_separation_mm": -0.22931662138319459,
+        "nearest_lateral_separation_mm": 1.7516759661769623,
+        "allowed_axial_mm": 0.020000000000000004,
+        "allowed_lateral_mm": 0.4568096014676772
+      },
+      "previous_section_z_mm": -1.7499900130526496,
+      "section_z_mm": -1.3500000130526497,
+      "section_area_mm2": 6.697235014673863,
+      "excess_area_mm2": 5.2951287011062265,
+      "allowed_growth_mm": 0.3999999999999998,
+      "parent_contact_tested": true
+    },
+    "method": "gradient_local_untangling",
+    "strength": 0.5,
+    "sequence": 10702,
+    "solver": {}
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": 0.050999999930120325,
+    "above_substrate": true,
+    "normal_coherent": true,
+    "supported_order": false,
+    "unsupported_section": {
+      "first_parent_miss": {
+        "underside_in_chunk_mm": [
+          -1.8265944652973607,
+          1.5875746427588644,
+          8.49624157690031
+        ],
+        "build_normal": [
+          -0.04643935727409047,
+          0.05459125719412314,
+          0.9974282835040996
+        ],
+        "underside_in_chart_mm": [
+          -8.49624157690031,
+          1.5875746427588648,
+          -1.8265944652973598
+        ],
+        "build_normal_in_chart": [
+          -0.9974282835040996,
+          0.05459125719412314,
+          -0.04643935727409047
+        ],
+        "height_mm": 1.6668207568421538,
+        "nearest_surface_distance_mm": 8.496586823364874,
+        "nearest_axial_separation_mm": -8.477948650604088,
+        "nearest_lateral_separation_mm": 0.5624716212378549,
+        "allowed_axial_mm": 0.020000000000000004,
+        "allowed_lateral_mm": 1.6868207568421536
+      },
+      "previous_section_z_mm": 9.049999986947352,
+      "section_z_mm": 9.44999998694735,
+      "section_area_mm2": 15.314026497645838,
+      "excess_area_mm2": 2.2978748334550105,
+      "allowed_growth_mm": 0.40000999999999853,
+      "parent_contact_tested": true
+    },
+    "method": "geodesic_build_coordinate",
+    "strength": 1.0,
+    "sequence": 10703,
+    "solver": {
+      "distance_smoothing": 1.0,
+      "build_coordinate_scale": 1.0
+    }
+  },
+  {
+    "finite": true,
+    "minimum_volume_ratio": 0.050999999999132135,
+    "above_substrate": true,
+    "normal_coherent": true,
+    "supported_order": false,
+    "unsupported_section": {
+      "first_parent_miss": {
+        "underside_in_chunk_mm": [
+          -2.1492958475266306,
+          1.7126805919661223,
+          3.727016493440369
+        ],
+        "build_normal": [
+          0.9355105498751308,
+          0.08743571226384414,
+          0.3423083511882885
+        ],
+        "underside_in_chart_mm": [
+          -3.727016493440368,
+          1.7126805919661228,
+          -2.1492958475266297
+        ],
+        "build_normal_in_chart": [
+          -0.3423083511882885,
+          0.08743571226384414,
+          0.9355105498751308
+        ],
+        "height_mm": 0.42682126239116164,
+        "nearest_surface_distance_mm": 3.7483448515884965,
+        "nearest_axial_separation_mm": -0.9022433811485535,
+        "nearest_lateral_separation_mm": 3.638137711467725,
+        "allowed_axial_mm": 0.020000000000000004,
+        "allowed_lateral_mm": 0.4468212623911616
+      },
+      "previous_section_z_mm": -1.7499900130526496,
+      "section_z_mm": -1.3500000130526497,
+      "section_area_mm2": 13.752031801039088,
+      "excess_area_mm2": 12.350725840825817,
+      "allowed_growth_mm": 0.3999999999999998,
+      "parent_contact_tested": true
+    },
+    "method": "gradient_local_untangling",
+    "strength": 0.25,
+    "sequence": 10704,
+    "solver": {}
+  }
+]

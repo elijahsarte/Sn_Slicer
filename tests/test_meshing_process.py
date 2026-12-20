@@ -18,6 +18,8 @@ def test_reported_self_intersection_retains_boundary_and_retries_normalized(tmp_
         returncode=0
         def poll(self):return 0
     def start(command,**kwargs):
+        if len(command) < 4 or Path(command[2]).name != 'meshing_worker.py':
+            return real(command, **kwargs)
         calls.append(command)
         if len(calls)==1:
             (Path(command[3])/'response.json').write_text(json.dumps({'status':'error','message':'The input surface mesh contain self-intersections.'}))

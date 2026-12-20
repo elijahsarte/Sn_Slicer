@@ -4,7 +4,10 @@ import numpy as np
 from scipy.sparse import coo_matrix
 from scipy.sparse.linalg import splu
 
+from .performance import timed
 
+
+@timed('field.support_predecessors')
 def support_predecessors(graph, seeds):
     # ADAPTED from main.ipynb cell 3, lines 20-118: retain one shortest-route
     # predecessor per cell. The zero-cost source inserts seeds in their
@@ -38,6 +41,19 @@ def preferred_ancestors(predecessor, cell):
         parent = predecessor[parent]
 
 
+def assign_support_rotations(target, weights, rows, angle, reentrant):
+    """Convert selected support displacements in place, retaining both normalizations."""
+    # ADAPTED from main.ipynb cell 3, lines 20-118 and cell 4, lines 111-216.
+    from .math3d import build_alignment_vectors, unit
+    indices = np.asarray(rows, dtype=np.intp)
+    vectors = build_alignment_vectors(unit(target[indices]), angle)
+    target[indices] = vectors
+    # Preserve scalar dot-product rounding at the strict weight threshold.
+    for i, vector in zip(indices, vectors):
+        if np.linalg.norm(vector) > 1e-8:
+            weights[i] = 10 if reentrant else 1
+
+
 def graph_laplacian(pairs,count):
     # Same graph quadratic adapted in field.py from main.ipynb cell 4,
     # lines 111-216. Only assembly/storage changes here.
@@ -60,6 +76,7 @@ def centered_cells(cells,vertex_count):
 class DirectLeastSquares:
     """Reusable sparse solve for a bounded, well-conditioned chart proposal."""
 
+    @timed('field.direct_factor')
     def __init__(self, operator):
         self.transpose = operator.T
         self.factor = None
@@ -83,6 +100,7 @@ class DirectLeastSquares:
         else:
             self.status = "unresolved_pivots"
 
+    @timed('field.direct_solve')
     def solve(self, rhs):
         if self.factor is None:
             return None

@@ -181,6 +181,8 @@ class Settings(Model):
     field_initial_smoothing: int = Field(default=30, ge=0, le=100)
     field_angle: float = Field(default=120, ge=0, le=180)
     field_max_cells: int = Field(default=50000, ge=10)
+    field_search_time_limit: float = Field(default=900, ge=0, allow_inf_nan=False,
+        description="Cooperative initial field chart search limit in seconds. Zero disables it.")
     field_meshing_time_limit: float = Field(default=120, gt=0, le=3600)
     field_max_steiner_points: int = Field(default=10000, ge=0, le=1000000)
     max_overhang: float = Field(default=45, ge=0, lt=90)

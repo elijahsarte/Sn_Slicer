@@ -102,3 +102,20 @@ def test_library_permutation_restores_exact_source_coordinates(tmp_path,monkeypa
     np.testing.assert_array_equal(points,original)
     np.testing.assert_array_equal(mesh.vertices,original)
     assert cells.tolist()==[[0,1,2,3]] and remaining[0]<=120.
+
+
+def test_rejection_summary_retains_permutation_specific_native_history(tmp_path, monkeypatch):
+    def reject(self, mesh, settings, audit, support, substrate, radial, fixed, permutation, remaining):
+        attempts = [{'mode': 'unrefined', 'code': 'FIELD_DOMAIN_CONDITIONING',
+                     'bad_cells': 1 + permutation[0]}]
+        raise PlanningError('FIELD_DOMAIN_CONDITIONING', 'Rejected mesh', meshing_attempts=attempts)
+
+    monkeypatch.setattr(RotationField, '_initialize', reject)
+    audit = Audit(Settings(record_state=False), tmp_path)
+    try:
+        with pytest.raises(PlanningError) as failure:
+            RotationField(trimesh.creation.box(), audit.settings, audit)
+        variants = failure.value.details['mesh_variants']
+        assert [v['meshing_attempts'][0]['bad_cells'] for v in variants] == [1, 2, 3]
+    finally:
+        audit.close()

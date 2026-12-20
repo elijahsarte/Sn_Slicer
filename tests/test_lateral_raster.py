@@ -177,10 +177,19 @@ def test_mapped_field_tries_direct_general_joint_motion_before_broad_search(tmp_
         q[0], q[-1] = 1., 11.
         pose = kin.forward(q)
         candidate = Candidate(pose, pose_quality(kin, pose, bed[:3,:3]@point, planner.q), 0., 0., 0., False)
-        def candidates(*_, broad=False):
-            assert not broad
+        def candidates(*_, broad=False, expand=True):
+            assert not broad and not expand
             return [candidate]
         monkeypatch.setattr(planner, '_candidates', candidates)
-        assert next(planner._deposition_candidate_groups(point, normal, tangent, False))[0] == [candidate]
+        groups = planner._deposition_candidate_groups(point, normal, tangent, False)
+        # Local affine and normal-following options precede the narrow IK
+        # result. Both improve the approach angle at equal displacement and TCP.
+        held, moving, narrow = (next(groups)[0] for _ in range(3))
+        assert len(held) == len(moving) == len(narrow) == 1
+        assert narrow[0] is candidate
+        assert held[0].score[:3] < moving[0].score[:3] < candidate.score[:3]
+        for option in (held[0], moving[0]):
+            np.testing.assert_allclose([option.score[0], option.score[2]],
+                                       [candidate.score[0], candidate.score[2]], atol=1e-10)
     finally:
         audit.close()

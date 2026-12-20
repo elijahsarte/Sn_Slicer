@@ -320,6 +320,23 @@ class MaterialSupport:
                     yield ids[offset:end]
                     offset = end
 
+    def visible_planar_layers(self):
+        """Only unrestricted prefixes can use anonymous cached centerlines."""
+        if getattr(self, '_bead_range', None) is not None or getattr(self, '_bead_ranges', None) is not None:
+            return ()
+        return self.planar_layers.items()
+
+    def _visible_ids(self, ids):
+        if self._bead_limit is not None:
+            ids = [j for j in ids if j < self._bead_limit]
+        interval = getattr(self, '_bead_range', None)
+        if interval is not None:
+            ids = [j for j in ids if interval[0] <= j < interval[1]]
+        intervals = getattr(self, '_bead_ranges', None)
+        if intervals is not None:
+            ids = [j for j in ids if any(start <= j < end for start, end in intervals)]
+        return ids
+
     def contacts(self, points, normals, thickness, anchors=False):
         points, normals = np.asarray(points), unit(np.asarray(normals))
         heights = np.broadcast_to(thickness, (len(points),))
@@ -331,7 +348,7 @@ class MaterialSupport:
         allowance = heights*np.tan(np.deg2rad(self.settings.max_overhang))
         if not anchors:
             vertical = np.all(normals == [0., 0., 1.], axis=1)
-            for (top, height), layer in self.planar_layers.items():
+            for (top, height), layer in self.visible_planar_layers():
                 limit=len(layer['radii']) if self._planar_limits is None else self._planar_limits.get((top,height),0)
                 if not limit:continue
                 eligible = (~supported & vertical & (probes[:, 2] >= top-height/2-self.tolerance)
@@ -358,18 +375,9 @@ class MaterialSupport:
         radii = np.full(len(pending), self.settings.line_width/2) if anchors else allowance[pending]
         radii += self.tolerance
         neighborhoods = self._contact_neighbourhoods(probes[pending], normals[pending], radii)
-        bead_range = getattr(self, '_bead_range', None)
-        bead_ranges = getattr(self, '_bead_ranges', None)
         for i, radius, ids in zip(pending, radii, neighborhoods):
             p, n = probes[i], normals[i]
-            if self._bead_limit is not None:ids=[j for j in ids if j<self._bead_limit]
-            # Fast pseudo-bed matching must consult exactly the parent's
-            # deposited interval, not material from any other chunk.
-            if bead_range is not None:
-                ids = [j for j in ids if bead_range[0] <= j < bead_range[1]]
-            if bead_ranges is not None:
-                ids = [j for j in ids if any(start <= j < end
-                       for start, end in bead_ranges)]
+            ids = self._visible_ids(ids)
             if len(ids):
                 centers,axes,halves = self.geometry_arrays(ids)
                 local = np.einsum('nji,nj->ni', axes, p-centers)
@@ -439,7 +447,7 @@ class MaterialSupport:
         point=np.asarray(point);reference=unit(reference)
         radius=3*height+self.settings.line_width+self.tolerance
         ids=list(self.index.intersection(tuple(point-radius)+tuple(point+radius)))
-        if self._bead_limit is not None:ids=[j for j in ids if j<self._bead_limit]
+        ids = self._visible_ids(ids)
         # Rtree traversal order changes when a recovered prefix is bulk loaded.
         # Stable append-only ids break geometric distance ties, so identical
         # material produces the same bounded witness proposal stream.
@@ -521,7 +529,7 @@ class MaterialSupport:
         closest_text = ""
         if np.array_equal(up, [0., 0., 1.]):
             nearest = []
-            for (top, height), layer in self.planar_layers.items():
+            for (top, height), layer in self.visible_planar_layers():
                 if self._planar_limits is not None:
                     limit=self._planar_limits.get((top,height),0)
                     if not limit:continue
@@ -635,8 +643,26 @@ class MaterialSupport:
             }
             data.update(assessment=data.get("assessment", "planned_path"), bridge_policy=bridge_policy,
                         rejected_spans=rejected, rejected_span_count=len(runs))
+            explanation = explanations[first['reason']]
+            if bridge_policy == "eligible":
+                # Endpoint anchors use a different plane and lateral limit
+                # from ordinary underside contact. Mirror contacts(anchors=True).
+                missing = {}
+                for name, i in (("start", 0), ("end", -1)):
+                    if supported[i]:
+                        continue
+                    axis = unit(ups[i])
+                    probe = samples[i] - axis * sampled_heights[i] * .5
+                    radius = self.settings.line_width / 2 + self.tolerance
+                    missing[name] = dict(point_mm=probe, build_direction=axis,
+                                         lateral_limit_mm=radius, axial_limit_mm=self.tolerance)
+                    explanation += (f" The {name} anchor probe at "
+                                    f"({probe[0]:.3f}, {probe[1]:.3f}, {probe[2]:.3f}) mm "
+                                    f"uses an earlier-bead lateral limit of {radius:.3f} mm.")
+                if missing:
+                    data['missing_bridge_anchors'] = missing
             self._blocked('UNSUPPORTED_DEPOSITION', samples, ups, supported, sampled_heights, role, audit,
-                          data, explanations[first['reason']])
+                          data, explanation)
         audit.emit('deposition_support', 'Deposition substrate checked', level='DEBUG',
                    data={**data, "unsupported_samples": 0},
                    math={"rule": "bead underside contacts bed or earlier material within layer-height overhang allowance; short straight fill bridges require two existing anchors"})

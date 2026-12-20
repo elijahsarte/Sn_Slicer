@@ -4,12 +4,9 @@ Keep this selection outside the geometry dependency graph so a routing/cache
 policy revision does not invalidate existing geometry fingerprints.
 """
 from pathlib import Path
-import json
 import re
-import shutil
-import tempfile
 
-from .prepared_cache import PreparedCache
+from .prepared_cache import PreparedCache, _copy_verified, _read_index
 
 _RUN_NAME = re.compile(r'\d{8}T\d{6}-[0-9a-f]{8}\Z')
 _INDEXES = ('prepared-parallel-cache.json', 'prepared-cache.json')
@@ -23,53 +20,6 @@ def _previous_runs(directory):
                        and not p.is_symlink() and p.is_dir()), reverse=True)
     except OSError:
         return []
-
-
-def _read_index(run, name):
-    try:
-        p = run / name
-        if p.is_symlink(): return {}
-        data = json.loads(p.read_text(encoding='utf-8'))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
-def _copy_verified(entry, key, run, target, cache):
-    if not isinstance(entry, dict) or entry.get('key') != key:
-        return False
-    name = entry.get('file')
-    if not isinstance(name, str) or Path(name).name != name or not name.endswith('.snpaths'):
-        return False
-    source = run / 'prepared' / name
-    if source.is_symlink() or source.parent.is_symlink(): return False
-    digest = entry.get('sha256')
-    if not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest): return False
-    temporary = None
-    try:
-        # Validate the exact copied bytes, not a source that might change
-        # between hashing and copying. Never publish a partial archive.
-        with tempfile.NamedTemporaryFile(dir=target.parent, suffix='.pending', delete=False) as stream:
-            temporary = Path(stream.name)
-        shutil.copyfile(source, temporary)
-        if cache.file_hash(temporary) != digest: return False
-        # Completed archives have a positive count, unlike the 22-byte empty
-        # zip left by a failed worker. The trusted index already certifies
-        # the file contents; this also guards empty/corrupt legacy outputs.
-        from zipfile import ZipFile, BadZipFile
-        try:
-            with ZipFile(temporary) as archive:
-                count = json.loads(archive.read('count.json'))
-                if type(count) is not int or count <= 0: return False
-                if '0/meta.json' not in archive.namelist(): return False
-        except (BadZipFile, KeyError, ValueError, OSError):
-            return False
-        temporary.replace(target)
-        return True
-    except OSError:
-        return False
-    finally:
-        if temporary is not None: temporary.unlink(missing_ok=True)
 
 
 def recover_historical_geometry(chunks, settings, audit):

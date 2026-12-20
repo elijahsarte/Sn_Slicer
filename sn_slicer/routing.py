@@ -92,6 +92,8 @@ class ArrivalSearch:
     def __init__(self, planner, point, normal):
         from collections import deque
         self.planner = planner
+        from .failure_reasons import ReasonCounts
+        self.failure_reasons = ReasonCounts()
         self.point, self.normal = point, normal
         self.pending = deque()
         self.seen = set()

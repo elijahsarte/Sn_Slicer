@@ -1,0 +1,403 @@
+{
+  "source": "4082f040d6c6bc5c15afb166114bf241f663c51ec695491502542d5882288953",
+  "run": "20261219T062055-5aedc478",
+  "revision": "2026-12-19.214",
+  "location": {
+    "evaluation": "geometry_preflight",
+    "chunk": "chunk-002"
+  },
+  "failure": "FIELD_SEARCH_TIME_LIMIT",
+  "details": {
+    "phase": "geometry_preparation",
+    "elapsed_s": 925.4445463089996,
+    "limit_s": 900
+  },
+  "sequence": 23743,
+  "frames": [
+    {
+      "chunk": "chunk-002",
+      "proposal": 0,
+      "chart_to_chunk": [
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.055253408436321386
+        ],
+        [
+          -1.0,
+          0.0,
+          0.0,
+          -0.031084514200132737
+        ],
+        [
+          0.0,
+          -0.0,
+          1.0,
+          -0.2861892658121387
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "source_extent_below_attachment_mm": 0.0,
+      "boundary_changed": false,
+      "machine_axes_changed": false,
+      "native_meshing_seconds_remaining": 50.454086391000146,
+      "defer_large_repairs": true
+    },
+    {
+      "chunk": "chunk-002",
+      "proposal": 1,
+      "chart_to_chunk": [
+        [
+          0.0,
+          0.9999999417917502,
+          -0.00034119861634970984,
+          0.055253408436321386
+        ],
+        [
+          -0.9999999613701337,
+          9.483832095967769e-08,
+          0.0002779563306965494,
+          -0.031084514200132737
+        ],
+        [
+          0.0002779563468759018,
+          0.0003411986031692529,
+          0.9999999031618865,
+          -0.2861892658121387
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "source_extent_below_attachment_mm": 0.0,
+      "boundary_changed": false,
+      "machine_axes_changed": false,
+      "native_meshing_seconds_remaining": -0.1741249209999296,
+      "defer_large_repairs": true
+    },
+    {
+      "chunk": "chunk-002",
+      "proposal": 2,
+      "chart_to_chunk": [
+        [
+          0.0,
+          0.9999978835761278,
+          -0.0020573874854112376,
+          0.055253408436321386
+        ],
+        [
+          -0.9999993301068206,
+          2.3814079377165976e-06,
+          0.0011574887640438747,
+          -0.031084514200132737
+        ],
+        [
+          0.0011574912137859114,
+          0.002057386107181394,
+          0.9999972136843662,
+          -0.2861892658121387
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "source_extent_below_attachment_mm": 0.0,
+      "boundary_changed": false,
+      "machine_axes_changed": false,
+      "native_meshing_seconds_remaining": -0.1741249209999296,
+      "defer_large_repairs": true
+    },
+    {
+      "chunk": "chunk-002",
+      "proposal": 3,
+      "chart_to_chunk": [
+        [
+          0.0,
+          -0.0,
+          1.0,
+          0.055253408436321386
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          -0.031084514200132737
+        ],
+        [
+          -1.0,
+          0.0,
+          0.0,
+          -0.2861892658121387
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "source_extent_below_attachment_mm": 18.105617219047513,
+      "boundary_changed": false,
+      "machine_axes_changed": false,
+      "native_meshing_seconds_remaining": -0.1741249209999296,
+      "defer_large_repairs": true
+    },
+    {
+      "chunk": "chunk-002",
+      "proposal": 4,
+      "chart_to_chunk": [
+        [
+          0.0,
+          1.0,
+          -0.0,
+          0.055253408436321386
+        ],
+        [
+          0.0,
+          -0.0,
+          -1.0,
+          -0.031084514200132737
+        ],
+        [
+          -1.0,
+          0.0,
+          -0.0,
+          -0.2861892658121387
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "source_extent_below_attachment_mm": 18.1056173914681,
+      "boundary_changed": false,
+      "machine_axes_changed": false,
+      "native_meshing_seconds_remaining": -0.1741249209999296,
+      "defer_large_repairs": true
+    },
+    {
+      "chunk": "chunk-002",
+      "proposal": 5,
+      "chart_to_chunk": [
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.055253408436321386
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          -0.031084514200132737
+        ],
+        [
+          1.0,
+          0.0,
+          0.0,
+          -0.2861892658121387
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "source_extent_below_attachment_mm": 18.105617609373628,
+      "boundary_changed": false,
+      "machine_axes_changed": false,
+      "native_meshing_seconds_remaining": -0.1741249209999296,
+      "defer_large_repairs": true
+    },
+    {
+      "chunk": "chunk-002",
+      "proposal": 6,
+      "chart_to_chunk": [
+        [
+          0.0,
+          0.0,
+          -1.0,
+          0.055253408436321386
+        ],
+        [
+          0.0,
+          1.0,
+          -0.0,
+          -0.031084514200132737
+        ],
+        [
+          1.0,
+          0.0,
+          -0.0,
+          -0.2861892658121387
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "source_extent_below_attachment_mm": 18.105617722178504,
+      "boundary_changed": false,
+      "machine_axes_changed": false,
+      "native_meshing_seconds_remaining": -0.1741249209999296,
+      "defer_large_repairs": true
+    },
+    {
+      "chunk": "chunk-002",
+      "proposal": 7,
+      "chart_to_chunk": [
+        [
+          0.00048782508022187526,
+          0.46657757374762937,
+          0.8844801465846855,
+          0.055253408436321386
+        ],
+        [
+          0.0,
+          0.884480251826038,
+          -0.46657762926414376,
+          -0.031084514200132737
+        ],
+        [
+          -0.9999998810133386,
+          0.0002276082694255133,
+          0.00043147164980170133,
+          -0.2861892658121387
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "source_extent_below_attachment_mm": 23.75981352705486,
+      "boundary_changed": false,
+      "machine_axes_changed": false,
+      "native_meshing_seconds_remaining": -0.1741249209999296,
+      "defer_large_repairs": true
+    },
+    {
+      "chunk": "chunk-002",
+      "proposal": 8,
+      "chart_to_chunk": [
+        [
+          0.0,
+          0.8844802123953721,
+          -0.46657770401192306,
+          0.055253408436321386
+        ],
+        [
+          -9.796851685271271e-05,
+          -0.4665777017728563,
+          -0.8844802081508265,
+          -0.031084514200132737
+        ],
+        [
+          -0.999999995201085,
+          4.570992565859209e-05,
+          8.665121459394691e-05,
+          -0.2861892658121387
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "source_extent_below_attachment_mm": 23.766078653178393,
+      "boundary_changed": false,
+      "machine_axes_changed": false,
+      "native_meshing_seconds_remaining": -0.1741249209999296,
+      "defer_large_repairs": true
+    },
+    {
+      "chunk": "chunk-002",
+      "proposal": 9,
+      "chart_to_chunk": [
+        [
+          -0.0,
+          0.8844802123953721,
+          0.46657770401192306,
+          0.055253408436321386
+        ],
+        [
+          9.796851685271271e-05,
+          -0.4665777017728563,
+          0.8844802081508265,
+          -0.031084514200132737
+        ],
+        [
+          0.999999995201085,
+          4.570992565859209e-05,
+          -8.665121459394691e-05,
+          -0.2861892658121387
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "source_extent_below_attachment_mm": 23.769391882785385,
+      "boundary_changed": false,
+      "machine_axes_changed": false,
+      "native_meshing_seconds_remaining": -0.1741249209999296,
+      "defer_large_repairs": true
+    },
+    {
+      "chunk": "chunk-002",
+      "proposal": 10,
+      "chart_to_chunk": [
+        [
+          -0.00048782508022187526,
+          0.46657757374762937,
+          -0.8844801465846855,
+          0.055253408436321386
+        ],
+        [
+          0.0,
+          0.884480251826038,
+          0.46657762926414376,
+          -0.031084514200132737
+        ],
+        [
+          0.9999998810133386,
+          0.0002276082694255133,
+          -0.00043147164980170133,
+          -0.2861892658121387
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "source_extent_below_attachment_mm": 23.776312434515074,
+      "boundary_changed": false,
+      "machine_axes_changed": false,
+      "native_meshing_seconds_remaining": -0.1741249209999296,
+      "defer_large_repairs": true
+    }
+  ]
+}

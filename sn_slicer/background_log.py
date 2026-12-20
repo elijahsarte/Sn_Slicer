@@ -162,7 +162,7 @@ def _writer(inbox, outbox, stop_event, path, events_path, record_state, callback
                     if callback_mode == 'display':
                         wants_callback = level != 'DEBUG' or (use_visual and 'visual' in raw)
                     elif callback_mode == 'progress':
-                        wants_callback = stage in ('chunks','strategy','rotation_field','deformation','complete','failure','fallback') or (progress_interval and raw['elapsed']-last_progress >= progress_interval)
+                        wants_callback = stage in ('chunks','strategy','rotation_field','field_shell_begin','deformation','complete','failure','fallback') or (progress_interval and raw['elapsed']-last_progress >= progress_interval)
                         if wants_callback: last_progress = raw['elapsed']
                     projected = None
                     if (text and not summary) or wants_callback:

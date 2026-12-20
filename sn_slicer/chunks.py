@@ -40,8 +40,10 @@ def _support_transition(mesh, settings, initial_bed=False, extra_support=None, d
     lo, hi = mesh.bounds[:, 2]
     # Use the same planes as actual deposition. Coarse 80-plane scans missed
     # narrow transitions, then labelled an unsupported core as its own base.
-    count = max(1, int(np.ceil((hi-lo)/settings.layer_height)))
-    heights = np.r_[lo+1e-5, np.minimum(lo+np.arange(1, count+1)*settings.layer_height, hi-1e-5)]
+    from .homogeneity import layer_planes
+    count,cap = layer_planes(lo,hi,settings.layer_height,1e-5)
+    first = lo+min(1e-5,(hi-lo)*.25)
+    heights = np.r_[first, np.minimum(lo+np.arange(1, count+1)*settings.layer_height, cap)]
     if initial_bed:
         # The physical bed supports the entire first deposition layer. The
         # object's infinitesimal z=0 section is not the bed's footprint.
@@ -110,9 +112,13 @@ def _attachment_mask(core, branch, settings, audit):
 
 
 def _certified_exact_partition(local, footprint, height, support, settings, audit):
-    """Prefer a zero-skin complement only when all existing cut invariants hold."""
+    return _certified_partition(local, footprint, height, support, settings, audit, 0.)
+
+
+def _certified_partition(local, footprint, height, support, settings, audit, skin):
+    """Apply the same volume, root and attachment gates to each internal cut."""
     try:
-        core, remainder = _partition_cut(local, footprint, height, 0.)
+        core, remainder = _partition_cut(local, footprint, height, skin)
         if not core.is_volume or not remainder.is_volume:
             return None
         bodies = list(core.split())
@@ -183,10 +189,23 @@ def decompose(mesh, settings, audit):
         exact = (_certified_exact_partition(local, footprint, split_height, support, settings, audit)
                  if cut_tolerance else None)
         if exact is not None:
+            from .meshing import boundary_edge_incidence
+
             core, remainder = exact
-            cut_tolerance = 0.
-            audit.emit('chunk', 'Certified zero-skin partition preserves the supporting section',
-                       data={'chunk':name,'partition_skin_mm':0.})
+            skin = 0.
+            # A watertight indexed mesh can still give the mesher four
+            # faces on a single geometric edge. Try the existing internal
+            # offset against the uncut source only for such boundaries.
+            if any(boundary_edge_incidence(m)[0] for m in exact):
+                alternate = _certified_partition(local, footprint, split_height, support,
+                                                  settings, audit, cut_tolerance)
+                if alternate is not None and not any(boundary_edge_incidence(m)[0] for m in alternate):
+                    core, remainder = alternate
+                    skin = cut_tolerance
+            cut_tolerance = skin
+            audit.emit('chunk', 'Certified alternative internal partition separates coincident edges'
+                       if skin else 'Certified zero-skin partition preserves the supporting section',
+                       data={'chunk':name,'partition_skin_mm':skin})
         else:
             core, remainder = _partition_cut(local, footprint, split_height, cut_tolerance)
         if len(remainder.faces) == 0 or remainder.volume < settings.minimum_chunk_volume:

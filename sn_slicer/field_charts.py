@@ -3,6 +3,8 @@
 Original search/coordinate mathematics, not a notebook extraction. Proposals
 change neither machine axes nor source geometry; acceptance stays in field.py.
 """
+from time import monotonic
+
 import numpy as np
 from .audit import PlanningError
 from .math3d import frame,transform_points,unit
@@ -122,12 +124,14 @@ def planar_layer_order(mesh, substrate, settings, audit):
     # The parent is a separate solid: positive interior overlap is not a
     # valid witness for this fallback (apart from numerical boundary noise).
     area_tol=max(1e-9,settings.line_width**2*1e-5)
-    for layer in range(max(1,int(np.ceil((high-low)/h)))):
+    from .homogeneity import layer_planes
+    count,cap = layer_planes(low,high,h,1e-6)
+    for layer in range(count):
         audit.checkpoint()
         bottom=low+layer*h
         thickness=min(h,high-bottom)
         if thickness<=0:continue
-        z=min(low+(layer+1)*h,high-1e-6)
+        z=min(low+(layer+1)*h,cap)
         mid=bottom+thickness/2
         current=section(mesh,z)
         middle=section(mesh,mid)
@@ -176,7 +180,54 @@ def planar_chart(chunk, settings, audit, proposals, *, start_number=0):
     return None
 
 
-def prepare_field_chart(chunk,settings,audit):
+class _ChartAudit:
+    """Limit chart selection only. Preserve cancellation and enclosing deadlines."""
+    def __init__(self, audit, seconds):
+        self.owner = audit
+        self.seconds = seconds
+        self.started = monotonic()
+        self.active_frame = 'original'
+        self.completed_attempts = []
+
+    def __getattr__(self, name):
+        return getattr(self.owner, name)
+
+    def checkpoint(self):
+        self.owner.checkpoint()
+        elapsed = monotonic() - self.started
+        if self.seconds and elapsed >= self.seconds:
+            raise PlanningError('FIELD_SEARCH_TIME_LIMIT',
+                                'Initial geometry chart search reached its time allowance',
+                                phase='geometry_preparation', elapsed_s=elapsed, limit_s=self.seconds,
+                                bounded_search=True, machine_printability='undetermined',
+                                kinematics_evaluated=False, active_frame=self.active_frame,
+                                rigid_chart_attempts=list(self.completed_attempts))
+
+
+def prepare_field_chart(chunk, settings, audit):
+    limit = getattr(settings, 'field_search_time_limit', 0)
+    if not limit:
+        return _search_field_chart(chunk, settings, audit)
+    scoped = _ChartAudit(audit, limit)
+    try:
+        result = _search_field_chart(chunk, settings, scoped)
+        scoped.checkpoint()
+        return result
+    finally:
+        # A chart may retain its audit for subsequent path mapping.
+        scoped.seconds = 0
+        scoped.completed_attempts = []
+
+
+def _chart_rejection(frame, exc):
+    record = {'frame': frame, 'code': exc.code}
+    for key in ('mesh_variants', 'meshing_attempts'):
+        if key in exc.details:
+            record[key] = exc.details[key]
+    return record
+
+
+def _search_field_chart(chunk,settings,audit):
     from .meshing import MeshingAllowance
     remaining=MeshingAllowance(settings.field_meshing_time_limit)
     domains={}
@@ -197,8 +248,11 @@ def prepare_field_chart(chunk,settings,audit):
             raise
         if original.details.get('deferred_large_repairs'):
             deferred.append(('original', None, 0.))
-        failures=[{'frame':'original','code':original.code}]
+        failures=[_chart_rejection('original', original)]
         final=original
+    if isinstance(audit, _ChartAudit):
+        audit.completed_attempts = failures
+        audit.active_frame = None
     proposals=chart_frames(chunk)
     # Prefer a checked undeformed chart over another expensive deformation
     # search when conventional fallback is explicitly permitted. A rigid
@@ -210,6 +264,8 @@ def prepare_field_chart(chunk,settings,audit):
     if settings.instruction_shortcut_version >= 6:
         proposals.extend(attachment_frames(chunk, settings, audit, proposals))
     def rigid_field(number, matrix, under, defer):
+        if isinstance(audit, _ChartAudit):
+            audit.active_frame = number
         audit.checkpoint();inverse=np.linalg.inv(matrix)
         mesh=chunk.mesh.copy();mesh.apply_transform(inverse)
         bed=chunk.substrate.copy();bed.apply_transform(inverse)
@@ -229,17 +285,26 @@ def prepare_field_chart(chunk,settings,audit):
 
     def failure(number, exc, *, retry=False):
         nonlocal final, native_timeout
+        record = _chart_rejection(number, exc)
+        if retry:
+            record['deferred_repair_retry'] = True
         if exc.code == 'FIELD_MESHER_TIME_LIMIT' and domains:
             native_timeout = exc
         elif exc.code not in RECOVERABLE and not (exc.code == 'FIELD_CELL_LIMIT' and domains):
+            # A scoped deadline already records completed frames separately
+            # from the active frame. Keep that distinction intact.
+            exc.details.setdefault('rigid_chart_attempts', [*failures, record])
             raise exc
         final = exc
-        record = {'frame': number, 'code': exc.code}
-        if retry:
-            record['deferred_repair_retry'] = True
         failures.append(record)
+        if isinstance(audit, _ChartAudit):
+            audit.active_frame = None
 
-    for number,(matrix,under) in enumerate(proposals):
+    # A real attachment normal may leave less source below the attachment
+    # than a principal axis. Compare both sets before spending the bounded
+    # deformation search. Preserve proposal IDs and stable order on ties.
+    ranked = sorted(enumerate(proposals), key=lambda item: item[1][1])
+    for number, (matrix, under) in ranked:
         if number >= ordinary_frame_count and settings.allow_planar_fallback:
             planar = planar_chart(chunk, settings, audit, [(matrix, under)], start_number=number)
             if planar is not None:
@@ -257,6 +322,8 @@ def prepare_field_chart(chunk,settings,audit):
         audit.checkpoint()
         try:
             if matrix is None:
+                if isinstance(audit, _ChartAudit):
+                    audit.active_frame = number
                 return RotationField(chunk.mesh, settings, audit, chunk.support_points, substrate=chunk.substrate,
                                      _meshing_remaining=remaining, _domain_cache=domains)
             return rigid_field(number, matrix, under, False)

@@ -9,11 +9,19 @@ from functools import wraps
 from inspect import isgeneratorfunction
 from pathlib import Path
 import json
+import math
 import os
 import time
 
 _active = ContextVar('sn_performance', default=None)
 _clock = time.perf_counter_ns
+
+
+def _worker_float(token):
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError("Nonfinite worker timing")
+    return value
 
 
 def collect_worker_reports(path):
@@ -24,9 +32,16 @@ def collect_worker_reports(path):
     rows=[]
     for path in sorted(paths)[:1024]:
         try:
-            data=json.loads(path.read_text(encoding="utf-8"))
+            # Reject nonfinite values anywhere in the report before the
+            # owner's strict JSON writer or journal thread receives them.
+            data=json.loads(path.read_text(encoding="utf-8"), parse_float=_worker_float,
+                            parse_constant=_worker_float)
+            if (not isinstance(data, dict) or not isinstance(data["status"], str)
+                    or type(data["wall_s"]) not in (int, float) or data["wall_s"] < 0
+                    or not isinstance(data["operations"], dict) or not isinstance(data["chunks"], dict)):
+                continue
             rows.append({"file":str(path.relative_to(root)),"status":data["status"],"wall_s":data["wall_s"],"operations":data["operations"],"chunks":data["chunks"]})
-        except (OSError,ValueError,KeyError):continue
+        except (OSError,ValueError,KeyError,RecursionError):continue
     return rows
 
 

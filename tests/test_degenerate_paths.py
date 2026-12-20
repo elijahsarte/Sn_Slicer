@@ -115,13 +115,19 @@ def test_scale_safe_normalization_and_invalid_vectors():
             unit(invalid)
 
 
-def test_isolated_tiny_intervals_preserve_all_filament_in_real_checked_moves(build):
+@pytest.mark.parametrize('version,resolution,expected_moves', [(8,1e-9,3), (8,.005,3), (9,.005,1)])
+def test_isolated_tiny_intervals_preserve_all_filament_in_real_checked_moves(build,version,resolution,expected_moves):
     planner,chunk,area=build
+    # Version 9 may certify the whole affine row before path compaction.
+    planner.settings.instruction_shortcut_version=version
+    # Below the input spacing the roundoff handler owns all tiny edges.
+    # The default resolution still retains the three long edges in version 8.
+    planner.settings.minimum_deposition_segment_mm=resolution
     x=np.array([0.,4e-9,.5,.5+4e-9,1.,1.+4e-9,1.5,1.5+4e-9])
     points=np.column_stack((x,np.zeros(len(x)),np.full(len(x),.4)))
     assert planner._plan_path(chunk,PathSegment(points,0,'infill',.4),mapped_path(points),area,0)
     extrusions=[i for i in planner.plan.instructions if i.kind=='extrude']
-    assert len(extrusions)==3
+    assert len(extrusions)==expected_moves
     assert sum(i.extrusion for i in extrusions)==pytest.approx(x[-1]*.4*.45/area,abs=1e-15)
     np.testing.assert_allclose(extrusions[-1].point,points[-1],atol=1e-8,rtol=0)
 

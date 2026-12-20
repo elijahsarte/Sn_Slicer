@@ -1,5 +1,6 @@
 """Memory-bounded exact surface-distance predicates over triangle AABBs."""
 
+from .audit import PlanningError
 from .performance import timed
 import itertools
 
@@ -8,6 +9,17 @@ from trimesh.triangles import closest_point
 
 _PAIR_BATCH = 4096
 _SMALL_MESH = 128
+
+
+def indexed_parent(parent):
+    """Privately rebuild an incomplete restored parent index before contact queries."""
+    if len(parent.faces) and len(parent.triangles_tree) != len(parent.faces):
+        parent = parent.copy(include_cache=False, include_visual=False)
+        if len(parent.triangles_tree) != len(parent.faces):
+            raise PlanningError('FIELD_DOMAIN_RECOVERY', 'Incomplete parent triangle index',
+                                phase='geometry_preparation', machine_printability='undetermined',
+                                kinematics_evaluated=False)
+    return parent
 
 
 def _record_contacts(result, points, triangles, point_ids, face_ids, threshold, inclusive):
@@ -69,3 +81,79 @@ def surface_contacts(mesh, points, tolerance, checkpoint=lambda: None, inclusive
                 checkpoint()
     if used:_record_contacts(result,points,triangles,point_ids[:used],face_ids[:used],threshold,inclusive)
     return result
+
+
+def closed_membership(mesh, points, audit):
+    """Return inside flags and a resolution mask (None on native success).
+
+    A singular ray on a closed oriented mesh falls back to signed winding.
+    For off-surface probes only. Unresolved values cannot prove either side.
+    """
+    try:
+        with np.errstate(divide='raise', invalid='raise', over='raise'):
+            return mesh.contains(points), None
+    except FloatingPointError:
+        pass
+
+    inside = np.zeros(len(points), dtype=bool)
+    resolved = np.zeros(len(points), dtype=bool)
+    if not mesh.is_volume:
+        return inside, resolved
+    triangles = mesh.triangles
+    if 1 < len(points) <= 16 and len(mesh.vertices) <= len(triangles) <= 4096:
+        # A whole mesh fits one winding reduction. Preserve native face
+        # order, and normalize each shared vertex direction once per probe.
+        vertices, faces = np.asarray(mesh.vertices), np.asarray(mesh.faces)
+        points = np.asarray(points)
+        unique = {}
+        for i, point in enumerate(points):
+            unique.setdefault(point.tobytes(), []).append(i)
+        groups = list(unique.values())
+        step = max(1, 8192 // len(triangles))
+        for start in range(0, len(groups), step):
+            audit.checkpoint()
+            block = groups[start:start+step]
+            rays = vertices[None] - points[[row[0] for row in block], None, :]
+            lengths = np.linalg.norm(rays, axis=2)
+            if not np.isfinite(lengths).all() or np.any(lengths == 0):
+                # A zero ray may belong to an unused vertex. Re-evaluate
+                # only referenced triangles using the ordinary block path.
+                inside.fill(False)
+                resolved.fill(False)
+                break
+            directions = rays / lengths[..., None]
+            a, b, c = np.take(directions, faces, axis=1).transpose(2, 0, 1, 3)
+            numerator = np.einsum('ijk,ijk->ij', a, np.cross(b, c))
+            denominator = (1 + np.einsum('ijk,ijk->ij', a, b)
+                           + np.einsum('ijk,ijk->ij', b, c)
+                           + np.einsum('ijk,ijk->ij', c, a))
+            singular = np.any((np.abs(numerator) <= 1e-14) & (denominator <= 1e-14), axis=1)
+            winding = np.arctan2(numerator, denominator).sum(axis=1) / (2*np.pi)
+            for ids, bad, value in zip(block, singular, winding):
+                if not bad:
+                    inside[ids] = abs(value - 1.) <= 1e-8
+                    resolved[ids] = inside[ids[0]] or abs(value) <= 1e-8
+        else:
+            return inside, resolved
+    for i, point in enumerate(points):
+        total = 0.
+        for first in range(0, len(triangles), 4096):
+            audit.checkpoint()
+            rays = triangles[first:first+4096] - point
+            lengths = np.linalg.norm(rays, axis=2)
+            if not np.isfinite(lengths).all() or np.any(lengths == 0):
+                break
+            a, b, c = (rays / lengths[..., None]).transpose(1, 0, 2)
+            # Signed solid angle of a triangle is twice this atan2.
+            numerator = np.einsum('ij,ij->i', a, np.cross(b, c))
+            denominator = (1 + np.einsum('ij,ij->i', a, b)
+                           + np.einsum('ij,ij->i', b, c)
+                           + np.einsum('ij,ij->i', c, a))
+            if np.any((np.abs(numerator) <= 1e-14) & (denominator <= 1e-14)):
+                break
+            total += np.arctan2(numerator, denominator).sum()
+        else:
+            winding = total / (2*np.pi)
+            inside[i] = abs(winding - 1.) <= 1e-8
+            resolved[i] = inside[i] or abs(winding) <= 1e-8
+    return inside, resolved

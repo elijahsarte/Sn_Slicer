@@ -181,6 +181,7 @@ def _large_sphere_hits(points, radii, large, centers, cover_radii):
 class _BlockBounds:
     lower: np.ndarray
     upper: np.ndarray
+    maximum_radius: float
     padding_radius: float
     large_indices: np.ndarray | None
 
@@ -373,7 +374,10 @@ class CollisionWorld:
                 if 0 < count <= min(128, len(r)//8):
                     large = np.flatnonzero(exceptional)
                     query_radius = float(r[~exceptional].max())
-            self._block_extrema[level] = _BlockBounds(p.min(axis=0)-margin, p.max(axis=0)+margin,
+            # Keep center extrema separate from the radius. Comparing
+            # (x + cover) with (p - margin) can miss an inclusive KD hit
+            # through cancellation even after one outward rounding step.
+            self._block_extrema[level] = _BlockBounds(p.min(axis=0), p.max(axis=0), margin,
                                                      query_radius, large)
             self.index_build_points+=len(p)
         self._indexed=len(self.centers)
@@ -402,11 +406,12 @@ class CollisionWorld:
     def _nearby(self, center, radius, *, material_padding=False):
         if len(self.centers)-self._indexed >= 128 or (not self._index_blocks and self.centers):self._index_pending()
         chunks=[];sizes=[]
-        upper=center+radius; lower=center-radius
         for level in sorted(self._index_blocks,reverse=True):
             bounds=self._block_extrema.get(level)
-            if bounds is not None and np.any((upper<bounds.lower) | (lower>bounds.upper)):
-                continue
+            if bounds is not None:
+                reach = radius + bounds.maximum_radius
+                if np.any((bounds.lower-center > reach) | (center-bounds.upper > reach)):
+                    continue
             points,radii,tree=self._index_blocks[level]
             padding = (bounds.padding_radius if bounds is not None else self.maximum_bead_radius) if material_padding else 0.
             indices=tree.query_ball_point(center,radius+padding)
@@ -432,16 +437,15 @@ class CollisionWorld:
         if len(centers)==1:return self._nearby(centers[0],float(radius[0]),material_padding=material_padding)
         if len(self.centers)-self._indexed>=128 or (not self._index_blocks and self.centers):self._index_pending()
         chunks=[];sizes=[]
-        ball_min = np.nextafter(centers-radius[:, None], -np.inf)
-        ball_max = np.nextafter(centers+radius[:, None], np.inf)
         for level in sorted(self._index_blocks,reverse=True):
             bounds=self._block_extrema.get(level)
             block_centers, block_radius = centers, radius
             if bounds is not None:
-                # The block box already includes its largest physical bead.
-                # A remote cover ball cannot reach any ordinary or large bead
-                # in this block, even if another ball made the union overlap.
-                intersecting = np.flatnonzero(((ball_max >= bounds.lower) & (ball_min <= bounds.upper)).all(axis=1))
+                # Compare coordinate separation to the same sum of radii
+                # as the point queries, including exceptional large beads.
+                reach = radius[:, None] + bounds.maximum_radius
+                intersecting = np.flatnonzero(((bounds.lower-centers <= reach)
+                                               & (centers-bounds.upper <= reach)).all(axis=1))
                 if not len(intersecting):
                     continue
                 if len(intersecting) != len(centers):

@@ -185,14 +185,8 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
     # before a later full-width perimeter can have actual material underneath.
     fill_gaps=centered_sections if adaptive_gaps is None else adaptive_gaps
     low, high = mesh.bounds[:, 2]
-    count = max(1, int(np.ceil((high-low)/h)))
-    normalize_terminal = (centered_sections and homogeneous and settings.instruction_shortcut_version >= 7
-                          and not settings.hollow and settings.infill == 1)
-    if normalize_terminal:
-        from .homogeneity import layer_roundoff
-        nearest = int(round((high-low)/h))
-        if nearest > 0 and abs(high-low-nearest*h) <= layer_roundoff(low, high, h):
-            count = nearest
+    from .homogeneity import layer_planes
+    count,terminal_cap = layer_planes(low,high,h,1e-6)
     previous = None
     # The same neighbouring planes are queried for every island's solid skin.
     # Cache exact plane values within this immutable chunk, with bounded memory.
@@ -245,7 +239,7 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
             previous, control.previous = control.previous, None
         audit.checkpoint()
         # Top-of-layer placement, intersect epsilon below the solid's last face.
-        z = min(low+(layer+1)*h, high-1e-6)
+        z = min(low+(layer+1)*h, terminal_cap)
         thickness=min(h,high-(low+layer*h))
         sample_z=low+layer*h+thickness/2 if centered_sections else z
         if (centered_sections and homogeneous
@@ -295,7 +289,7 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
                 bottom,top=skin_context.bounds[:,2]
                 return (context_at(float(min(sample_z+dz,top-1e-6))),
                         context_at(float(max(sample_z-dz,bottom+1e-6))))
-            return (sample(min(sample_z+dz, high-1e-6)), sample(max(sample_z-dz, low+1e-6)))
+            return (sample(min(sample_z+dz, terminal_cap)), sample(max(sample_z-dz, low+1e-6)))
 
         parity = (layer+layer_offset) % 2
         key = (density, check_skin, geometry.wkb) if settings.fast_slicing else None

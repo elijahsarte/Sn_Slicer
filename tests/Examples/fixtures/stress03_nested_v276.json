@@ -1,0 +1,1835 @@
+[
+  {
+    "piece": "chunk-002-chart-05-chart-05",
+    "code": "FIELD_CHART_SEARCH",
+    "message": "No slicing chart passed all geometry checks in the bounded search. Different proposals failed domain preparation, normal coherence or layer ordering; see the recorded attempt codes. Machine printability remains undetermined.",
+    "layout": 3,
+    "chart_attempts": [
+      {
+        "frame": "original",
+        "code": "FIELD_NORMAL_CHART",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "volume": 10,
+              "layer_overlap": 16,
+              "forward_normal": 13
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "volume": 10,
+              "layer_overlap": 21,
+              "forward_normal": 10
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "volume": 10,
+              "layer_overlap": 18,
+              "forward_normal": 12
+            }
+          }
+        ]
+      },
+      {
+        "frame": 0,
+        "code": "FIELD_NORMAL_CHART",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "layer_overlap": 17,
+              "volume": 9,
+              "forward_normal": 13
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "layer_overlap": 22,
+              "volume": 9,
+              "forward_normal": 10
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "layer_overlap": 19,
+              "volume": 9,
+              "forward_normal": 12
+            }
+          }
+        ]
+      },
+      {
+        "frame": 1,
+        "code": "FIELD_NORMAL_CHART",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "layer_overlap": 20,
+              "volume": 9,
+              "forward_normal": 13
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "layer_overlap": 24,
+              "volume": 10,
+              "forward_normal": 10
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "layer_overlap": 22,
+              "volume": 9,
+              "forward_normal": 12
+            }
+          }
+        ]
+      },
+      {
+        "frame": 2,
+        "code": "FIELD_NORMAL_CHART",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "layer_overlap": 17,
+              "volume": 9,
+              "forward_normal": 13
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "layer_overlap": 22,
+              "volume": 9,
+              "forward_normal": 10
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "layer_overlap": 19,
+              "volume": 9,
+              "forward_normal": 12
+            }
+          }
+        ]
+      },
+      {
+        "frame": 13,
+        "code": "FIELD_NORMAL_CHART",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "layer_overlap": 17,
+              "volume": 9,
+              "forward_normal": 13
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "layer_overlap": 22,
+              "volume": 9,
+              "forward_normal": 10
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "layer_overlap": 19,
+              "volume": 9,
+              "forward_normal": 12
+            }
+          }
+        ]
+      },
+      {
+        "frame": 3,
+        "code": "FIELD_NORMAL_CHART",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "substrate": 7,
+              "volume": 16,
+              "layer_overlap": 9,
+              "forward_normal": 11
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "substrate": 6,
+              "volume": 16,
+              "layer_overlap": 13,
+              "forward_normal": 9
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 17,
+              "layer_overlap": 13,
+              "forward_normal": 9
+            }
+          }
+        ]
+      },
+      {
+        "frame": 4,
+        "code": "FIELD_NORMAL_CHART",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "substrate": 7,
+              "volume": 16,
+              "layer_overlap": 9,
+              "forward_normal": 11
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "substrate": 6,
+              "volume": 16,
+              "layer_overlap": 13,
+              "forward_normal": 9
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 17,
+              "layer_overlap": 13,
+              "forward_normal": 9
+            }
+          }
+        ]
+      },
+      {
+        "frame": 5,
+        "code": "FIELD_REQUIRES_SUPPORT",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "substrate": 10,
+              "volume": 17,
+              "layer_overlap": 2,
+              "forward_normal": 12
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_REQUIRES_SUPPORT",
+            "candidate_rejections": {
+              "substrate": 8,
+              "volume": 18,
+              "layer_overlap": 18
+            }
+          }
+        ]
+      },
+      {
+        "frame": 6,
+        "code": "FIELD_REQUIRES_SUPPORT",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "substrate": 10,
+              "volume": 17,
+              "layer_overlap": 2,
+              "forward_normal": 12
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_REQUIRES_SUPPORT",
+            "candidate_rejections": {
+              "substrate": 8,
+              "volume": 18,
+              "layer_overlap": 18
+            }
+          }
+        ]
+      },
+      {
+        "frame": 7,
+        "code": "FIELD_SUBSTRATE_ORDER",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 8,
+              "volume": 31
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 8,
+              "volume": 31
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 11,
+              "volume": 28
+            }
+          }
+        ]
+      },
+      {
+        "frame": 8,
+        "code": "FIELD_SUBSTRATE_ORDER",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 9,
+              "volume": 30
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 9,
+              "volume": 30
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 10,
+              "volume": 29
+            }
+          }
+        ]
+      },
+      {
+        "frame": 9,
+        "code": "FIELD_SUBSTRATE_ORDER",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 8,
+              "volume": 31
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 8,
+              "volume": 31
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 10,
+              "volume": 29
+            }
+          }
+        ]
+      },
+      {
+        "frame": 10,
+        "code": "FIELD_SUBSTRATE_ORDER",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 9,
+              "volume": 30
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 9,
+              "volume": 30
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 9,
+              "volume": 30
+            }
+          }
+        ]
+      },
+      {
+        "frame": 11,
+        "code": "FIELD_SUBSTRATE_ORDER",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 7,
+              "volume": 32
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 7,
+              "volume": 32
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 6,
+              "volume": 33
+            }
+          }
+        ]
+      },
+      {
+        "frame": 12,
+        "code": "FIELD_SUBSTRATE_ORDER",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 6,
+              "volume": 33
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 7,
+              "volume": 32
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 6,
+              "volume": 33
+            }
+          }
+        ]
+      },
+      {
+        "frame": 5,
+        "code": "FIELD_NORMAL_CHART",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "substrate": 10,
+              "volume": 13,
+              "layer_overlap": 2,
+              "forward_normal": 16
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "substrate": 8,
+              "volume": 14,
+              "layer_overlap": 21,
+              "forward_normal": 1
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "substrate": 9,
+              "volume": 13,
+              "layer_overlap": 10,
+              "forward_normal": 12
+            }
+          }
+        ],
+        "deferred_repair_retry": true
+      },
+      {
+        "frame": 6,
+        "code": "FIELD_NORMAL_CHART",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "substrate": 10,
+              "volume": 13,
+              "layer_overlap": 2,
+              "forward_normal": 16
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "substrate": 8,
+              "volume": 14,
+              "layer_overlap": 21,
+              "forward_normal": 1
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "substrate": 9,
+              "volume": 13,
+              "layer_overlap": 10,
+              "forward_normal": 12
+            }
+          }
+        ],
+        "deferred_repair_retry": true
+      }
+    ]
+  },
+  {
+    "piece": "chunk-002-chart-05-chart-01",
+    "code": "FIELD_SEARCH_TIME_LIMIT",
+    "message": "Initial geometry chart search reached its time allowance",
+    "layout": 2,
+    "chart_attempts": [
+      {
+        "frame": "original",
+        "code": "FIELD_DOMAIN_INTERSECTION"
+      },
+      {
+        "frame": 0,
+        "code": "FIELD_DOMAIN_INTERSECTION"
+      },
+      {
+        "frame": 1,
+        "code": "FIELD_REQUIRES_SUPPORT",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "layer_overlap": 9,
+              "volume": 36,
+              "forward_normal": 2
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_REQUIRES_SUPPORT",
+            "candidate_rejections": {
+              "layer_overlap": 11,
+              "volume": 35
+            }
+          }
+        ]
+      },
+      {
+        "frame": 13,
+        "code": "FIELD_DOMAIN_INTERSECTION",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 28,
+              "forward_normal": 7
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "substrate": 6,
+              "volume": 20,
+              "forward_normal": 13
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_DOMAIN_INTERSECTION"
+          }
+        ]
+      },
+      {
+        "frame": 2,
+        "code": "FIELD_DOMAIN_INTERSECTION",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 7,
+              "volume": 32
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 7,
+              "volume": 32
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_DOMAIN_INTERSECTION"
+          }
+        ]
+      },
+      {
+        "frame": 3,
+        "code": "FIELD_NORMAL_CHART",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 34
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 33,
+              "forward_normal": 1
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 33,
+              "forward_normal": 1
+            }
+          }
+        ]
+      },
+      {
+        "frame": 4,
+        "code": "FIELD_NORMAL_CHART",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "substrate": 6,
+              "volume": 24,
+              "forward_normal": 9
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "substrate": 6,
+              "volume": 32,
+              "forward_normal": 1
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "substrate": 6,
+              "volume": 23,
+              "forward_normal": 11
+            }
+          }
+        ]
+      },
+      {
+        "frame": 5,
+        "code": "FIELD_NORMAL_CHART",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "substrate": 6,
+              "volume": 32,
+              "forward_normal": 1
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 32,
+              "forward_normal": 2
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "substrate": 6,
+              "volume": 30,
+              "forward_normal": 3
+            }
+          }
+        ]
+      },
+      {
+        "frame": 6,
+        "code": "FIELD_SUBSTRATE_ORDER",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 1,
+              "volume": 38
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 1,
+              "volume": 38
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 1,
+              "volume": 38
+            }
+          }
+        ]
+      },
+      {
+        "frame": 7,
+        "code": "FIELD_SUBSTRATE_ORDER",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 6,
+              "volume": 33
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 6,
+              "volume": 33
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 6,
+              "volume": 33
+            }
+          }
+        ]
+      },
+      {
+        "frame": 8,
+        "code": "FIELD_SUBSTRATE_ORDER",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 6,
+              "volume": 33
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 6,
+              "volume": 33
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 34
+            }
+          }
+        ]
+      },
+      {
+        "frame": 9,
+        "code": "FIELD_SUBSTRATE_ORDER",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 1,
+              "volume": 38
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 1,
+              "volume": 38
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 1,
+              "volume": 38
+            }
+          }
+        ]
+      },
+      {
+        "frame": 10,
+        "code": "FIELD_SUBSTRATE_ORDER",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 1,
+              "volume": 38
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 1,
+              "volume": 38
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 1,
+              "volume": 38
+            }
+          }
+        ]
+      },
+      {
+        "frame": 11,
+        "code": "FIELD_SUBSTRATE_ORDER",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 4,
+              "volume": 35
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 4,
+              "volume": 35
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 6,
+              "volume": 33
+            }
+          }
+        ]
+      },
+      {
+        "frame": 12,
+        "code": "FIELD_SUBSTRATE_ORDER",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 34
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 34
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 34
+            }
+          }
+        ]
+      },
+      {
+        "frame": 1,
+        "code": "FIELD_REQUIRES_SUPPORT",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_NORMAL_CHART",
+            "candidate_rejections": {
+              "layer_overlap": 9,
+              "volume": 22,
+              "forward_normal": 16
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_REQUIRES_SUPPORT",
+            "candidate_rejections": {
+              "layer_overlap": 11,
+              "volume": 35
+            }
+          }
+        ],
+        "deferred_repair_retry": true
+      }
+    ],
+    "elapsed_s": 900.903972521,
+    "limit_s": 900,
+    "active_frame": 13
+  },
+  {
+    "piece": "chunk-002-chart-05",
+    "code": "FIELD_CHART_SEARCH",
+    "message": "No slicing chart passed all geometry checks in the bounded search. Different proposals failed domain preparation, normal coherence or layer ordering; see the recorded attempt codes. Machine printability remains undetermined.",
+    "layout": 1,
+    "chart_attempts": [
+      {
+        "frame": "original",
+        "code": "FIELD_REQUIRES_SUPPORT",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_REQUIRES_SUPPORT",
+            "candidate_rejections": {
+              "volume": 32,
+              "layer_overlap": 7
+            }
+          }
+        ]
+      },
+      {
+        "frame": 0,
+        "code": "FIELD_REQUIRES_SUPPORT",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_REQUIRES_SUPPORT",
+            "candidate_rejections": {
+              "layer_overlap": 8,
+              "volume": 31
+            }
+          }
+        ]
+      },
+      {
+        "frame": 1,
+        "code": "FIELD_REQUIRES_SUPPORT",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_REQUIRES_SUPPORT",
+            "candidate_rejections": {
+              "layer_overlap": 8,
+              "volume": 31
+            }
+          }
+        ]
+      },
+      {
+        "frame": 2,
+        "code": "FIELD_REQUIRES_SUPPORT",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_REQUIRES_SUPPORT",
+            "candidate_rejections": {
+              "layer_overlap": 11,
+              "volume": 31
+            }
+          }
+        ]
+      },
+      {
+        "frame": 3,
+        "code": "FIELD_SUBSTRATE_ORDER",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 6,
+              "volume": 33
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 34
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 4,
+              "volume": 35
+            }
+          }
+        ]
+      },
+      {
+        "frame": 4,
+        "code": "FIELD_SUBSTRATE_ORDER",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 6,
+              "volume": 33
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 34
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 34
+            }
+          }
+        ]
+      },
+      {
+        "frame": 5,
+        "code": "FIELD_SUBSTRATE_ORDER",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 34
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 6,
+              "volume": 33
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 34
+            }
+          }
+        ]
+      },
+      {
+        "frame": 6,
+        "code": "FIELD_SUBSTRATE_ORDER",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 6,
+              "volume": 33
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 34
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 34
+            }
+          }
+        ]
+      },
+      {
+        "frame": 7,
+        "code": "FIELD_SUBSTRATE_ORDER",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 34
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 34
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 34
+            }
+          }
+        ]
+      },
+      {
+        "frame": 8,
+        "code": "FIELD_SUBSTRATE_ORDER",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 34
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 34
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 34
+            }
+          }
+        ]
+      },
+      {
+        "frame": 9,
+        "code": "FIELD_SUBSTRATE_ORDER",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 34
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 6,
+              "volume": 33
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 34
+            }
+          }
+        ]
+      },
+      {
+        "frame": 10,
+        "code": "FIELD_SUBSTRATE_ORDER",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 6,
+              "volume": 33
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 34
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 34
+            }
+          }
+        ]
+      },
+      {
+        "frame": 11,
+        "code": "FIELD_SUBSTRATE_ORDER",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 6,
+              "volume": 33
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 34
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 4,
+              "volume": 35
+            }
+          }
+        ]
+      },
+      {
+        "frame": 12,
+        "code": "FIELD_SUBSTRATE_ORDER",
+        "mesh_variants": [
+          {
+            "permutation": [
+              0,
+              1,
+              2
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 6,
+              "volume": 33
+            }
+          },
+          {
+            "permutation": [
+              1,
+              2,
+              0
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 34
+            }
+          },
+          {
+            "permutation": [
+              2,
+              0,
+              1
+            ],
+            "code": "FIELD_SUBSTRATE_ORDER",
+            "candidate_rejections": {
+              "substrate": 5,
+              "volume": 34
+            }
+          }
+        ]
+      }
+    ]
+  }
+]

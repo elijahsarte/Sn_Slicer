@@ -44,6 +44,11 @@ def checkpoint_index(instructions, checkpoints, path_states=None):
                 pages.append(page)
         page_range = (page_start, len(pages)) if material_complete and page is not None else None
         partial = checkpoint.get("edge_position") is not None
+        if not partial and (checkpoint.get('incomplete_edge') or 'path_state_id' in checkpoint
+                            or 'path_runtime' in checkpoint):
+            # The cursor was lost. Never promote an unfinished source path
+            # to a completed contour. Earlier targets remain verifiable.
+            continue
         if not missing and (not partial or (page_range is not None and checkpoint.get("path_state_id") in path_states)):
             boundaries.append((n, checkpoint, page_range))
     return boundaries, bead_events, pages
@@ -85,4 +90,43 @@ def decode_pages(pages):
             raise ValueError('Invalid material-state page')
         for target, v in zip(arrays,(centers,radii,c,axes,halves)): target.append(v)
         a+=len(centers);b+=len(c)
-    return tuple(np.concatenate(v,axis=0) for v in arrays)
+    decoded = tuple(np.concatenate(v,axis=0) for v in arrays)
+    # Bead projection and contact use the transpose as the inverse frame.
+    # Validate in bounded batches without modifying the recorded geometry.
+    frames = decoded[3]
+    identity = np.eye(3)
+    for start in range(0, len(frames), 4096):
+        block = frames[start:start+4096]
+        with np.errstate(over='ignore', invalid='ignore'):
+            gram = block.transpose(0, 2, 1) @ block
+            valid = np.all(np.abs(gram - identity) <= 1e-6, axis=(1, 2))
+        if not valid.all():
+            index = start + int(np.flatnonzero(~valid)[0])
+            raise ValueError(f'Invalid material-state bead frame at index {index}')
+    return decoded
+
+
+def validate_edge_boundary(state, checkpoint, bead_count):
+    """Validate a partial cursor against its own ordered source-edge table."""
+    from .audit import PlanningError
+
+    def integer(value):
+        return isinstance(value, (int, np.integer)) and not isinstance(value, bool)
+
+    try:
+        position = checkpoint['edge_position']
+        limit = state['support_limit']
+        ends = np.asarray(state['ends'])
+        valid = (state['id'] == checkpoint['path_state_id']
+                 and ends.ndim == 1 and ends.dtype.kind in 'iu'
+                 and len(ends) == len(state['strategies'])
+                 and integer(position) and 0 <= position < len(ends)
+                 and integer(limit) and 0 <= limit <= bead_count
+                 and 0 < ends[0] and ends[-1] < len(state['points'])
+                 and np.all(ends[1:] > ends[:-1]))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        valid = False
+    if not valid:
+        raise PlanningError('RESUME_GEOMETRY_MISMATCH',
+                            'Invalid source-edge cursor, endpoint order or frozen support boundary')
+    return int(position), int(limit)

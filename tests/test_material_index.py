@@ -145,14 +145,34 @@ def test_affine_support_union_matches_dense_boxes_and_keeps_collision_spheres(tm
         for a in audits:a.close()
 
 
-def test_affine_coalescing_preserves_roundoff_piece_omissions(tmp_path):
-    settings=Settings(record_state=False);audit=Audit(settings,tmp_path)
+@pytest.mark.parametrize("origin,span,samples,affine,resolved", [
+    (0., 2., 5, True, True),
+    (0., 2., 17, True, True),
+    # Rounding at x=1 puts only one of four equal intervals above epsilon.
+    (1., 4., 5, True, True),
+    (0., .5, 5, True, False),
+    (0., 2., 5, False, False),
+])
+def test_trace_resolution_and_material_extent(tmp_path, origin, span, samples, affine, resolved):
+    settings = Settings(record_state=False)
+    audit = Audit(settings, tmp_path)
     try:
-        p=Planner(Document(trimesh.creation.box(),'tiny','test',np.zeros(3)),default_machine(),settings,audit)
-        points=np.c_[np.linspace(0,2*PATH_POSITION_EPSILON,5),np.zeros((5,2))]
-        p._deposit_trace(points,np.tile([0.,0.,1.],(5,1)),.2,.3,True)
-        assert not p.support.beads and not p.world.centers
-    finally:audit.close()
+        p = Planner(Document(trimesh.creation.box(), 'tiny', 'test', np.zeros(3)),
+                    default_machine(), settings, audit)
+        x = origin + np.linspace(0, span * PATH_POSITION_EPSILON, samples)
+        points = np.c_[x, np.zeros((samples, 2))]
+        p._deposit_trace(points, np.tile([0., 0., 1.], (samples, 1)), .2, .3, affine)
+        if not resolved:
+            assert not p.support.beads and not p.world.centers
+            return
+        assert len(p.support.beads) == 1
+        center, axes, half = p.support.beads[0]
+        assert 2 * half[0] == x[-1] - x[0]
+        assert center[0] == (x[0] + x[-1]) / 2
+        np.testing.assert_array_equal(axes[:, 0], [1., 0., 0.])
+        np.testing.assert_array_equal(p.world.centers, [[center[0], 0., 0.]])
+    finally:
+        audit.close()
 
 
 def test_batched_collision_occupancy_retains_scalar_spheres_and_sample_phase(tmp_path):
@@ -168,3 +188,26 @@ def test_batched_collision_occupancy_retains_scalar_spheres_and_sample_phase(tmp
         np.testing.assert_array_equal(worlds[0].radii,worlds[1].radii)
         np.testing.assert_array_equal(worlds[0].material_bounds,worlds[1].material_bounds)
     finally:audit.close()
+
+
+@pytest.mark.parametrize('gap', [0., .5*PATH_POSITION_EPSILON])
+def test_exact_duplicate_and_nonzero_unresolved_interval_are_distinct(tmp_path, gap):
+    settings = Settings(record_state=False)
+    audit = Audit(settings, tmp_path)
+    try:
+        planner = Planner(Document(trimesh.creation.box(), 'trace', 'test', np.zeros(3)),
+                          default_machine(), settings, audit)
+        x = np.array([0., .1, .1, .1+gap, .4])
+        points = np.column_stack((x, np.zeros((len(x), 2))))
+        planner._deposit_trace(points, np.tile([0.,0.,1.], (len(x),1)), .2, .4, True)
+        expected = CollisionWorld(planner.kinematics, settings, audit)
+        expected.record_deposits = False
+        retained = points[[0,1,-1]] if gap == 0 else points[[0,-1]]
+        expected.deposit_many(retained[:-1], retained[1:], height=.2, width=.4)
+        np.testing.assert_array_equal(planner.world.centers, expected.centers)
+        np.testing.assert_array_equal(planner.world.radii, expected.radii)
+        assert len(planner.support.beads) == len(retained)-1
+        assert sum(2*h[0] for _,_,h in planner.support.beads) == pytest.approx(.4, abs=1e-14)
+        assert planner.world.has_material_geometry()
+    finally:
+        audit.close()

@@ -180,3 +180,35 @@ def localize_micro_intervals(points, source, normals, heights, amounts, base_amo
     indices=np.flatnonzero(keep)
     return (indices,anchors,np.add.reduceat(new_amounts,indices[:-1]),
             np.add.reduceat(new_base,indices[:-1]),np.add.reduceat(new_source,indices[:-1]),records)
+
+
+def exact_straight_wall_indices(source, points, normals, scales, segment_length):
+    """Retain markers and turns. Merge only constant-flow affine subchains."""
+    keep = []
+    for i in range(len(source)):
+        keep.append(i)
+        while len(keep) >= 3:
+            a, b, c = keep[-3:]
+            if not (scales[a] == scales[b] == scales[c]
+                    and np.array_equal(normals[a], normals[b])
+                    and np.array_equal(normals[b], normals[c])):
+                break
+            chord = source[c] - source[a]
+            axis = np.argmax(np.abs(chord))
+            if chord[axis] == 0:
+                break
+            u = (source[b, axis] - source[a, axis]) / chord[axis]
+            if not 0 < u < 1:
+                break
+            for vertices in (source, points):
+                delta = vertices[c] - vertices[a]
+                if (np.linalg.norm(delta) > segment_length
+                        or np.linalg.norm(vertices[b]-vertices[a]) <= PATH_POSITION_EPSILON
+                        or np.linalg.norm(vertices[c]-vertices[b]) <= PATH_POSITION_EPSILON
+                        or not np.array_equal(vertices[b], vertices[a] + u * delta)):
+                    break
+            else:
+                keep.pop(-2)
+                continue
+            break
+    return np.asarray(keep, dtype=int)

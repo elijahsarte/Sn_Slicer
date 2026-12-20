@@ -38,7 +38,7 @@ def test_worker_publishes_completed_layers_before_final_chunk(tmp_path, monkeypa
     audit = preparation._WorkerAudit(pipe, None, stop, resume, str(tmp_path), {'chunk': 'branch'})
     monkeypatch.setattr(preparation, 'chunk_paths', lambda *a: iter([_path(0, 0), _path(0, 1), _path(1, 2)]))
     final = tmp_path / 'branch.snpaths'
-    preparation._write_chunk(SimpleNamespace(id='branch'), None, audit, final)
+    preparation._write_chunk(SimpleNamespace(id='branch', to_part=np.eye(4)), None, audit, final)
     layers = [x for x in pipe.messages if x[0] == 'layer']
     assert [x[1] for x in layers] == [0, 1]
     assert [len(list(preparation.read_paths(x[2]))) for x in layers] == [2, 1]

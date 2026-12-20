@@ -30,7 +30,7 @@ _advisory_path_motion = contextvars.ContextVar("advisory_path_motion", default=F
 PATH_RETRY_FAILURES = frozenset({'NO_ARRIVAL_ROUTE', 'BUILD_DIRECTION_UNREACHABLE', 'SEGMENT_TIME_LIMIT',
                                  'NO_DEPOSITION_ROUTE', 'UNSUPPORTED_MOTION'})
 ADVISORY_GEOMETRY_ERRORS = frozenset({
-    'FIELD_CELL_LIMIT', 'FIELD_MESHER_TIME_LIMIT', 'FIELD_CHART_SEARCH', 'FIELD_REQUIRES_SUPPORT',
+    'FIELD_CELL_LIMIT', 'FIELD_MESHER_TIME_LIMIT', 'FIELD_SEARCH_TIME_LIMIT', 'FIELD_CHART_SEARCH', 'FIELD_REQUIRES_SUPPORT',
     'FIELD_SUBSTRATE_ORDER', 'FIELD_NORMAL_CHART', 'FIELD_DOMAIN_CONDITIONING', 'FIELD_DOMAIN_RECOVERY',
     'FIELD_DOMAIN_INTERSECTION', 'FIELD_DOMAIN_VOLUME', 'FIELD_SUBSTRATE_CHART', 'FIELD_FOLD',
     'FIELD_VOID_WITNESS', 'OPEN_CONTOUR',
@@ -60,6 +60,11 @@ class PlanningError(RuntimeError):
     def __init__(self, code, message, **details):
         super().__init__(message)
         self.code, self.details = code, details
+
+    def as_reason(self):
+        details = self.details.copy()
+        causes = details.pop('causes', ())
+        return dict(code=self.code, message=str(self), details=details, causes=list(causes))
 
 
 class Cancelled(PlanningError):
@@ -165,6 +170,7 @@ class Audit:
         self._completed_solver_result = None
         self._deadline = None
         self._deadline_details = {}
+        self._paused_seconds = 0.
         self.cancel = threading.Event()
         self.pause = threading.Event()
         self.pause.set()
@@ -258,27 +264,35 @@ class Audit:
             if self._runtime_changes:
                 self._apply_runtime_options()
             return
-        pause_started = self._planning_clock()
-        while not self.pause.wait(0.1):
+        pause_started = None if self.pause.is_set() else self._planning_clock()
+        while pause_started is not None and not self.pause.wait(0.1):
             self._background_progress()
             if self.cancel.is_set():
                 raise Cancelled()
         if self.cancel.is_set():
             raise Cancelled()
+        if pause_started is not None and self._planning_deadline is not None:
+            # Planning time already excludes journal backpressure during pause.
+            paused = max(0., self._planning_clock() - pause_started)
+            self._paused_seconds = getattr(self, '_paused_seconds', 0.) + paused
+            self._planning_deadline += paused
         self._apply_runtime_options()
         if self._planning_deadline is not None:
-            self._planning_deadline += self._planning_clock()-pause_started
             if self._planning_clock() > self._planning_deadline:
                 raise PlanningError("SEGMENT_TIME_LIMIT", "Slicing timed out because this segment took too long.", **self._deadline_details)
 
     @contextlib.contextmanager
     def deadline(self, seconds, **details):
         previous = self._planning_deadline, self._deadline_details
+        paused_at_entry = getattr(self, "_paused_seconds", 0.)
         self._planning_deadline, self._deadline_details = self._planning_clock()+seconds, details
         try:
             yield
         finally:
             self._planning_deadline, self._deadline_details = previous
+            # Propagate only actual pauses, never a child budget renewal.
+            if self._planning_deadline is not None:
+                self._planning_deadline += getattr(self, "_paused_seconds", 0.) - paused_at_entry
 
     @contextlib.contextmanager
     def optional_search_deadline(self,seconds=2.):

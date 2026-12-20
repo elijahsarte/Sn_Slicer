@@ -181,6 +181,27 @@ class CheckedRasterRoute:
     arrival: list
 
 
+def _raster_endpoints_possible(support, points, direction, height, role):
+    """Necessary contact test for a two-point, constant-section proposal.
+
+    A straight bridge can only cover an interior gap. Reproduce the two
+    endpoint samples of MaterialSupport.check_path, including interpolation
+    roundoff at t=1 and the extra normalization before contacts().
+    """
+    if support.substrates:
+        return True
+    a, b = points
+    t = np.array([[0.], [1.]])
+    samples = a + t*(b-a)
+    normals = unit(direction + t*(direction-direction))
+    direct = support.contacts(samples, normals, height)
+    if direct.all():
+        return True
+    if role not in ('infill', 'solid', 'external') or support.settings.max_bridge_span <= 0:
+        return False
+    return bool((direct | support.contacts(samples, normals, height, anchors=True)).all())
+
+
 def find_raster_route(planner, chunk, path, mapped):
     """Test a whole deposition line and its approach before changing the job."""
     if (path.front is None or path.extrusion is not None
@@ -233,6 +254,12 @@ def find_raster_route(planner, chunk, path, mapped):
                 local = space.point([0., 1.], tilt)
                 points = transform_points(chunk.to_part, local)
                 direction = rotation@normal
+                # Only prefilter speculative rows. The mandatory executed
+                # path and all surviving proposals still use every sample.
+                if not _raster_endpoints_possible(planner.deposition_support, points, direction,
+                                                  bead_height, path.role):
+                    rejections['material_support'] += 1
+                    continue
                 try:
                     planner.deposition_support.check_path(points, [direction]*2, bead_height, path.role,
                                                          ProofAudit(audit))

@@ -11,8 +11,22 @@ from .performance import timed
 @timed('field.cell_index')
 def cell_index(triangles):
     """Bulk-build the same R-tree from vectorized tetrahedron bounds."""
-    bounds = np.column_stack((triangles.min(axis=1), triangles.max(axis=1))).tolist()
-    return index.Index(((i, box, None) for i, box in enumerate(bounds)), properties=index.Property(dimension=3))
+    return cell_bounds_index(triangles.min(axis=1), triangles.max(axis=1))
+
+
+def cell_bounds_index(lower, upper):
+    """Use the native array loader when both Rtree and libspatialindex expose it."""
+    properties = index.Property(dimension=3)
+    if len(lower) and hasattr(index, 'IndexArrayHandle'):
+        # Native loader shares the two coordinate strides. Give both buffers
+        # identical layout even for sliced, reversed or single-row inputs.
+        lo = np.require(lower, dtype=np.float64, requirements=['C', 'A'])
+        hi = np.require(upper, dtype=np.float64, requirements=['C', 'A'])
+        if lo.strides == hi.strides and lo.shape == hi.shape == (len(lo), 3):
+            ids = np.arange(len(lo), dtype=np.int64)
+            return index.Index((ids, lo, hi), properties=properties)
+    bounds = np.column_stack((lower, upper)).tolist()
+    return index.Index(((i, box, None) for i, box in enumerate(bounds)), properties=properties)
 
 
 class LayerDomain:
@@ -49,7 +63,7 @@ class LayerSpacing:
         self.gradient = build_gradient
         self.cache = OrderedDict()
 
-    def _ray(self, point, normal, target, lower, upper, length):
+    def _ray(self, point, normal, target, lower, upper, length, *, prefix_only=False):
         candidates = np.fromiter(self.index.intersection(tuple(lower)+tuple(upper)), dtype=int)
         g = self.gradient[candidates]
         base = self.base[candidates]
@@ -65,6 +79,10 @@ class LayerSpacing:
             tail = np.einsum('nij,nj->ni', inverse[possible], hits-base[possible])
             bary = np.column_stack((1-tail.sum(axis=1), tail))
             valid[possible] = (bary.min(axis=1)>=-1e-7) & (bary.max(axis=1)<=1+1e-7)
+        # Connectivity can only remove prefix hits. Full rays still need
+        # the intervals for local spacing and gap checks even on a miss.
+        if prefix_only and not valid.any():
+            return None
         containing = np.einsum('nij,nj->ni', inverse, offset)
         weights = np.column_stack((1-containing.sum(axis=1), containing))
         directions = np.einsum('nij,j->ni', inverse, normal)
@@ -86,7 +104,9 @@ class LayerSpacing:
 
     def height(self, point, normal, source, thickness):
         target = float(source[2]-thickness)
-        key = np.concatenate((point, normal, [target])).tobytes()
+        # Rounding source.z - thickness can give the same target for
+        # distinct thicknesses. The overhang fallback uses thickness itself.
+        key = np.concatenate((point, normal, [target, thickness])).tobytes()
         if key in self.cache:
             self.cache.move_to_end(key)
             return self.cache[key]
@@ -99,10 +119,12 @@ class LayerSpacing:
             short_end = point-prefix*normal
             short_lower = np.maximum(lower, np.minimum(point, short_end)-self.prefix_padding)
             short_upper = np.minimum(upper, np.maximum(point, short_end)+self.prefix_padding)
-            t, valid, reachable, *_ = self._ray(point, normal, target, short_lower, short_upper, prefix)
-            connected = valid & (t <= reachable+1e-7) & (t < prefix-1e-7)
-            if connected.any():
-                result = float(t[connected].min())
+            short = self._ray(point, normal, target, short_lower, short_upper, prefix, prefix_only=True)
+            if short is not None:
+                t, valid, reachable, *_ = short
+                connected = valid & (t <= reachable+1e-7) & (t < prefix-1e-7)
+                if connected.any():
+                    result = float(t[connected].min())
         if result is None:
             t, unrestricted, reachable, weights, denom, lo, hi, intervals = self._ray(
                 point, normal, target, lower, upper, self.diameter)
@@ -128,6 +150,11 @@ class LayerSpacing:
                 for i in intervals:
                     if lo[i]>reach+1e-7:gaps.append((reach,float(lo[i])))
                     reach=max(reach,float(hi[i]))
+                # A grazing plane hit can pass the barycentric hit tolerance
+                # without opening a new solid interval. Include the uncovered
+                # tail beyond the last interval, clipped to each hit below.
+                if reach < self.diameter:
+                    gaps.append((reach,self.diameter))
                 for hit in np.sort(t[unrestricted]):
                     if abs(hit-result)>self.gap_allowance:continue
                     missing=sum(max(0.,min(float(hit),b)-a) for a,b in gaps if hit>a)
