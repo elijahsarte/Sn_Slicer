@@ -153,24 +153,28 @@ class WallProofProgress:
 
 
 @timed('deposition.sharp_return_seams')
-def try_sharp_return_seams(p, chunk, path, mapped, material_area, path_index):
+def try_sharp_return_seams(p, chunk, path, mapped, material_area, path_index, *, alternate=None):
     if (getattr(p,'_in_profiled_seam_trial',False) or getattr(p,'_in_edge_recovery',False)
             or getattr(p,'_verify_prefix',None) is not None or p.settings.intent!='auto'
             or p.settings.intent_regions or not p.world.has_material_geometry()
             or p.world.material_geometry is not p.support or p.world.assumed_solids):return False
-    options=list(sharp_return_traversals(path,mapped,p.settings))
+    # A caller-selected alternate is already rotated. Preserve its source
+    # identity, arrival cap and traversal in both private passes.
+    source, arrival_limit = alternate if alternate is not None else (0, None)
+    arrival_options = {} if alternate is None else {'arrival_limit':arrival_limit}
+    options=[] if alternate is not None else list(sharp_return_traversals(path,mapped,p.settings))
     if not options:
         # Accumulated turns can trigger the local screen even with no eligible
         # sharp seam (including height markers). First prove the unchanged
         # order with the strict screen in a transaction. Only a recorded
         # local rejection or strict timeout permits the atomic fallback.
         if not has_local_access_candidates(path, mapped, p.settings):return False
-        options=[(0,False,path,mapped)]
+        options=[(source,False,path,mapped)]
     # The local lookahead predicate is only an advisory rejection of a
     # candidate, not a collision certificate. If strict proposals encounter
     # that predicate, a complete chronological private proof may supersede
     # it. The original source order remains available for this final trial.
-    options=[(*option,False) for option in options]+[(0,False,path,mapped,True)]
+    options=[(*option,False) for option in options]+[(source,False,path,mapped,True)]
     local_rejected=False
     strict_timed_out=False
     thickness=path.thickness if path.thickness is not None else p.settings.layer_height
@@ -212,7 +216,7 @@ def try_sharp_return_seams(p, chunk, path, mapped, material_area, path_index):
                 try:
                     with t.audit.deadline(trial_seconds,operation='sharp_return_seam',source_vertex=vertex,reverse=reverse):
                         with advisory_path_motion():
-                            result=t._plan_path_impl(chunk,proposal,values,material_area,path_index)
+                            result=t._plan_path_impl(chunk,proposal,values,material_area,path_index,**arrival_options)
                         actual=sum(c.extrusion for c in t.plan.instructions[trial.n:] if c.kind=='extrude')
                         endpoint=transform_points(chunk.to_part,values.points[-1:])[0]
                         if (not result or len(t.support.beads)<=trial.b or not np.isfinite(actual)

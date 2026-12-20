@@ -134,6 +134,7 @@ def plan_with_arrival_recovery(planner, chunk, path, mapped, material_area, path
             allowance = min(12., planner.settings.arrival_time_limit/3)
             alternatives = ((position, rotated, values, 'seam', allowance)
                             for position, rotated, values in closed_wall_starts(path, mapped))
+        offered_wall_proof = False
         for position, proposal, values, kind, allowance in alternatives:
             planner.audit.checkpoint()
             if first_edge_failure:
@@ -144,6 +145,17 @@ def plan_with_arrival_recovery(planner, chunk, path, mapped, material_area, path
                                else 'Trying another start on the same closed wall',
                                level='DEBUG', data={'source_vertex':position, 'seconds':allowance,
                                                     'trigger': original.code})
+            # A new start can clear the first edge but encounter a later
+            # short return. Try one whole wall before committing that prefix.
+            if (first_edge_failure and kind == 'seam' and not offered_wall_proof
+                    and proposal.role == 'wall' and values.thickness_scales is not None):
+                from .sharp_return_wall import try_sharp_return_seams
+                offered_wall_proof = True
+                if try_sharp_return_seams(planner, chunk, proposal, values, material_area,
+                                          path_index, alternate=(position, allowance)):
+                    planner.audit.emit('arrival_seam_recovered', 'Validated the alternate wall in a private trial',
+                                       data={'source_vertex':position, 'original_geometry_retained':True})
+                    return True
             try:
                 with advisory_path_motion():
                     result = planner._plan_path_impl(chunk, proposal, values, material_area, path_index,

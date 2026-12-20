@@ -1,3 +1,48 @@
+# 2026-12-20.295 — prove a profiled alternate start before committing the wall
+
+Stress 03 .290 trial 20261220T074321-c07cf2fd, chunk 002, layer 154,
+contour 2037. Event 445365 checkpointed 84337 commands through contour
+2036. A private original-order trial declined, then live first-edge
+attempts hit post-deposition collision. At 446865 the planner selected
+source vertex 29. That arrival allowed extrusion, but at edge 45 the
+local access screen rejected 30 candidates. The journal stopped at 84469
+commands, 15 beyond the accepted edge boundary 84454. Native .294
+reproduced the same target and rejection count (artifacts/v450).
+The last full contour is the restart point for testing a new seam.
+
+sn_slicer/path_arrival.py now offers one private trial of the first
+alternate closed profiled wall after an eligible first-edge failure
+with no new extrusion. sn_slicer/sharp_return_wall.py uses the supplied
+cyclic order, source vertex and arrival cap min(12 s, arrival limit/3).
+It requires the existing variable-normal wall and short-target gates.
+First try strict screening. A local rejection or strict timeout can
+trigger the existing private whole-wall proof deferring only the
+same-wall local advisory. Preserve actual support, reach, joint limits,
+collision, post-deposition checks, endpoint, filament and future-contour
+access. Commit only a complete result. The ordinary live proposal and
+remaining alternatives remain available on decline. This adds bounded
+work and does not modify already accepted material. An existing partial
+wall cannot use this change without returning to its preceding boundary.
+
+tests/Examples/test_stress03_seam2037_v295.py uses the actual prepared
+geometry, alternate state, trigger and failure in the compressed JSON
+fixture of the same stem without test_. Both dispatch cases failed on
+.294 (artifacts/v453). tests/test_alternate_wall_v295.py exercises the
+private transaction including physical rejection, wrong volume, endpoint
+and later access. The combined selection passed 221 tests and six
+transaction tests passed separately (artifacts/v455 and v457). Three
+referenced historical modules for revisions 192, 198 and 199 were absent.
+An experimental native trial (artifacts/v451) proved all 182 edges at
+vertex 29, adding 428 beads through command 84779. The source filament
+was 1.4999441669026854 mm and the executed amount 1.4999443938631871 mm.
+The harness deliberately stopped there. This is not a full export.
+The production .295 continuation (artifacts/v456) passed the same 182 edges
+at event 8068 after the strict alternate repeated the 30 local rejections.
+Event 8070 checkpointed contour 2037 at command 84776. The bounded
+search chose 411 beads and 1.4999443938631896 mm of filament. Both runs
+matched the prepared path hash but differed in commands and bead count.
+The live planner proceeded to contour 2038. Full completion is unverified.
+
 # 2026-12-20.294 — retain private wall rejection details
 
 Stress 03 .290 trial 20261220T074321-c07cf2fd, chunk 002, layer 152,
