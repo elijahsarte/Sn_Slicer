@@ -233,12 +233,19 @@ def try_sharp_return_seams(p, chunk, path, mapped, material_area, path_index, *,
                             has_local(child) for child in reason.get('causes',()))
                     strict_timed_out |= not defer_local and exc.code=='SEGMENT_TIME_LIMIT'
                     reason = exc.as_reason()
-                    local_rejected |= has_local(reason) or any(
-                        name=='emit' and args and args[0]=='local_future_access_declined'
-                        for name,args,_,_ in t.audit.records)
+                    # Private records disappear on rollback. Keep the last
+                    # observed enclosure for each screen, independently of
+                    # the terminal error (which can be a different cause).
+                    witnesses = {}
+                    for name, args, kwargs, _ in t.audit.records:
+                        if name == 'emit' and args and args[0] in (
+                                'local_future_access_declined', 'future_access_declined'):
+                            witnesses[args[0]] = kwargs.get('data', {})
+                    local_rejected |= has_local(reason) or 'local_future_access_declined' in witnesses
                     p.audit.emit('sharp_return_seam_declined', 'Private sharp-return wall trial declined',
                                  level='INFO', data={'source_vertex':vertex, 'reverse':reverse,
                                                      'code':exc.code, 'reason':reason,
+                                                     'last_access_witnesses':witnesses,
                                                      'deferred_local_advisory':defer_local,
                                                      'private_commands':len(t.plan.instructions)-trial.n})
                     p.audit.checkpoint();continue

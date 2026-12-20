@@ -1,3 +1,35 @@
+# 2026-12-20.297 — retain private wall enclosure evidence
+
+Stress 03 .295 run 20261220T081431-8845d200 stopped in chunk 002,
+layer 155, contour 2047 after 86397 commands. From event 30617
+(86367 commands), .296 replay 20261220T082209-7ddfa5b0 reproduced
+the strict private rejection after 30 private commands (75 local
+access rejections, nine bed/arm endpoint collisions). The deferred
+trial after 206 private commands reported 21 next-contour rejections
+plus 74 nested source-edge rejections. The live route failed after
+edge checkpoint 6 at 86394 commands plus three commands. The reason
+tree identified attempted endpoints but private rollback discarded
+the actual enclosed target and the bead.
+
+sn_slicer/future_access.py now includes center, axes and half extents
+in enclosure events. sn_slicer/sharp_return_wall.py retains the last
+buffered event data per local and next-contour screen on private
+PlanningError rollback, separately from the terminal reason. Earlier
+rejections can differ from the terminal cause. No rejected commands
+are committed. The local fallback trigger and physical gates are unchanged.
+
+Native .297 run 20261220T082303-729c9553 reproduced both reason trees
+exactly. In bead coordinates (x,y,z) with half extents (l,r,h), both
+h−|z| and r−hypot(max(0,|x|−l),y) exceeded 0.08 + 1e-9 mm. The two
+margins before subtracting the tolerance were 0.099504 and 0.194246 mm
+at mapped sample 11 of 2047, and 0.093129 and 0.407540 mm at sample
+194 of 2048. See artifacts/v471 and v475, with subsystem reports in
+v456, v467 and v469/profile.html. tests/Examples/test_stress03_enclosure_v297.py
+replays both bead predicates and private rollback using a trial substitute
+and fixtures/stress03_enclosure_v297.json. It failed on .296 and passed
+on .297, with 229 further focused checks passing. This diagnostic change
+does not resolve the bounded route failure or establish infeasibility.
+
 # 2026-12-20.296 — restore next-contour screening at partial boundaries
 
 The .295 native Stress 03 continuation restored all 84776 commands,

@@ -76,7 +76,8 @@ def _preserves(p, trial, targets, stage):
         for bead in trial.planner.support.beads[trial.b:]:
             if _contains_ball(bead, point, radius):
                 p.audit.emit(stage, 'Proposed material encloses a future target tolerance ball',
-                             data=dict(contour=index, point=point, radius_mm=radius))
+                             data=dict(contour=index, point=point, radius_mm=radius,
+                                       bead_center=bead[0], bead_axes=bead[1], bead_half=bead[2]))
                 return False
     return True
 

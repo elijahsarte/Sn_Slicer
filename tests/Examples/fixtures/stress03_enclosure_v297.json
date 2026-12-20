@@ -1,0 +1,188 @@
+[
+  {
+    "source_vertex": 0,
+    "reverse": false,
+    "code": "NO_DEPOSITION_ROUTE",
+    "reason": {
+      "code": "NO_DEPOSITION_ROUTE",
+      "message": "No feasible deposition route found in the bounded search; export is blocked",
+      "details": {
+        "point": [
+          -5.571911875458942,
+          5.562087907278627,
+          26.556345067469497
+        ],
+        "normal": [
+          -0.7819311437047091,
+          0.44975562500463173,
+          -0.43162896598970135
+        ],
+        "chunk": "chunk-002",
+        "layer": 155,
+        "depth": 0
+      },
+      "causes": [
+        {
+          "code": "LOCAL_FUTURE_ACCESS_BLOCKED",
+          "count": 75,
+          "details": {
+            "point": [
+              -5.571911875458942,
+              5.562087907278627,
+              26.556345067469497
+            ]
+          }
+        },
+        {
+          "code": "DEPOSITION_ENDPOINT_COLLISION",
+          "count": 9,
+          "details": {
+            "pair": [
+              "bed",
+              "arm"
+            ],
+            "reason": "Machine component envelopes overlap"
+          }
+        }
+      ]
+    },
+    "last_access_witnesses": {
+      "local_future_access_declined": {
+        "contour": 2047,
+        "point": [
+          -5.547765896310013,
+          5.466297090716693,
+          26.539905424549985
+        ],
+        "radius_mm": 0.08,
+        "bead_center": [
+          -5.482027891427164,
+          5.337359292304703,
+          26.53425390270604
+        ],
+        "bead_axes": [
+          [
+            -0.9200922091945415,
+            0.23571677958084417,
+            -0.31283849891524507
+          ],
+          [
+            -0.322196709885035,
+            -0.0012526148003819265,
+            0.9466719131227145
+          ],
+          [
+            0.2227545885470525,
+            0.9718209870033665,
+            0.07709969196459719
+          ]
+        ],
+        "bead_half": [
+          0.0021736628852633967,
+          0.2149413927005797,
+          0.24256703050817463
+        ]
+      }
+    },
+    "deferred_local_advisory": false,
+    "private_commands": 30
+  },
+  {
+    "source_vertex": 0,
+    "reverse": false,
+    "code": "NO_DEPOSITION_ROUTE",
+    "reason": {
+      "code": "NO_DEPOSITION_ROUTE",
+      "message": "No feasible deposition route found in the bounded search; export is blocked",
+      "details": {
+        "point": [
+          -5.348171582132711,
+          5.585072909886216,
+          21.899933818005863
+        ],
+        "normal": [
+          -0.4364345849445441,
+          0.815439556105689,
+          0.38024095439923383
+        ],
+        "chunk": "chunk-002",
+        "layer": 155,
+        "depth": 1
+      },
+      "causes": [
+        {
+          "code": "FUTURE_ACCESS_BLOCKED",
+          "count": 21,
+          "details": {
+            "point": [
+              -5.348171582132711,
+              5.585072909886216,
+              21.899933818005863
+            ]
+          }
+        },
+        {
+          "code": "SOURCE_EDGE_REJECTIONS",
+          "point": [
+            -5.313742057422456,
+            5.584210712905695,
+            21.899312718725948
+          ],
+          "causes": [
+            {
+              "code": "FUTURE_ACCESS_BLOCKED",
+              "count": 74,
+              "details": {
+                "point": [
+                  -5.313742057422456,
+                  5.584210712905695,
+                  21.899312718725948
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "last_access_witnesses": {
+      "future_access_declined": {
+        "contour": 2048,
+        "point": [
+          -5.90636519152834,
+          5.570139291465008,
+          21.428557414183334
+        ],
+        "radius_mm": 0.08,
+        "bead_center": [
+          -5.370253914292226,
+          5.439716801634774,
+          21.832798104606535
+        ],
+        "bead_axes": [
+          [
+            0.9995240638768657,
+            -0.005852277061607777,
+            0.030288555334805012
+          ],
+          [
+            -0.025030453864622354,
+            0.42003218188391844,
+            0.9071639557219885
+          ],
+          [
+            -0.018031142792579113,
+            -0.9074903399127888,
+            0.4196857882446874
+          ]
+        ],
+        "bead_half": [
+          0.017222959383648595,
+          1.074807401568713,
+          0.16070656888662627
+        ]
+      }
+    },
+    "deferred_local_advisory": true,
+    "private_commands": 206
+  }
+]
