@@ -263,7 +263,7 @@ def test_noninverting_reentrant_chart_is_not_reported_as_a_tetrahedral_fold(tmp_
     # Isolate the unchanged-coordinate candidate family. The real domain and
     # every determinant/substrate test still run; other charts are outside
     # this diagnostic regression's scope.
-    monkeypatch.setattr('sn_slicer.field.build_alignment_vectors',lambda direction,*args:np.zeros_like(direction))
+    monkeypatch.setattr('sn_slicer.math3d.build_alignment_vectors',lambda direction,*args:np.zeros_like(direction))
     monkeypatch.setattr('sn_slicer.deformation.geodesic_build_candidate',lambda *args, **kwargs:(None,{'reason':'not part of this candidate family'}))
     audit=Audit(settings(),tmp_path)
     try:
