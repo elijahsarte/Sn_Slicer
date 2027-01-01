@@ -1,3 +1,47 @@
+# 2027-01-01.420 — append finer balanced attachment layouts after coarse support rejection
+
+## Previous behavior and exact evidence
+
+The `.418` `stress_15/14.stl` run `20270101T225051-5dd5068d` prepared all 14
+geometry pieces of attachment layout 5 and then rejected it with
+`FIELD_PARTITION_SUPPORT`: root piece `chunk-002-chart-01` has 85 of 277 bead
+samples without nominal support at global layer 36, path 61 (wall); its first
+unsupported bead is at `(22.848, 0.459, 8.119)` mm.  `chunk-002-chart-01` has
+volume 74.0758 mm³, while the coarsest balanced target was 81.7 mm³ (10% of
+the chunk), so the balanced tree stopped splitting this root branch before
+producing any smaller rooted pieces.  Yet the piece still contains an
+unsupported overhanging wall and can split into checked bodies of 30.8083 and
+43.2675 mm³.
+
+## New behavior
+
+- `balanced_dependent_layouts` accepts an explicit `fractions` tuple; its
+  default remains `(.2, .125, .1)`, so existing layouts keep the same pieces,
+  order, and signatures.
+- After the existing single-body and multi-continuation passes,
+  `attachment_layouts` appends a bounded finer pass at fraction `.08`, sharing
+  the signature set so duplicates are skipped.  The existing leaf/dependency
+  limits (15 leaves, 32 dependencies) and volume, attachment, and dependency
+  checks still apply, and new layouts arrive after the existing ranking rather
+  than replacing it.
+- On the evidence chunk the new pass emits a sixth 16-piece layout whose
+  first pieces are the checked root 30.8083 mm³ and continuation 43.2675 mm³
+  from `chunk-002-chart-01`, instead of stopping at the coarse target.  Existing
+  layouts still report lengths `[2, 6, 8, 9, 14]`.
+
+## Files
+
+- `sn_slicer/attachment_partition.py`: explicit fractions and appended finer
+  balanced layout pass.
+- `sn_slicer/algorithm.py`: revision `2027-01-01.420` and change identifier.
+- `docs/CORE_ALGORITHM_CHANGES.md`: this section.
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. .venv/bin/python -m pytest -q tests/test_attachment_partition.py tests/test_cavity_owner_v237.py` → 10 passed; the earlier 81-test field/meshing/scheduling batch also passed with the unchanged earlier layouts.
+- The s14 layout probe reports lengths `[2, 6, 8, 9, 14, 16]`, with layout 6 starting from the checked 30.8083 and 43.2675 mm³ pieces of the former root branch.
+
+
 # 2027-01-01.419 — give the private arc-subdivision proof half the segment allowance
 
 ## Previous behavior and exact evidence

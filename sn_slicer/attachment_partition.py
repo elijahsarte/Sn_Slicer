@@ -304,7 +304,7 @@ def _balanced_plane_split(chart, tolerance, audit, solid=None, *, allow_multiple
     return None if best is None else best[1:]
 
 
-def balanced_dependent_layouts(chunk, settings, tolerance, audit, solid=None, *, allow_multiple=False, seen=None):
+def balanced_dependent_layouts(chunk, settings, tolerance, audit, solid=None, *, allow_multiple=False, seen=None, fractions=(.2, .125, .1)):
     """Propose bounded vertical partition trees with explicit root-to-leaf order.
 
     A strongly unbalanced layout usually peels a small feature from a large
@@ -320,7 +320,7 @@ def balanced_dependent_layouts(chunk, settings, tolerance, audit, solid=None, *,
     minimum = max(1e-10, abs(chunk.mesh.volume)*1e-12, float(settings.minimum_chunk_volume))
     seen = set() if seen is None else seen
     emitted = 0
-    for fraction in (.2, .125, .1):
+    for fraction in fractions:
         target = abs(chunk.mesh.volume)*fraction
         leaves, dependencies, counter = [], {}, [0]
 
@@ -606,6 +606,14 @@ def attachment_layouts(chunk, settings, audit, *, include_rejoining=True):
             yield balanced
         for balanced in balanced_dependent_layouts(chunk, settings, tolerance, audit,
                                                    solid=solid, allow_multiple=True, seen=seen):
+            yield balanced
+        # A coarse balanced target can stop one root branch above the target
+        # even when that branch still contains an overhanging wall.  Append a
+        # bounded finer target pass after the existing layouts so the first
+        # layouts and their ranking remain unchanged.
+        for balanced in balanced_dependent_layouts(chunk, settings, tolerance, audit,
+                                                   solid=solid, allow_multiple=True, seen=seen,
+                                                   fractions=(.08,)):
             yield balanced
         return
     staged = None

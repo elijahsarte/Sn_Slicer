@@ -1,8 +1,9 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2027-01-01.419"
+ALGORITHM_REVISION = "2027-01-01.420"
 ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES.md"
 ALGORITHM_CHANGES = (
+    "append-a-bounded-finer-balanced-attachment-layout-pass-after-the-existing-layouts-with-fraction-008-so-a-root-piece-slightly-below-the-coarse-target-can-still-split-when-the-coarse-layout-is-rejected-for-missing-nominal-support-without-reordering-the-existing-layouts",
     "give-the-bounded-private-arc-subdivision-proof-half-of-the-enclosing-segment-allowance-up-to-eighteen-seconds-while-keeping-at-least-half-the-remaining-time-for-fallback-so-a-complete-two-half-tree-that-needs-more-than-ten-seconds-can-commit-instead-of-expiring-and-repeating-the-same-work-until-segment-time-limit",
     "allow-one-rooted-plane-split-half-to-yield-several-checked-material-continuation-bodies-each-attached-to-the-same-root-when-an-alternate-partition-tree-is-generated-after-the-existing-layouts-so-a-small-genus-feature-cannot-block-splitting-a-large-self-intersecting-piece-and-fallback-layouts-stay-in-their-existing-order",
     "do-not-hollow-an-already-preformed-hollow-shell-piece-again-when-its-field-chart-fails-so-nested-attachment-partition-fallback-reuses-the-checked-shell-instead-of-eroding-or-timing-out-a-second-hollow-preparation",
