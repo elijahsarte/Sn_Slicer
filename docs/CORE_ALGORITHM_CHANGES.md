@@ -1,3 +1,44 @@
+# 2027-01-01.411 — use every advisory geometry error for attachment-layout fallback
+
+## Previous behavior and exact evidence
+
+The `.406` `stress_15/11.stl` failure `20270101T073405-a432cf24` ended in
+`FIELD_DOMAIN_RECOVERY` on `chunk-002` after 12 rigid chart attempts, all with
+`recoversubfaces` / `flipnm` native rejections.  `FIELD_DOMAIN_RECOVERY` is in
+`field_charts.RECOVERABLE` and `ADVISORY_GEOMETRY_ERRORS`, and the scheduler
+already treats it as a deferrable geometry failure, but the initial-chart
+catch in `preparation._chunk_paths` used a hand-written subset that omitted
+it (along with `FIELD_DOMAIN_CONDITIONING`, `FIELD_DOMAIN_VOLUME`,
+`FIELD_FOLD`, `FIELD_SUBSTRATE_CHART` and `FIELD_VOID_WITNESS`).  Those failures
+therefore propagated immediately instead of trying checked attachment layouts
+with smaller pieces.
+
+## New behavior
+
+- `sn_slicer/preparation.py:_chunk_paths` now checks the complete
+  `ADVISORY_GEOMETRY_ERRORS` set when deciding whether an initial field chart
+  failure may try attachment-layout fallback.  Layout pieces continue to use
+  the same advisory set and every piece still must pass all geometry checks.
+- Native process failures (`FIELD_MESHER_PROCESS`) keep their existing terminal
+  classification and are not added to the advisory set.
+
+## Files
+
+- `sn_slicer/preparation.py`: use the shared advisory geometry error set for
+  the initial field-chart fallback condition.
+- `sn_slicer/algorithm.py`: revision `2027-01-01.411` and change identifier.
+- `docs/CORE_ALGORITHM_CHANGES.md`: this section.
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. .venv/bin/python -m pytest -q
+  tests/test_field_charts.py tests/test_field_mesh_variants.py
+  tests/test_variant_trace_v247.py`: passed.  Existing non-retried native
+  failure and terminal chart assertions remain unchanged.  The older
+  `test_stress03_chart_stop_v242` mock has a stale `_prepare_chart_pieces`
+  signature predating the `partition_level` argument and was already failing
+  independently of this change.
+
 # 2027-01-01.410 — lower the deferred dense local-repair threshold
 
 ## Previous behavior and exact evidence

@@ -266,14 +266,11 @@ def _chunk_paths(chunk, settings, audit, control, *, allow_partition=True, prefo
                 yield from _partition_paths(chunk, audit, *staged)
                 return
         from .field_charts import prepare_field_chart
+        from .audit import ADVISORY_GEOMETRY_ERRORS
         try:
             deformation=prepare_field_chart(chunk,settings,audit)
         except PlanningError as error:
-            if (not partition_geometry
-                    or error.code not in ('FIELD_CHART_SEARCH','FIELD_REQUIRES_SUPPORT',
-                                          'FIELD_SUBSTRATE_ORDER','FIELD_NORMAL_CHART','FIELD_MESHER_TIME_LIMIT',
-                                          'FIELD_CELL_LIMIT','FIELD_DOMAIN_INTERSECTION',
-                                          'FIELD_SEARCH_TIME_LIMIT','OPEN_CONTOUR')):
+            if not partition_geometry or error.code not in ADVISORY_GEOMETRY_ERRORS:
                 if staged_decline is not None:
                     error.details['earlier_layout_decline'] = staged_decline
                 raise
