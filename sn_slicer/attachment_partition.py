@@ -193,7 +193,47 @@ def _single_material_body(side, audit):
     return components[0] if len(components) == 1 else None
 
 
-def _balanced_plane_split(chart, tolerance, audit, solid=None):
+def _plane_side_components(side, audit):
+    if side.is_empty() or side.status() != Error.NoError:
+        return None
+    raw = side.to_mesh64()
+    if len(raw.tri_verts) == 0:
+        return []
+    body = trimesh.Trimesh(np.asarray(raw.vert_properties)[:, :3],
+                           np.asarray(raw.tri_verts), process=False)
+    return _material_components(body, audit)
+
+
+def _multiple_plane_split(chart, negative, positive, tolerance, audit):
+    """Allow one rooted half to carry several checked continuation bodies.
+
+    A plane through a small genus-one feature can disconnect the far side
+    into multiple material bodies. Each continuation must attach to the single
+    rooted body across the plane; otherwise the proposal is declined.
+    """
+    negative_parts = _plane_side_components(negative, audit)
+    positive_parts = _plane_side_components(positive, audit)
+    if not negative_parts or not positive_parts:
+        return None
+    parts = [(0, part) for part in negative_parts] + [(1, part) for part in positive_parts]
+    if any(not part.is_volume or part.volume <= 0. for _, part in parts):
+        return None
+    roots = [(side, part) for side, part in parts
+             if len(_attachment_faces(part, chart.substrate, tolerance, audit))]
+    if len(roots) != 1:
+        return None
+    root_side, root = roots[0]
+    others = [(side, part) for side, part in parts if part is not root]
+    if not others or any(side == root_side for side, _ in others):
+        return None
+    if any(not len(_attachment_faces(part, root, tolerance, audit)) for _, part in others):
+        return None
+    continuations = sorted((part for _, part in others),
+                           key=lambda part: (float(part.volume), tuple(part.centroid)))
+    return 'dependent', root, continuations
+
+
+def _balanced_plane_split(chart, tolerance, audit, solid=None, *, allow_multiple=False):
     """Split a rooted chart by one vertical plane through its local centroid."""
     mesh = chart.mesh
     if solid is None:
@@ -221,38 +261,50 @@ def _balanced_plane_split(chart, tolerance, audit, solid=None):
             if negative.status() != Error.NoError or positive.status() != Error.NoError:
                 continue
             first, second = _single_material_body(negative, audit), _single_material_body(positive, audit)
-            if first is None or second is None:
-                continue
-            first_faces = len(_attachment_faces(first, chart.substrate, tolerance, audit))
-            second_faces = len(_attachment_faces(second, chart.substrate, tolerance, audit))
-            if first_faces and second_faces:
-                if len(_attachment_faces(second, first, tolerance, audit)):
-                    # Both bodies touch the substrate and each other. Prefer a
-                    # dependent pair with the smaller side rooted directly on
-                    # the substrate, so only one leaf keeps the large parent
-                    # substrate while sibling continuations use the tiny cut.
-                    root, continuation = ((first, second) if first.volume <= second.volume
-                                          else (second, first))
+            if first is not None and second is not None:
+                first_faces = len(_attachment_faces(first, chart.substrate, tolerance, audit))
+                second_faces = len(_attachment_faces(second, chart.substrate, tolerance, audit))
+                if first_faces and second_faces:
+                    if len(_attachment_faces(second, first, tolerance, audit)):
+                        # Both bodies touch the substrate and each other. Prefer a
+                        # dependent pair with the smaller side rooted directly on
+                        # the substrate, so only one leaf keeps the large parent
+                        # substrate while sibling continuations use the tiny cut.
+                        root, continuation = ((first, second) if first.volume <= second.volume
+                                              else (second, first))
+                        kind = 'dependent'
+                    else:
+                        # Both bodies remain independently rooted on the substrate.
+                        kind, root, continuation = 'independent', first, second
+                elif bool(first_faces) != bool(second_faces):
+                    root, continuation = (first, second) if first_faces else (second, first)
+                    if not len(_attachment_faces(continuation, root, tolerance, audit)):
+                        continue
                     kind = 'dependent'
                 else:
-                    # Both bodies remain independently rooted on the substrate.
-                    kind, root, continuation = 'independent', first, second
-            elif bool(first_faces) != bool(second_faces):
-                root, continuation = (first, second) if first_faces else (second, first)
-                if not len(_attachment_faces(continuation, root, tolerance, audit)):
                     continue
-                kind = 'dependent'
+                balance = min(root.volume, continuation.volume)
+                if best is None or balance > best[0]:
+                    best = (balance, kind, root, continuation)
+                if balance >= 0.25*max(root.volume, continuation.volume):
+                    break
+            elif allow_multiple:
+                multi = _multiple_plane_split(chart, negative, positive, tolerance, audit)
+                if multi is None:
+                    continue
+                kind, root, continuations = multi
+                total = sum(part.volume for part in continuations)
+                balance = min(root.volume, total)
+                if best is None or balance > best[0]:
+                    best = (balance, kind, root, continuations)
+                if balance >= 0.25*max(root.volume, total):
+                    break
             else:
                 continue
-            balance = min(root.volume, continuation.volume)
-            if best is None or balance > best[0]:
-                best = (balance, kind, root, continuation)
-            if balance >= 0.25*max(root.volume, continuation.volume):
-                break
     return None if best is None else best[1:]
 
 
-def balanced_dependent_layouts(chunk, settings, tolerance, audit, solid=None):
+def balanced_dependent_layouts(chunk, settings, tolerance, audit, solid=None, *, allow_multiple=False, seen=None):
     """Propose bounded vertical partition trees with explicit root-to-leaf order.
 
     A strongly unbalanced layout usually peels a small feature from a large
@@ -266,7 +318,7 @@ def balanced_dependent_layouts(chunk, settings, tolerance, audit, solid=None):
         if solid.status() != Error.NoError:
             return
     minimum = max(1e-10, abs(chunk.mesh.volume)*1e-12, float(settings.minimum_chunk_volume))
-    seen = set()
+    seen = set() if seen is None else seen
     emitted = 0
     for fraction in (.2, .125, .1):
         target = abs(chunk.mesh.volume)*fraction
@@ -279,31 +331,37 @@ def balanced_dependent_layouts(chunk, settings, tolerance, audit, solid=None):
                 leaves.append((piece, to_original))
                 dependencies[id(piece)] = tuple(prerequisites)
                 return
-            split = _balanced_plane_split(piece, tolerance, audit, piece_solid)
+            split = _balanced_plane_split(piece, tolerance, audit, piece_solid,
+                                          allow_multiple=allow_multiple)
             if split is None:
                 leaves.append((piece, to_original))
                 dependencies[id(piece)] = tuple(prerequisites)
                 return
             kind, root_mesh, continuation_mesh = split
+            continuation_meshes = (list(continuation_mesh)
+                                   if isinstance(continuation_mesh, (list, tuple))
+                                   else [continuation_mesh])
             number = counter[0]
-            counter[0] += 2
+            counter[0] += 1 + len(continuation_meshes)
             root = _rooted_chart(piece, root_mesh, piece.substrate, number, tolerance, audit)
             parent_of_continuation = piece.substrate if kind == 'independent' else root_mesh
-            continuation = _rooted_chart(piece, continuation_mesh, parent_of_continuation,
-                                         number+1, tolerance, audit)
-            if root is None or continuation is None:
+            continuations = [_rooted_chart(piece, continuation, parent_of_continuation,
+                                           number+1+index, tolerance, audit)
+                             for index, continuation in enumerate(continuation_meshes)]
+            if root is None or any(continuation is None for continuation in continuations):
                 leaves.append((piece, to_original))
                 dependencies[id(piece)] = tuple(prerequisites)
                 return
             root_to = to_original @ root[1]
-            continuation_to = to_original @ continuation[1]
             before = len(leaves)
             walk(root[0], prerequisites, depth+1, to_original=root_to)
             root_leaves = tuple(pair[0] for pair in leaves[before:])
             # Independent siblings both rest on the same parent substrate and
             # inherit only the prerequisites of their common parent piece.
             next_prerequisites = prerequisites if kind == 'independent' else tuple(prerequisites)+root_leaves
-            walk(continuation[0], next_prerequisites, depth+1, to_original=continuation_to)
+            for continuation_chart, continuation_to in continuations:
+                walk(continuation_chart, next_prerequisites, depth+1,
+                     to_original=to_original @ continuation_to)
 
         walk(chunk, (), 0, solid, np.eye(4))
         charts = leaves
@@ -542,7 +600,13 @@ def attachment_layouts(chunk, settings, audit, *, include_rejoining=True):
                                       minimum_volume=settings.minimum_chunk_volume)
         if single:
             yield single
-        yield from balanced_dependent_layouts(chunk, settings, tolerance, audit, solid=solid)
+        seen = set()
+        for balanced in balanced_dependent_layouts(chunk, settings, tolerance, audit,
+                                                   solid=solid, seen=seen):
+            yield balanced
+        for balanced in balanced_dependent_layouts(chunk, settings, tolerance, audit,
+                                                   solid=solid, allow_multiple=True, seen=seen):
+            yield balanced
         return
     staged = None
     if include_rejoining:

@@ -1,3 +1,50 @@
+# 2027-01-01.418 — split one rooted half into several checked continuation bodies
+
+## Previous behavior and exact evidence
+
+The `.417` `stress_15/14.stl` run `20270101T223049-0ab1a2f6` failed after the
+last attachment layout rejected the central piece `chunk-002-chart-06` with
+`FIELD_SUBSTRATE_UNRESOLVED`.  That piece has 325 vertices, 650 faces, volume
+381.2313 mm³, Euler number 0, and five attachment points on a thin feature.
+Its native boundary self-intersects; Manifold simplification repairs the
+intersection only by removing the attachment surface (surface distance
+0.8387 mm at every tested tolerance), so neither boundary conditioning nor
+coplanar vertex tracking can retain the five contacts.  The existing balanced
+split rejected every plane through this piece because one side of the plane
+reduced to several disconnected material bodies and `_single_material_body`
+returned `None`.
+
+## New behavior
+
+- `_balanced_plane_split` keeps its existing single-body classification and
+  unchanged layout order by default.  With `allow_multiple=True`, a plane
+  that has exactly one substrate-rooted body and one or more opposite-side
+  material bodies is accepted only when every continuation body is a closed
+  volume and has positive attachment faces to that root.
+- `balanced_dependent_layouts` handles a list of continuations: each becomes a
+  checked rooted chart attached to the same root body, and every continuation
+  inherits the root leaves as prerequisites.  Volume conservation, minimum
+  piece volume, chart attachment, and dependency checks remain in force.
+- `attachment_layouts` first yields the unchanged existing layouts, then a
+  second bounded pass with multiple continuations.  New layouts therefore
+  append after the existing ranking instead of reordering it.  On the evidence
+  piece this adds a 9-piece layout in which the central piece is replaced by
+  checked pieces of volumes 131.0806, 23.1645, and 53.1005 mm³, each with
+  positive attachment contacts and Euler number 2.
+
+## Files
+
+- `sn_slicer/attachment_partition.py`: multi-continuation plane classification
+  and balanced-tree handling, with the unchanged legacy path as default.
+- `sn_slicer/algorithm.py`: revision `2027-01-01.418` and change identifier.
+- `docs/CORE_ALGORITHM_CHANGES.md`: this section.
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. .venv/bin/python -m pytest -q tests/test_attachment_partition.py tests/test_cavity_owner_v237.py tests/Examples/test_stress04_cavity_v237.py tests/test_field_charts.py tests/test_field_preparation_v114.py tests/test_field_mesh_variants.py tests/test_meshing_process.py tests/test_sibling_scheduling.py -k 'not subdivision_cannot_redefine'` → 81 passed, 1 deselected.
+- The s14 piece-layout probe confirms the unchanged layouts still report `[2, 6, 8]` pieces and the new appended layouts report 9 and 14 pieces, with every replacement piece closed, Euler number 2, and with positive attachment contacts.
+
+
 # 2027-01-01.417 — do not hollow an already preformed hollow shell piece again
 
 ## Previous behavior and exact evidence
