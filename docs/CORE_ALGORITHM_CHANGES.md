@@ -1,3 +1,43 @@
+# 2027-01-01.412 — let attachment layouts recover terminal native mesher process failures
+
+## Previous behavior and exact evidence
+
+The `.406` `stress_15/14.stl` failure `20270101T074243-6e3941ba` occurred while
+preparing child `chunk-002`.  The quality mesher returned `recoversubfaces`,
+the same-boundary unrefined retry then aborted with `malloc(): invalid size`
+(`FIELD_MESHER_PROCESS`, exit `-6`).  Because `FIELD_MESHER_PROCESS` was not
+accepted by `preparation._chunk_paths` or the attachment-layout candidate
+search, no smaller checked piece layout was tried even though the chunk has a
+real parent substrate.  The saved boundary has a high-genus topology (Euler
+characteristic `-2`), which a partition can split into simpler pieces while
+keeping every geometry gate mandatory.
+
+## New behavior
+
+- `sn_slicer/preparation.py` adds `PARTITION_GEOMETRY_ERRORS`, the shared
+  `ADVISORY_GEOMETRY_ERRORS` set plus `FIELD_MESHER_PROCESS`, and uses it only
+  for attachment-layout fallback and layout rejection.  Native process failures
+  remain terminal inside `RotationField`, `prepare_field_chart` and the
+  scheduler's sibling lookahead, preserving their existing diagnostics.
+- Any piece prepared under a fallback layout still passes the same native
+  meshing, volume, field, support and material checks; a rejected layout keeps
+  its `partition_trials` record and the next bounded layout is tried.
+
+## Files
+
+- `sn_slicer/preparation.py`: allow attachment-layout fallback after a native
+  mesher process failure while keeping its chart-search classification.
+- `sn_slicer/algorithm.py`: revision `2027-01-01.412` and change identifier.
+- `docs/CORE_ALGORITHM_CHANGES.md`: this section.
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. .venv/bin/python -m pytest -q
+  tests/test_field_charts.py tests/test_field_mesh_variants.py
+  tests/test_variant_trace_v247.py tests/test_meshing_process.py`:
+  passed.  Native process failures stay terminal in direct chart search and
+  keep their exit-code diagnostics.
+
 # 2027-01-01.411 — use every advisory geometry error for attachment-layout fallback
 
 ## Previous behavior and exact evidence

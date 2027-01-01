@@ -1,8 +1,9 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2027-01-01.411"
+ALGORITHM_REVISION = "2027-01-01.412"
 ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES.md"
 ALGORITHM_CHANGES = (
+    "allow-a-terminal-isolated-native-mesher-process-failure-to-try-checked-attachment-layout-pieces-during-geometry-preparation-while-keeping-process-failures-terminal-inside-a-chart-search-and-scheduler",
     "use-the-complete-advisory-field-geometry-error-set-for-initial-chunk-attachment-layout-fallback-so-domain-recovery-conditioning-volume-fold-and-void-witness-failures-can-try-checked-smaller-pieces-instead-of-aborting-before-partitioning",
     "defer-medium-geodesic-and-gradient-local-untangling-repairs-above-a-lower-dense-qp-product-bound-during-bounded-chart-search-so-one-candidate-cannot-exhaust-the-chart-search-allowance-before-the-remaining-rigid-proposals-are-tried-while-preserving-the-full-deferred-retry-pass",
     "defer-large-gradient-local-untangling-repairs-during-bounded-chart-search-and-record-the-deferred-frame-for-the-existing-retry-pass-so-a-single-gradient-candidate-cannot-spend-minutes-in-dense-slsqp-before-cheaper-chart-proposals-are-tried",

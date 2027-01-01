@@ -30,7 +30,7 @@ import numpy as np
 import trimesh
 from manifold3d import Error
 
-from .audit import Cancelled, PlanningError
+from .audit import ADVISORY_GEOMETRY_ERRORS, Cancelled, PlanningError
 from .conventional import PathSegment, conventional_paths, external_paths
 from .contours import classify_contour
 from .field import IdentityField, MappedPath, RotationField
@@ -222,6 +222,12 @@ def chunk_paths(chunk, settings, audit):
     return ChunkPathStream(chunk, settings, audit)
 
 
+# Native process crashes remain terminal inside one chart search, but a
+# different checked attachment partition is a new boundary that may avoid the
+# crash. Keep the shared advisory set plus the isolated-worker crash code for
+# layout fallback only.
+PARTITION_GEOMETRY_ERRORS = ADVISORY_GEOMETRY_ERRORS | {'FIELD_MESHER_PROCESS'}
+
 MAX_NESTED_ATTACHMENT_LAYOUTS = 2
 # Preformed-shell fallback pieces get one nested piece layout level, not the
 # full direct-chunk nesting depth, so a failing shell piece cannot repeatedly
@@ -266,11 +272,10 @@ def _chunk_paths(chunk, settings, audit, control, *, allow_partition=True, prefo
                 yield from _partition_paths(chunk, audit, *staged)
                 return
         from .field_charts import prepare_field_chart
-        from .audit import ADVISORY_GEOMETRY_ERRORS
         try:
             deformation=prepare_field_chart(chunk,settings,audit)
         except PlanningError as error:
-            if not partition_geometry or error.code not in ADVISORY_GEOMETRY_ERRORS:
+            if not partition_geometry or error.code not in PARTITION_GEOMETRY_ERRORS:
                 if staged_decline is not None:
                     error.details['earlier_layout_decline'] = staged_decline
                 raise
@@ -401,7 +406,7 @@ def _prepare_primary_attachment_layout(chunk, settings, audit, allow_nested_rejo
             with advisory_geometry():
                 return (_prepare_chart_pieces(chunk, settings, audit, pieces, layout, False, **options), layout), None
         except PlanningError as error:
-            if error.code not in ADVISORY_GEOMETRY_ERRORS:
+            if error.code not in PARTITION_GEOMETRY_ERRORS:
                 raise
             declines.append({**_layout_decline(error, layout, audit), 'layout_kind': kind})
     return None, {**declines[-1], 'primary_layout_trials': declines} if declines else None
@@ -493,7 +498,7 @@ def _partitioned_chunk_paths(chunk, settings, audit, original_error, *, preforme
             trials.append(report)
             original_error.details['partition_failure'] = report
             original_error.details['partition_trials'] = trials
-            if error.code not in ADVISORY_GEOMETRY_ERRORS and error.code != 'FIELD_PARTITION_SUPPORT':
+            if error.code not in PARTITION_GEOMETRY_ERRORS and error.code != 'FIELD_PARTITION_SUPPORT':
                 raise original_error from error
         else:
             break
