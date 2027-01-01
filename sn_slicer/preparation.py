@@ -287,29 +287,30 @@ def _chunk_paths(chunk, settings, audit, control, *, allow_partition=True, prefo
                            'Initial chart search expired. Checking alternative attachment layouts',
                            level='WARNING', data={'chunk':chunk.id, **error.details})
             if settings.hollow:
-                from .hollow import sampled_shell_is_solid
-                try:
-                    contains_no_cavity = sampled_shell_is_solid(chunk.mesh, settings, audit)
-                except PlanningError as shell_error:
-                    if isinstance(shell_error, Cancelled):
-                        raise
-                    error.details['partition_shell'] = {'code': shell_error.code, 'message': str(shell_error)}
-                    raise error from shell_error
-                if not contains_no_cavity:
-                    from .hollow_solid import prepare_hollow_solid
+                if not preformed_shell:
+                    from .hollow import sampled_shell_is_solid
                     try:
-                        shell = timed('geometry.partition_shell')(prepare_hollow_solid)
-                        chunk = replace(chunk, mesh=shell(chunk.mesh, settings, audit))
+                        contains_no_cavity = sampled_shell_is_solid(chunk.mesh, settings, audit)
                     except PlanningError as shell_error:
                         if isinstance(shell_error, Cancelled):
                             raise
-                        error.details['partition_shell'] = {'code': shell_error.code, 'message': str(shell_error),
-                                                            'details': shell_error.details}
+                        error.details['partition_shell'] = {'code': shell_error.code, 'message': str(shell_error)}
                         raise error from shell_error
-                else:
-                    audit.emit('field_partition_shell', 'The unsplit reference shell fills its source volume at every sampled layer',
-                               data={'chunk':chunk.id, 'wall_thickness_mm':settings.hollow_wall_thickness,
-                                     'cap_thickness_mm':settings.hollow_cap_thickness})
+                    if not contains_no_cavity:
+                        from .hollow_solid import prepare_hollow_solid
+                        try:
+                            shell = timed('geometry.partition_shell')(prepare_hollow_solid)
+                            chunk = replace(chunk, mesh=shell(chunk.mesh, settings, audit))
+                        except PlanningError as shell_error:
+                            if isinstance(shell_error, Cancelled):
+                                raise
+                            error.details['partition_shell'] = {'code': shell_error.code, 'message': str(shell_error),
+                                                                'details': shell_error.details}
+                            raise error from shell_error
+                    else:
+                        audit.emit('field_partition_shell', 'The unsplit reference shell fills its source volume at every sampled layer',
+                                   data={'chunk':chunk.id, 'wall_thickness_mm':settings.hollow_wall_thickness,
+                                         'cap_thickness_mm':settings.hollow_cap_thickness})
                 previous_level = getattr(audit, '_partition_level', None)
                 audit._partition_level = partition_level
                 try:

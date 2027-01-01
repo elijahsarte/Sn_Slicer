@@ -1,3 +1,40 @@
+# 2027-01-01.417 — do not hollow an already preformed hollow shell piece again
+
+## Previous behavior and exact evidence
+
+When a hollow chunk's field chart failed, `_chunk_paths` prepared one whole
+hollow shell and passed `preformed_shell=True` to the checked attachment-piece
+layouts.  Inside each already-preformed piece, a failed piece chart entered
+the same `if settings.hollow` block again: `sampled_shell_is_solid` returned
+false for the shell's cavity and `prepare_hollow_solid` was called on the
+shell itself.  The `.413` `stress_15/11.stl` run `20270101T220237-72fa05d2`
+shows repeated `field_shell_begin` lines and `attachment layout failed` while
+preparing preformed pieces, wasting the shell allowance and potentially eroding
+the checked shell.
+
+## New behavior
+
+- `_chunk_paths` now runs the whole-shell inspection and `prepare_hollow_solid`
+  only when `preformed_shell` is false.  A piece already prepared as a hollow
+  shell goes directly to its checked nested attachment layout with
+  `preformed_shell=True`, without hollowing the shell again.
+- The original whole-shell preparation and all later geometry, support,
+  meshing and material checks remain unchanged.
+
+## Files
+
+- `sn_slicer/preparation.py`: skip second hollow preparation for preformed
+  shell pieces.
+- `sn_slicer/algorithm.py`: revision `2027-01-01.417` and change identifier.
+- `docs/CORE_ALGORITHM_CHANGES.md`: this section.
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. .venv/bin/python -m pytest
+  -q tests/test_attachment_partition.py tests/test_hollow_skin_partition_v405.py
+  tests/test_field_charts.py tests/test_field_mesh_variants.py
+  tests/test_field_preparation_v114.py`: passed.
+
 # 2027-01-01.416 — resolve lost coplanar attachment vertices to their conditioned face
 
 ## Previous behavior and exact evidence
