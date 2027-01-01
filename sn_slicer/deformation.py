@@ -15,7 +15,9 @@ from .performance import timed
 
 # Optimize small disconnected repairs first. The dense matrix size counts
 # constraint rows times scalar displacement variables, independent of topology.
-_LARGE_REPAIR_MATRIX = 250_000
+# SLSQP also pays a dense inequality-constraint QP per iteration, so medium
+# repairs above this product can take tens of seconds in one chart candidate.
+_LARGE_REPAIR_MATRIX = 100_000
 
 
 def attachment_distance(original, links, lengths, fixed, positions):

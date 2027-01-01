@@ -1,8 +1,9 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2027-01-01.409"
+ALGORITHM_REVISION = "2027-01-01.410"
 ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES.md"
 ALGORITHM_CHANGES = (
+    "defer-medium-geodesic-and-gradient-local-untangling-repairs-above-a-lower-dense-qp-product-bound-during-bounded-chart-search-so-one-candidate-cannot-exhaust-the-chart-search-allowance-before-the-remaining-rigid-proposals-are-tried-while-preserving-the-full-deferred-retry-pass",
     "defer-large-gradient-local-untangling-repairs-during-bounded-chart-search-and-record-the-deferred-frame-for-the-existing-retry-pass-so-a-single-gradient-candidate-cannot-spend-minutes-in-dense-slsqp-before-cheaper-chart-proposals-are-tried",
     "cap-optional-normal-clearance-slices-to-the-current-enclosing-deadline-so-the-small-floor-share-cannot-extend-an-almost-expired-parent-deadline",
     "give-the-bounded-private-arc-subdivision-proof-a-larger-share-of-the-enclosing-segment-deadline-while-keeping-a-fallback-reserve-so-an-expired-partial-arc-trial-does-not-cause-the-normal-search-to-repeat-the-same-work-and-hit-segment-time-limit",

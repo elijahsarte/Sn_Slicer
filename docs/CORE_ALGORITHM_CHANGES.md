@@ -1,3 +1,39 @@
+# 2027-01-01.410 — lower the deferred dense local-repair threshold
+
+## Previous behavior and exact evidence
+
+The `.406` `stress_15/05.stl` piece `chunk-002-chart-01-chart-01` reached
+`FIELD_SEARCH_TIME_LIMIT` at 5390.0 s after starting its chart search at
+4489.2 s.  Only rigid proposals 0, 1 and 2 were reached before the 900 s
+allowance expired.  Proposal 0 spent 396 s and proposal 1 spent 329 s in
+geodesic candidates whose emergency local repairs were attempted and failed
+in dense SLSQP.  Across the run, 125 geodesic repair calls had a
+`3*vertices*affected_cells` product in `(100000, 250000]` and failed; 28
+succeeded.  The old `250000` defer threshold left these calls inside a
+single frame even when `_defer_large_repairs` was active.
+
+## New behavior
+
+- `sn_slicer/deformation.py` lowers `_LARGE_REPAIR_MATRIX` from `250000` to
+  `100000`.  When bounded chart search supplies `defer_large_solve=True`,
+  medium repairs above that product are deferred to the existing deferred
+  proposal retry instead of running dense SLSQP immediately.
+- The full solver and all fold, substrate, normal and layer-order checks are
+  unchanged; deferred proposals are still retried with `defer_large_solve=False`.
+
+## Files
+
+- `sn_slicer/deformation.py`: lower the deferred dense-repair product bound.
+- `sn_slicer/algorithm.py`: revision `2027-01-01.410` and change identifier.
+- `docs/CORE_ALGORITHM_CHANGES.md`: this section.
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. .venv/bin/python -m pytest -q
+  tests/test_field_preparation_v114.py tests/Examples/test_stress03_geodesic_v274.py`:
+  passed.  The geodesic fixture's local repair product is below the new bound
+  and still completes unchanged under `defer_large_solve=True`.
+
 # 2027-01-01.409 — defer large gradient local untangling repairs during bounded chart search
 
 ## Previous behavior and exact evidence
