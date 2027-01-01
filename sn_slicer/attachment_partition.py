@@ -233,7 +233,7 @@ def _multiple_plane_split(chart, negative, positive, tolerance, audit):
     return 'dependent', root, continuations
 
 
-def _balanced_plane_split(chart, tolerance, audit, solid=None, *, allow_multiple=False):
+def _balanced_plane_split(chart, tolerance, audit, solid=None, *, allow_multiple=False, preferred_axis=None):
     """Split a rooted chart by one vertical plane through its local centroid."""
     mesh = chart.mesh
     if solid is None:
@@ -241,7 +241,8 @@ def _balanced_plane_split(chart, tolerance, audit, solid=None, *, allow_multiple
         if solid.status() != Error.NoError:
             return None
     best = None
-    for axis in (0, 1):
+    axes = (0, 1) if preferred_axis is None else (preferred_axis,)
+    for axis in axes:
         audit.checkpoint()
         normal = np.zeros(3)
         normal[axis] = 1.
@@ -304,7 +305,7 @@ def _balanced_plane_split(chart, tolerance, audit, solid=None, *, allow_multiple
     return None if best is None else best[1:]
 
 
-def balanced_dependent_layouts(chunk, settings, tolerance, audit, solid=None, *, allow_multiple=False, seen=None, fractions=(.2, .125, .1)):
+def balanced_dependent_layouts(chunk, settings, tolerance, audit, solid=None, *, allow_multiple=False, seen=None, fractions=(.2, .125, .1), preferred_axis=None):
     """Propose bounded vertical partition trees with explicit root-to-leaf order.
 
     A strongly unbalanced layout usually peels a small feature from a large
@@ -332,7 +333,8 @@ def balanced_dependent_layouts(chunk, settings, tolerance, audit, solid=None, *,
                 dependencies[id(piece)] = tuple(prerequisites)
                 return
             split = _balanced_plane_split(piece, tolerance, audit, piece_solid,
-                                          allow_multiple=allow_multiple)
+                                          allow_multiple=allow_multiple,
+                                          preferred_axis=preferred_axis)
             if split is None:
                 leaves.append((piece, to_original))
                 dependencies[id(piece)] = tuple(prerequisites)
@@ -614,6 +616,15 @@ def attachment_layouts(chunk, settings, audit, *, include_rejoining=True):
         for balanced in balanced_dependent_layouts(chunk, settings, tolerance, audit,
                                                    solid=solid, allow_multiple=True, seen=seen,
                                                    fractions=(.08,)):
+            yield balanced
+        # Adjacent branches split on the same preferred axis can leave a
+        # continuation wall facing material scheduled later.  Append one
+        # checked alternative-axis pass after the existing layouts; duplicates
+        # and resource bounds are enforced by the same signature and leaf
+        # limits and the bounded layout allowance.
+        for balanced in balanced_dependent_layouts(chunk, settings, tolerance, audit,
+                                                   solid=solid, allow_multiple=True, seen=seen,
+                                                   fractions=(.08,), preferred_axis=1):
             yield balanced
         return
     staged = None

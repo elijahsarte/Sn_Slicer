@@ -1,3 +1,41 @@
+# 2027-01-01.422 — append an alternative preferred-axis balanced layout
+
+## Previous behavior and exact evidence
+
+The `.421` replay of `stress_15/14.stl` layout 6 advanced from the former
+first-layer support failure to a remaining six-sample wall overhang at
+`(22.629, 1.607, 12.514)` mm on piece `chunk-002-chart-02`.  All six coarse
+balanced layouts used the same best-axis split tree, so adjacent branches
+were repeatedly split along the same preferred axis and left a continuation
+wall facing material scheduled in a later branch; no alternative balanced
+tree was available after layout 6.
+
+## New behavior
+
+- `_balanced_plane_split` accepts an optional `preferred_axis`; when omitted
+  it keeps the exact existing `(0, 1)` scan and all existing layout order and
+  signatures.
+- `balanced_dependent_layouts` forwards `preferred_axis` to every recursive
+  split.  After the unchanged layouts and the `.420` finer pass,
+  `attachment_layouts` appends one bounded pass with the finer fraction
+  `.08` and `preferred_axis=1`.
+- The appended pass shares the signature set, leaf/dependency limits, volume
+  and attachment checks, and the bounded seven-layout allowance; it can only
+  add a different cut tree after the existing layouts.
+
+## Files
+
+- `sn_slicer/attachment_partition.py`: optional preferred axis and appended
+  alternative-axis pass.
+- `sn_slicer/algorithm.py`: revision `2027-01-01.422` and change identifier.
+- `docs/CORE_ALGORITHM_CHANGES.md`: this section.
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. .venv/bin/python -m pytest -q tests/test_attachment_partition.py tests/test_field_preparation_v114.py` → 13 passed.
+- The s14 layout probe reports seven layouts with lengths `[2, 6, 8, 9, 14, 16, 11]`; layout 7 uses the alternative preferred axis and starts with pieces of 177.51, 40.80, 21.50, and 21.50 mm³, while layouts 1–6 keep their existing lengths and order.
+
+
 # 2027-01-01.421 — include completed piece solids in partition support preflight
 
 ## Previous behavior and exact evidence

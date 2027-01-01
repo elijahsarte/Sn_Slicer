@@ -1,8 +1,9 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2027-01-01.421"
+ALGORITHM_REVISION = "2027-01-01.422"
 ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES.md"
 ALGORITHM_CHANGES = (
+    "append-one-bounded-alternative-preferred-axis-balanced-attachment-layout-pass-after-the-existing-layouts-for-the-finer-fraction-so-a-continuation-wall-facing-a-later-adjacent-branch-can-get-a-different-cut-tree-without-reordering-the-existing-layouts",
     "treat-each-completed-earlier-attachment-piece-solid-as-a-certified-support-substrate-during-the-prepared-path-support-preflight-so-a-rotated-dependent-continuation-first-layer-is-not-rejected-when-its-parent-cut-surface-is-present-and-its-piece-planner-used-that-solid-substrate",
     "append-a-bounded-finer-balanced-attachment-layout-pass-after-the-existing-layouts-with-fraction-008-so-a-root-piece-slightly-below-the-coarse-target-can-still-split-when-the-coarse-layout-is-rejected-for-missing-nominal-support-without-reordering-the-existing-layouts",
     "give-the-bounded-private-arc-subdivision-proof-half-of-the-enclosing-segment-allowance-up-to-eighteen-seconds-while-keeping-at-least-half-the-remaining-time-for-fallback-so-a-complete-two-half-tree-that-needs-more-than-ten-seconds-can-commit-instead-of-expiring-and-repeating-the-same-work-until-segment-time-limit",
