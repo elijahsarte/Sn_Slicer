@@ -1,3 +1,38 @@
+# 2027-01-01.413 — let annular chart decline after a native mesher process failure
+
+## Previous behavior and exact evidence
+
+After `.412`, attachment-layout fallback accepted `FIELD_MESHER_PROCESS`, but
+the radial annular chart catch in `preparation._chunk_paths` still used only
+`ADVISORY_GEOMETRY_ERRORS`.  If preparing the complementary radial sector
+crashed the isolated native mesher, the whole chunk aborted before the checked
+primary attachment or preformed-shell layouts could be tried.  A radial tag
+piece is another proposed geometry boundary; its process crash is not evidence
+that the chunk cannot be prepared through another checked layout.
+
+## New behavior
+
+- The annular complementary-sector decline now uses
+  `PARTITION_GEOMETRY_ERRORS` (and the existing `GAP_` prefix) in the same way
+  as attachment-layout fallback.  All radial geometry checks and later layout
+  validation remain mandatory.
+- `FIELD_MESHER_PROCESS` remains terminal inside chart search, `RotationField`
+  and scheduler lookahead; only layout selection may decline and continue.
+
+## Files
+
+- `sn_slicer/preparation.py`: annular complementary-sector failure uses the
+  layout-recoverable geometry error set.
+- `sn_slicer/algorithm.py`: revision `2027-01-01.413` and change identifier.
+- `docs/CORE_ALGORITHM_CHANGES.md`: this section.
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. .venv/bin/python -m pytest
+  -q tests/test_field_charts.py tests/test_field_mesh_variants.py
+  tests/test_variant_trace_v247.py tests/test_meshing_process.py
+  tests/test_hollow_skin_partition_v405.py`: passed.
+
 # 2027-01-01.412 — let attachment layouts recover terminal native mesher process failures
 
 ## Previous behavior and exact evidence

@@ -259,7 +259,7 @@ def _chunk_paths(chunk, settings, audit, control, *, allow_partition=True, prefo
             except (AnnularDeclined, ValueError, GEOSException) as error:
                 audit.emit('annular_chart_declined','Radial layout did not pass geometric preparation',data={'chunk':chunk.id,'reason':str(error)})
             except PlanningError as error:
-                if error.code not in ADVISORY_GEOMETRY_ERRORS and not error.code.startswith('GAP_'):raise
+                if error.code not in PARTITION_GEOMETRY_ERRORS and not error.code.startswith('GAP_'):raise
                 audit.emit('annular_chart_declined','Complementary radial sector could not be prepared',data={'chunk':chunk.id,'reason':error.code})
             else:
                 if annular is not None:
