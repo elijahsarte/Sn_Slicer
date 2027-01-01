@@ -1,8 +1,9 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2027-01-01.408"
+ALGORITHM_REVISION = "2027-01-01.409"
 ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES.md"
 ALGORITHM_CHANGES = (
+    "defer-large-gradient-local-untangling-repairs-during-bounded-chart-search-and-record-the-deferred-frame-for-the-existing-retry-pass-so-a-single-gradient-candidate-cannot-spend-minutes-in-dense-slsqp-before-cheaper-chart-proposals-are-tried",
     "cap-optional-normal-clearance-slices-to-the-current-enclosing-deadline-so-the-small-floor-share-cannot-extend-an-almost-expired-parent-deadline",
     "give-the-bounded-private-arc-subdivision-proof-a-larger-share-of-the-enclosing-segment-deadline-while-keeping-a-fallback-reserve-so-an-expired-partial-arc-trial-does-not-cause-the-normal-search-to-repeat-the-same-work-and-hit-segment-time-limit",
     "require-every-generated-attachment-partition-piece-to-meet-the-configured-minimum-chunk-volume-and-bound-preformed-shell-piece-layouts-to-one-nested-piece-level-so-under-minimum-slivers-and-deep-piece-repartition-loops-can-no-longer-repeat-field-chart-search-or-unprintable-thin-chunk-rejections",

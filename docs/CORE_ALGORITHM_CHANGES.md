@@ -1,3 +1,42 @@
+# 2027-01-01.409 — defer large gradient local untangling repairs during bounded chart search
+
+## Previous behavior and exact evidence
+
+The `.406` `stress_15/05.stl` trial (`20270101T195609-7b0d7f56`) showed
+`field.local_untangle` consuming about 2519 s of the first 4317 s of
+`field.initialize` (5277 calls, maximum 288 s per call), while
+`field.inspect_candidate` used only 131 s.  The geodesic chart path already
+passed `defer_large_solve=self._defer_large_repairs` to `untangle_local`, but
+the separate `volume_weighted_gradient` retry path in `field.py` called
+`untangle_local` without that flag.  Large determinant repairs in that path
+therefore ran dense SLSQP immediately inside the bounded frame search, and
+the frame was not recorded as deferred for the existing retry pass.
+
+## New behavior
+
+- `sn_slicer/field.py` now passes `defer_large_solve=self._defer_large_repairs`
+  to the gradient local-untangling call, matching the geodesic path.
+- When that call returns `deferred_large_repair`, the field records
+  `_has_deferred_repairs` so `field_charts` retains the proposal for the
+  existing deferred-repair retry after cheaper frames have been tried.
+- No acceptance gate changes: deferred repairs are still retried with the
+  full solver, and every candidate still passes the unchanged fold, normal,
+  substrate and layer-order checks before acceptance.
+
+## Files
+
+- `sn_slicer/field.py`: honor the bounded chart-search defer flag in the
+  gradient local-untangling path and retain the deferred-frame marker.
+- `sn_slicer/algorithm.py`: revision `2027-01-01.409` and change identifier.
+- `docs/CORE_ALGORITHM_CHANGES.md`: this section.
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. .venv/bin/python -m pytest -q
+  tests/test_field_preparation_v114.py tests/Examples/test_stress03_geodesic_v274.py`:
+  passed.  The existing deferred-frame retry test and the geodesic fixture
+  still pass; the gradient path now uses the same flag.
+
 # 2027-01-01.408 — cap optional normal-clearance slices to the enclosing deadline
 
 ## Previous behavior and exact evidence

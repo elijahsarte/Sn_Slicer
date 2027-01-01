@@ -973,7 +973,10 @@ class RotationField:
                     if accepted: selected_method = "volume_weighted_gradient"
                     elif np.isfinite(warped).all():
                         repaired, repair_statistics = untangle_local(self.original, self.cells, old_det, warped, fixed, audit,
-                            repair_movement_limit, ratios=ratios, minimum_z=minimum_build_z)
+                            repair_movement_limit, ratios=ratios, minimum_z=minimum_build_z,
+                            defer_large_solve=self._defer_large_repairs)
+                        if repair_statistics.get('reason') == 'deferred_large_repair':
+                            self._has_deferred_repairs = True
                         if repaired is not None:
                             warped = repaired
                             accepted, new_edges, ratios, surface_mesh = inspect(warped, "gradient_local_untangling", fraction, repair_statistics)
