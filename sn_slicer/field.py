@@ -590,6 +590,28 @@ class RotationField:
                                level='INFO', data={'remapped_vertices': int(tracked.sum()),
                                    'maximum_displacement_mm': float(moved[tracked].max()),
                                    'conditioning_limit_mm': conditioning_limit})
+                lost = ((original_distance <= contact_vertex_tolerance)
+                        & (moved > contact_vertex_tolerance) & ~tracked)
+                if lost.any():
+                    # Coplanar simplification can remove a contact vertex while
+                    # retaining the same certified surface plane.  Resolve the
+                    # lost point to its conditioned containing triangle before
+                    # the strict domain-vertex match, so the surviving face
+                    # vertices carry the attachment constraint.
+                    from trimesh.proximity import closest_point
+                    _, surface_distance, triangle_ids = closest_point(mesh, points[lost])
+                    on_surface = ((triangle_ids >= 0)
+                                  & (surface_distance <= conditioning_limit+contact_vertex_tolerance))
+                    if on_surface.any():
+                        faces = np.unique(np.asarray(mesh.faces)[triangle_ids[on_surface]])
+                        replacement = np.asarray(mesh.vertices,dtype=float)[faces]
+                        support_points = np.vstack([points[~lost], replacement])
+                        audit.emit('field_domain', 'Resolved conditioned attachment surface vertices',
+                                   level='INFO', data={'lost_attachment_vertices': int(lost.sum()),
+                                       'surface_faces': int(len(np.unique(triangle_ids[on_surface]))),
+                                       'replacement_vertices': int(len(faces)),
+                                       'maximum_surface_distance_mm': float(surface_distance[on_surface].max()),
+                                       'conditioning_limit_mm': conditioning_limit})
             dist, _ = cKDTree(support_points).query(self.original)
             # The chord-error setting is not an attachment tolerance. Using
             # 0.04 mm here fixed nearby interior vertices as if they were on

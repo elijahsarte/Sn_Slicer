@@ -1,3 +1,46 @@
+# 2027-01-01.416 — resolve lost coplanar attachment vertices to their conditioned face
+
+## Previous behavior and exact evidence
+
+In the `.414` `stress_15/14.stl` run `20270101T220914-9b10cdc8`, piece
+`chunk-002-chart-04` failed `FIELD_SUBSTRATE_UNRESOLVED` after simplification.
+The probe `artifacts/v400/investigations/v414_piece_probe` showed that the five
+attachment points were exact input boundary vertices at `z=0`; Manifold
+simplification removed those coplanar face-interior vertices and kept the flat
+surface plane with surviving corner vertices up to `0.836 mm` away.  The strict
+vertex query therefore rejected a surface that was still geometrically intact.
+
+## New behavior
+
+- After exact vertex tracking (`.414`), `RotationField._initialize` finds any
+  support point that was an exact input boundary vertex but no longer has a
+  conditioned boundary vertex within `5e-8`.  It queries the closest point on
+  the conditioned boundary mesh and accepts only points whose surface distance
+  is within the certified conditioning displacement bound plus the contact
+  tolerance.
+- Those lost support points are replaced by the surviving vertices of their
+  containing conditioned triangles.  The ordinary strict domain-vertex contact
+  query then resolves them, so the attachment constraint is carried by the
+  real conditioned surface vertices without snapping to an arbitrary chord
+  radius or an unrelated interior vertex.
+- Other support points keep the original strict failure path, and all later
+  inverse, field, support and material checks remain unchanged.
+
+## Files
+
+- `sn_slicer/field.py`: resolve a lost coplanar support point to its containing
+  conditioned triangle vertices within the certified cleanup bound.
+- `sn_slicer/algorithm.py`: revision `2027-01-01.416` and change identifier.
+- `docs/CORE_ALGORITHM_CHANGES.md`: this section.
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. .venv/bin/python -m pytest
+  -q tests/test_field_charts.py tests/test_field_mesh_variants.py
+  tests/test_field_preparation_v114.py tests/test_meshing_process.py
+  tests/test_sibling_scheduling.py -k 'not subdivision_cannot_redefine'`:
+  passed.
+
 # 2027-01-01.415 — let checked layouts recover an unresolved conditioned attachment
 
 ## Previous behavior and exact evidence

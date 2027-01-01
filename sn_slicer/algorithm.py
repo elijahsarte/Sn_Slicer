@@ -1,8 +1,9 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2027-01-01.415"
+ALGORITHM_REVISION = "2027-01-01.416"
 ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES.md"
 ALGORITHM_CHANGES = (
+    "resolve-a-lost-coplanar-attachment-vertex-through-its-containing-conditioned-boundary-triangle-when-certified-simplification-removes-the-vertex-but-keeps-the-surface-within-the-cleanup-bound-using-the-surviving-face-vertices-as-contact-seeds",
     "classify-field-substrate-unresolved-as-an-advisory-field-geometry-failure-so-a-checked-attachment-or-nested-piece-layout-can-be-tried-instead-of-aborting-the-whole-chunk-after-one-conditioned-boundary-removes-contact-vertices",
     "track-original-attachment-boundary-vertices-that-disappear-during-certified-numerical-boundary-conditioning-to-surviving-conditioned-boundary-vertices-within-the-cleanup-displacement-bound-so-attachment-seeding-does-not-fail-after-weld-or-sliver-simplification",
     "decline-a-radial-annular-chart-whose-complementary-sector-hits-a-terminal-native-mesher-process-failure-so-checked-attachment-or-preformed-shell-layouts-can-still-be-tried-while-keeping-process-failures-terminal-inside-chart-search",
