@@ -1,3 +1,42 @@
+# 2027-01-01.419 — give the private arc-subdivision proof half the segment allowance
+
+## Previous behavior and exact evidence
+
+The `.418` `stress_15/15.stl` run `20270101T220236-907ee6ea` failed with
+`SEGMENT_TIME_LIMIT` at `chunk-001` layer 16 on point
+`[-44.323546, -46.427674, 5.1]`.  Its private arc-subdivision probe started
+with a 30 s segment allowance but capped its deadline at `min(10 s, 35%)`.
+The probe completed 15 of the 20 fixed depth-limited segment-geometry calls
+(10 in the first half, 5 of 10 in the second half), then expired at its own
+`arc_subdivision_probe` deadline.  The buffered trial was discarded and the
+ordinary search repeated the same arc subdivision tree, finally reaching the
+enclosing 30 s segment deadline.  The probe needed only the remaining
+five shallow calls, about 3.5 s, but the fixed 10 s cap prevented completion.
+
+## New behavior
+
+- `try_arc_subdivision` now caps its private proof at `min(18 s, 50% of
+  segment_time_limit)`, and still bounds that by leaving at least half of the
+  remaining enclosing deadline and a fifth of the configured limit for the
+  unchanged fallback.  At the default 30 s limit this allows a 15 s private
+  proof instead of 10 s while preserving the same fallback reserve.
+- On the evidence segment the fixed tree has 20 bounded calls; the extended
+  allowance can finish all 20 rather than expiring at call 15.  The trial
+  remains private, material is committed only after both halves, endpoint,
+  amount, future-access, local-access, and seam checks pass, and all resource
+  and search failures remain bounded.
+
+## Files
+
+- `sn_slicer/deposition_recovery.py`: private arc-subdivision proof share.
+- `sn_slicer/algorithm.py`: revision `2027-01-01.419` and change identifier.
+- `docs/CORE_ALGORITHM_CHANGES.md`: this section.
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. .venv/bin/python -m pytest -q tests/Examples/test_stress04_timeout_v216.py tests/Examples/test_recorded_gear_timeout_v142.py tests/test_upright_reframe_v140.py` → 13 passed.
+
+
 # 2027-01-01.418 — split one rooted half into several checked continuation bodies
 
 ## Previous behavior and exact evidence
