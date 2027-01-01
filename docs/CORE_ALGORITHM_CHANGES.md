@@ -1,3 +1,43 @@
+# 2027-01-01.415 — let checked layouts recover an unresolved conditioned attachment
+
+## Previous behavior and exact evidence
+
+The `.414` `stress_15/14.stl` run `20270101T220914-9b10cdc8` reproduced the outer
+layout 2 piece `chunk-002-chart-04` failure `FIELD_SUBSTRATE_UNRESOLVED`.
+Reproduction showed that Manifold boundary simplification removed coplanar
+attachment face vertices (keeping the surface plane but moving the nearest
+surviving vertex up to `0.836 mm` away), so no domain vertex matches the five
+support points at `5e-8`.  The error was not in `ADVISORY_GEOMETRY_ERRORS`, so
+`_partitioned_chunk_paths` stopped after layout 2 even though layout 3 (eight
+smaller checked pieces) was available, and a piece could not try its own nested
+partition.
+
+## New behavior
+
+- `FIELD_SUBSTRATE_UNRESOLVED` is added to `ADVISORY_GEOMETRY_ERRORS`.  Initial
+  chunk preparation, attachment-layout fallback, nested piece preparation and
+  scheduler geometry deferral can therefore try another checked boundary or
+  layout instead of aborting the whole chunk.  It remains terminal inside one
+  chart-search proposal, so no mesh/contact check is bypassed.
+- Every layout piece still runs the complete native meshing, volume, inverse,
+  field, support and material validation; if no layout succeeds the original
+  prepared failure is raised with the recorded layout trials.
+
+## Files
+
+- `sn_slicer/audit.py`: classify unresolved conditioned attachment support as
+  an advisory field geometry failure.
+- `sn_slicer/algorithm.py`: revision `2027-01-01.415` and change identifier.
+- `docs/CORE_ALGORITHM_CHANGES.md`: this section.
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. .venv/bin/python -m pytest
+  -q tests/test_field_charts.py tests/test_field_mesh_variants.py
+  tests/test_field_preparation_v114.py tests/test_meshing_process.py
+  tests/test_sibling_scheduling.py -k 'not subdivision_cannot_redefine'`:
+  passed (the excluded pre-existing lambda-signature test is unrelated).
+
 # 2027-01-01.414 — track attachment vertices through numerical boundary conditioning
 
 ## Previous behavior and exact evidence
