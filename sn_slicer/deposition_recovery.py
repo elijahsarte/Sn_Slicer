@@ -12,7 +12,8 @@ import time
 import numpy as np
 
 from .audit import PlanningError, _context
-from .math3d import PATH_POSITION_EPSILON
+from .math3d import PATH_POSITION_EPSILON, unit
+from .performance import timed
 
 _RETRYABLE = frozenset(('NO_ARRIVAL_ROUTE', 'BUILD_DIRECTION_UNREACHABLE',
     'NO_DEPOSITION_ROUTE', 'SEGMENT_TIME_LIMIT', 'SEGMENT_WORK_LIMIT',
@@ -51,6 +52,7 @@ class TrialAudit:
     """Buffer chronological events until the *whole* candidate is accepted."""
     def __init__(self, owner):
         self.owner, self.records = owner, []
+        self.records_limit = 50000
 
     def __getattr__(self, name):
         # Workers need pause, cancellation and profiling, not a second logger.
@@ -70,8 +72,9 @@ class TrialAudit:
         self.owner._deadline=value
 
     def _record(self, name, args, kwargs):
-        if len(self.records)>=50000:
-            raise PlanningError('RECOVERY_TRIAL_LIMIT','Speculative edge journal reached its bounded capacity')
+        if len(self.records)>=self.records_limit:
+            raise PlanningError('RECOVERY_TRIAL_LIMIT','Speculative edge journal reached its bounded capacity',
+                                records_limit=self.records_limit)
         self.records.append((name, deepcopy(args), deepcopy(kwargs), deepcopy(_context.get())))
 
     def emit(self, *a, **k): self._record('emit', a, k)
@@ -100,6 +103,7 @@ class TrialAudit:
     def transaction(self): return nullcontext()
     def optional_search_deadline(self, seconds=2.): return self.owner.optional_search_deadline(seconds)
     def rotary_search_deadline(self): return self.owner.rotary_search_deadline()
+    def split_deadline(self, fraction=.5, *, reserve=0.): return self.owner.split_deadline(fraction, reserve=reserve)
 
     @contextmanager
     def deadline(self, seconds, **details):
@@ -335,12 +339,56 @@ def try_height_profile(p,start,end,start_normal,end_normal,tangent,rotary,extrus
     length=float(np.linalg.norm(first-start))
     can_continue=np.linalg.norm(p._actual_point()-start)<=scaled_position_tolerance(p.settings,length)+1e-10
     policies=recovery_policies(p)
-    if can_continue:policies=[('direct_probe',False),*policies]
+    if can_continue and p.kinematics.wrist_sequence:
+        policies=[('whole_posture',False),*policies]
+    elif can_continue:policies=[('direct_probe',False),*policies]
     for policy,unguided in policies:
         trial=EdgeTrial(p);t=trial.planner
         t._recovery_unguided_arrival=unguided
+        t._whole_posture_q=None;t._height_piece_endpoint=None
         seams=[]
+        piece_index=[0]
         def before_piece(start_point,end_point,n0,n1,tangent,rotary):
+            index=piece_index[0];piece_index[0]+=1
+            if policy=='whole_posture':
+                t._height_piece_endpoint=None
+                posture=getattr(t,'_whole_posture_q',None)
+                if posture is None:
+                    if index==0:t._whole_posture_q=t.q.copy()
+                    posture=t._whole_posture_q
+                if posture is None or not t.kinematics.wrist_sequence:return
+                from .kinematics import Candidate
+                from .math3d import angle,unit,transform_points
+                from .quality import pose_quality
+                pose0=t.kinematics.forward(posture)
+                bed=pose0.frames[t.machine.bed]
+                head=pose0.frames[t.machine.tool][:3,:3]
+                n1=unit(n1);unit_tangent=unit(tangent)
+                length=float(np.linalg.norm(end_point-start_point))
+                if getattr(t.settings,'segment_position_tolerance_factor',0.):
+                    from .position_budget import scaled_position_tolerance
+                    cap=min(scaled_position_tolerance(t.settings,length),length*.04)
+                else:
+                    cap=min(t.settings.position_tolerance*.95,length*.25)
+                offsets=[(0.,None)]
+                offsets.extend((fraction*cap,direction) for fraction in (.05,.1,.15,.2,.25,.3,.4,.5,.65,.8,1.)
+                               for direction in (-unit_tangent,n1))
+                for offset,direction in offsets:
+                    target=end_point if direction is None else end_point+offset*direction
+                    if np.linalg.norm(target-start_point)>1.05*length+1e-9:continue
+                    q=posture.copy()
+                    q[:3]=transform_points(bed,target)-head@np.asarray(t.machine.tcp)
+                    if np.any(q<t.kinematics.minimum) or np.any(q>t.kinematics.maximum):continue
+                    pose=t.kinematics.forward(q)
+                    if not t._endpoint_clear(pose,end_point).clear:continue
+                    nominal=transform_points(pose.frames[t.machine.bed],target)
+                    error=angle(pose.up,pose.frames[t.machine.bed][:3,:3]@n1)
+                    distance=float(np.linalg.norm(target-end_point))
+                    t._height_piece_endpoint=Candidate(pose,pose_quality(t.kinematics,pose,nominal,t.q),
+                                                       distance,error,0.,False,True,
+                                                       error>t.settings.orientation_tolerance)
+                    break
+                return
             if policy in ('ordinary','direct_probe'):return
             if policy.startswith('blocked_pieces') and not needs_rearrival(t,start_point,end_point,n0,tangent,rotary):return
             if not _eligible(t,start_point):return
@@ -358,9 +406,435 @@ def try_height_profile(p,start,end,start_normal,end_normal,tangent,rotary,extrus
             seams.append((old,old+1))
         try:
             with t.audit.deadline(direct_profile_probe_seconds(p.settings,count) if policy=='direct_probe' else p.settings.segment_time_limit,point=end,operation='whole_source_edge_recovery'):
+                if policy=='whole_posture' and t.kinematics.wrist_sequence:
+                    from scipy.spatial.transform import Rotation
+                    from .math3d import unit,transform_points
+                    from .wrist import euler_states
+                    fractions=[(i+1)/count for i in range(count)]
+                    targets=[start+fr*(end-start) for fr in fractions]
+                    normals=[unit((1-fr)*start_normal+fr*end_normal) for fr in fractions]
+                    def evaluate(qbase,rotation,bed):
+                        # Translate the fixed tool orientation to every exact
+                        # scalar-height piece endpoint.  Each returned joint
+                        # state passed limits and its endpoint clearance proof.
+                        states=[];cleared=0
+                        for target in targets:
+                            q=qbase.copy();q[:3]=transform_points(bed,target)-rotation@np.asarray(t.machine.tcp)
+                            if np.any(q<t.kinematics.minimum) or np.any(q>t.kinematics.maximum):continue
+                            pose=t.kinematics.forward(q)
+                            if t._endpoint_clear(pose,target).clear:
+                                states.append(q);cleared+=1
+                        return cleared,states
+                    # Precompute one checked wrist posture that stays clear for
+                    # every exact scalar height piece endpoint.  A bounded roll
+                    # around the tool axis can clear a marginal arm/body graze
+                    # without changing the source normal error or TCP position.
+                    # Each piece still runs its own independent endpoint, trace,
+                    # support and flow validation; only the search repeats
+                    # nothing.
+                    roll_limit=min(2.,max(.05,float(t.settings.orientation_tolerance)))
+                    roll_degrees=[sign*roll_limit*fraction for fraction in (.05,.1,.25,.5,1.)
+                                  for sign in (1.,-1.)]
+                    postures=[]
+                    for options,_mode in t._deposition_candidate_groups(targets[0],normals[0],tangent,rotary):
+                        t.audit.checkpoint()
+                        for cand in options:
+                            pose0=cand.pose;bed=pose0.frames[t.machine.bed]
+                            head=pose0.frames[t.machine.tool][:3,:3]
+                            postures.append((pose0.q.copy(),head.copy(),bed.copy()))
+                            cleared,states=evaluate(pose0.q,head,bed)
+                            if cleared>=count-1 and cleared<count:
+                                axis=head[:,2]
+                                for degrees in roll_degrees:
+                                    t.audit.checkpoint()
+                                    rotated=Rotation.from_rotvec(axis*np.deg2rad(degrees)).as_matrix()@head
+                                    wrist=list(euler_states(rotated,t.kinematics.wrist_sequence,
+                                                            t.kinematics.minimum[6:9],t.kinematics.maximum[6:9],
+                                                            pose0.q[6:9]))
+                                    if not wrist:continue
+                                    orientation=pose0.q.copy()
+                                    orientation[6:9]=min(wrist,key=lambda v:float(np.abs(v-pose0.q[6:9]).sum()))
+                                    cleared,states=evaluate(orientation,rotated,bed)
+                                    if cleared==count:break
+                            if cleared==count:
+                                t._whole_posture_q=states[0].copy();break
+                        if t._whole_posture_q is not None:break
+                    if t._whole_posture_q is None and postures:
+                        # The ordinary candidate set can have every posture
+                        # blocked at an exact endpoint while a small tilt of
+                        # the tool axis (with a changed roll) clears both.
+                        # Search a bounded local orientation neighborhood around
+                        # the already ranked candidate postures only after all
+                        # ordinary candidates failed. Near the accepted pose
+                        # first, then original candidate order. Each accepted
+                        # orientation still needs the exact full endpoint proof.
+                        current=t.kinematics.forward(t.q)
+                        current_bed_frame=current.frames[t.machine.bed]
+                        current_bed=current_bed_frame[:3,:3]
+                        current_head=current.frames[t.machine.tool][:3,:3]
+                        def rotation_gap(a,b):
+                            cosine=float(np.clip((np.trace(a.T@b)-1.)*.5,-1.,1.))
+                            return float(np.arccos(cosine))
+                        ordered=sorted(postures,key=lambda item:(
+                            rotation_gap(item[2][:3,:3],current_bed)+rotation_gap(item[1],current_head)))
+                        if postures and not any(
+                                rotation_gap(item[1],current_head)<1e-9 and
+                                rotation_gap(item[2][:3,:3],current_bed[:3,:3])<1e-9
+                                for item in ordered):
+                            ordered.insert(0,(t.q.copy(),current_head.copy(),current_bed_frame.copy()))
+                        tilt_limit=min(15.,max(.5,float(t.settings.orientation_tolerance)))
+                        tilt_radii=[tilt_limit*f for f in (1/6,1/3,1/2,2/3,1.)]
+                        roll_offsets=[0.]+[sign*15.*k for k in range(1,12)
+                                            for sign in (1.,-1.)]+[180.]
+                        azimuths=[k*45. for k in range(8)]
+                        alignment_point=np.asarray(t._actual_point(),dtype=float)
+                        check_points=[alignment_point]+list(targets)
+                        def local_clear(qbase,rotation,bed):
+                            checked=[]
+                            for point in check_points:
+                                q=qbase.copy()
+                                q[:3]=transform_points(bed,point)-rotation@np.asarray(t.machine.tcp)
+                                if (np.any(q<t.kinematics.minimum)
+                                        or np.any(q>t.kinematics.maximum)):
+                                    return None
+                                pose=t.kinematics.forward(q)
+                                checked.append((q,pose,point))
+                            if not all(t._endpoint_clear(pose,point).clear
+                                       for _,pose,point in checked):
+                                return None
+                            return [state for state,_,_ in checked[1:]]
+                        def local_wrist(qbase,rotation):
+                            wrist=list(euler_states(rotation,t.kinematics.wrist_sequence,
+                                                    t.kinematics.minimum[6:9],t.kinematics.maximum[6:9],
+                                                    qbase[6:9]))
+                            if not wrist:return None
+                            orientation=qbase.copy()
+                            orientation[6:9]=min(wrist,key=lambda v:float(np.abs(v-qbase[6:9]).sum()))
+                            return orientation
+                        def point_margin(qbase,rotation,bed,points,contexts=None):
+                            if not hasattr(t.world,'endpoint_clearance_margin'):return None
+                            values=[]
+                            for index,point in enumerate(points):
+                                q=qbase.copy()
+                                q[:3]=transform_points(bed,point)-rotation@np.asarray(t.machine.tcp)
+                                if (np.any(q<t.kinematics.minimum)
+                                        or np.any(q>t.kinematics.maximum)):
+                                    return None
+                                context=None if contexts is None else contexts[index]
+                                try:
+                                    value=t.world.endpoint_clearance_margin(
+                                        t.kinematics.forward(q),point,1.0,context=context)
+                                except TypeError:
+                                    value=t.world.endpoint_clearance_margin(
+                                        t.kinematics.forward(q),point,1.0)
+                                values.append(float(value))
+                            return min(values) if values else None
+                        def local_margin(qbase,rotation,bed,contexts=None):
+                            return point_margin(qbase,rotation,bed,targets,contexts)
+                        def margin_search():
+                            # A feasible posture can be a very narrow sliver where
+                            # arm and tool-body clearance margins nearly touch.
+                            # Use the advisory signed margin only to choose seeds
+                            # and directions; every returned state still passes
+                            # local_clear and all unchanged downstream checks.
+                            if not hasattr(t.world,'endpoint_clearance_margin'):return None
+                            from scipy.optimize import minimize
+                            import time as _time
+                            target_contexts=None
+                            check_contexts=None
+                            if hasattr(t.world,'endpoint_margin_context'):
+                                try:
+                                    target_contexts=[t.world.endpoint_margin_context(target)
+                                                     for target in targets]
+                                    check_contexts=[t.world.endpoint_margin_context(alignment_point)]+target_contexts
+                                except (AttributeError,TypeError,ValueError):
+                                    target_contexts=None
+                                    check_contexts=None
+                            started=_time.monotonic()
+                            budget=min(2.,max(1.,float(t.settings.segment_time_limit)*.07))
+                            evaluations=0
+                            def combined_refine(seed_rotation):
+                                # Endpoint-clear orientations can still graze at
+                                # the alignment start point; refine the minimum
+                                # margin over start and every piece endpoint.
+                                base_qbase=t.q.copy()
+                                def objective(delta):
+                                    nonlocal evaluations
+                                    rotation=(Rotation.from_rotvec(delta).as_matrix()
+                                              @ seed_rotation)
+                                    qstate=local_wrist(base_qbase,rotation)
+                                    if qstate is None:return 1e6
+                                    value=point_margin(qstate,rotation,current_bed_frame,
+                                                       check_points,check_contexts)
+                                    evaluations+=1
+                                    return 1e6 if value is None else -float(value)
+                                result=minimize(objective,np.zeros(3),method='Nelder-Mead',
+                                                options={'maxiter':350,'xatol':1e-5,'fatol':1e-6})
+                                rotation=(Rotation.from_rotvec(result.x).as_matrix()
+                                          @ seed_rotation)
+                                qstate=local_wrist(base_qbase,rotation)
+                                if qstate is None:return None,rotation,float(-result.fun)
+                                states=local_clear(qstate,rotation,current_bed_frame)
+                                return states,rotation,float(-result.fun)
+                            seed_tilts=sorted({max(.05,min(tilt_limit,x))
+                                               for x in (tilt_limit/3.,2.*tilt_limit/3.)})
+                            for qbase,base_head,bed in ordered[:4]:
+                                t.audit.checkpoint()
+                                if _time.monotonic()-started>=budget:break
+                                e1=base_head[:,0];e2=base_head[:,1];u0=base_head[:,2]
+                                seeds=[(0.,0.,0.,base_head)]
+                                for tilt in seed_tilts:
+                                    for azimuth in azimuths:
+                                        axis=(np.cos(np.deg2rad(azimuth))*e1
+                                              +np.sin(np.deg2rad(azimuth))*e2)
+                                        u=Rotation.from_rotvec(axis*np.deg2rad(tilt)).apply(u0)
+                                        projected=e1-u*(e1@u)
+                                        if np.linalg.norm(projected)<1e-8:
+                                            projected=e2-u*(e2@u)
+                                        if np.linalg.norm(projected)<1e-8:continue
+                                        projected=unit(projected)
+                                        frame=np.column_stack((projected,np.cross(u,projected),u))
+                                        seeds.append((tilt,azimuth,0.,frame))
+                                ranked=[]
+                                for tilt,azimuth,roll,rotation in seeds:
+                                    t.audit.checkpoint()
+                                    qstate=local_wrist(qbase,rotation)
+                                    if qstate is None:continue
+                                    margin=local_margin(qstate,rotation,bed,target_contexts)
+                                    evaluations+=1
+                                    if margin is None:continue
+                                    if margin>0.:
+                                        states=local_clear(qstate,rotation,bed)
+                                        if states is not None:
+                                            t.audit.emit('whole_posture_tilt',
+                                                'Found a clear bounded clearance-margin posture for the whole edge',
+                                                level='DEBUG',data={'method':'bounded_clearance_margin_refinement',
+                                                'tilt_degrees':float(tilt),'azimuth_degrees':float(azimuth),
+                                                'roll_degrees':float(roll),'evaluations':int(evaluations),
+                                                'margin':float(margin),'pieces':int(count)})
+                                            return states
+                                        refined,_,refined_margin=combined_refine(rotation)
+                                        if refined is not None:
+                                            t.audit.emit('whole_posture_tilt',
+                                                'Found a clear bounded start/end clearance-margin posture for the whole edge',
+                                                level='DEBUG',data={'method':'bounded_clearance_margin_start_end_refinement',
+                                                'tilt_degrees':float(tilt),'azimuth_degrees':float(azimuth),
+                                                'roll_degrees':float(roll),'evaluations':int(evaluations),
+                                                'margin':float(refined_margin),'pieces':int(count)})
+                                            return refined
+                                    ranked.append((margin,tilt,azimuth,roll,rotation))
+                                ranked.sort(key=lambda item:-item[0])
+                                for margin,tilt,azimuth,roll,seed_rotation in ranked[:2]:
+                                    if _time.monotonic()-started>=budget:break
+                                    t.audit.checkpoint()
+                                    def objective(delta):
+                                        nonlocal evaluations
+                                        rotation=(Rotation.from_rotvec(delta).as_matrix()
+                                                  @ seed_rotation)
+                                        qstate=local_wrist(qbase,rotation)
+                                        if qstate is None:return 1e6
+                                        value=local_margin(qstate,rotation,bed,target_contexts)
+                                        evaluations+=1
+                                        return 1e6 if value is None else -float(value)
+                                    result=minimize(objective,np.zeros(3),method='Nelder-Mead',
+                                                    options={'maxiter':90,'xatol':2e-4,'fatol':1e-5})
+                                    rotation=(Rotation.from_rotvec(result.x).as_matrix()
+                                              @ seed_rotation)
+                                    qstate=local_wrist(qbase,rotation)
+                                    if qstate is None:continue
+                                    states=local_clear(qstate,rotation,bed)
+                                    if states is not None:
+                                        t.audit.emit('whole_posture_tilt',
+                                            'Found a clear bounded clearance-margin posture for the whole edge',
+                                            level='DEBUG',data={'method':'bounded_clearance_margin_refinement',
+                                            'seed_tilt_degrees':float(tilt),'seed_azimuth_degrees':float(azimuth),
+                                            'seed_roll_degrees':float(roll),'evaluations':int(evaluations),
+                                            'margin':float(-result.fun),'pieces':int(count)})
+                                        return states
+                                    if -result.fun>0.:
+                                        refined,_,refined_margin=combined_refine(rotation)
+                                        if refined is not None:
+                                            t.audit.emit('whole_posture_tilt',
+                                                'Found a clear bounded start/end clearance-margin posture for the whole edge',
+                                                level='DEBUG',data={'method':'bounded_clearance_margin_start_end_refinement',
+                                                'seed_tilt_degrees':float(tilt),'seed_azimuth_degrees':float(azimuth),
+                                                'seed_roll_degrees':float(roll),'evaluations':int(evaluations),
+                                                'margin':float(refined_margin),'pieces':int(count)})
+                                            return refined
+                            # The local seeds can all sit in the wrong clearance
+                            # basin when the nearest clear orientation is far
+                            # from every ranked candidate. Sample a bounded
+                            # deterministic Fibonacci tool-up grid with roll
+                            # offsets, then refine only the best advisory margin
+                            # seeds; exact local_clear still decides acceptance.
+                            global_started=_time.monotonic()
+                            global_budget=min(9.,max(3.5,float(t.settings.segment_time_limit)*.30))
+                            def global_left():
+                                return global_budget-(_time.monotonic()-global_started)
+                            base_qbase=t.q.copy()
+                            golden_angle=np.pi*(3.-np.sqrt(5.))
+                            rolls=[k*45. for k in range(8)]
+                            sampled=[]
+                            n_up=120
+                            for up_index in range(n_up):
+                                if global_left()<=0:break
+                                t.audit.checkpoint()
+                                z=1.-2.*(up_index+.5)/n_up
+                                radius=max(0.,1.-z*z)**.5
+                                phi=up_index*golden_angle
+                                up=np.array([radius*np.cos(phi),radius*np.sin(phi),z])
+                                reference=(np.array([1.,0.,0.]) if abs(up[0])<.9
+                                           else np.array([0.,1.,0.]))
+                                e1=unit(reference-up*(reference@up))
+                                base_frame=np.column_stack((e1,np.cross(up,e1),up))
+                                for roll in rolls:
+                                    if global_left()<=0:break
+                                    rotation=(Rotation.from_rotvec(up*np.deg2rad(roll)).as_matrix()
+                                              @ base_frame)
+                                    qstate=local_wrist(base_qbase,rotation)
+                                    if qstate is None:continue
+                                    margin=local_margin(qstate,rotation,current_bed_frame,target_contexts)
+                                    evaluations+=1
+                                    if margin is None:continue
+                                    if margin>0.:
+                                        states=local_clear(qstate,rotation,current_bed_frame)
+                                        if states is not None:
+                                            t.audit.emit('whole_posture_tilt',
+                                                'Found a clear bounded global clearance-margin posture for the whole edge',
+                                                level='DEBUG',data={'method':'bounded_clearance_margin_global_refinement',
+                                                'up_index':int(up_index),'roll_degrees':float(roll),
+                                                'evaluations':int(evaluations),'margin':float(margin),
+                                                'pieces':int(count)})
+                                            return states
+                                        refined,_,refined_margin=combined_refine(rotation)
+                                        if refined is not None:
+                                            t.audit.emit('whole_posture_tilt',
+                                                'Found a clear bounded global start/end clearance-margin posture for the whole edge',
+                                                level='DEBUG',data={'method':'bounded_clearance_margin_global_start_end_refinement',
+                                                'up_index':int(up_index),'roll_degrees':float(roll),
+                                                'evaluations':int(evaluations),'margin':float(refined_margin),
+                                                'pieces':int(count)})
+                                            return refined
+                                    sampled.append((margin,up_index,roll,rotation))
+                            sampled.sort(key=lambda item:-item[0])
+                            combined_reserve=min(2.5,global_budget*.30)
+                            combined_attempted=set()
+                            for margin,up_index,roll,seed_rotation in sampled[:5]:
+                                if global_left()<=combined_reserve+0.08:break
+                                t.audit.checkpoint()
+                                def objective(delta):
+                                    nonlocal evaluations
+                                    rotation=(Rotation.from_rotvec(delta).as_matrix()
+                                              @ seed_rotation)
+                                    qstate=local_wrist(base_qbase,rotation)
+                                    if qstate is None:return 1e6
+                                    value=local_margin(qstate,rotation,current_bed_frame,target_contexts)
+                                    evaluations+=1
+                                    return 1e6 if value is None else -float(value)
+                                result=minimize(objective,np.zeros(3),method='Nelder-Mead',
+                                                options={'maxiter':100,'xatol':2e-4,'fatol':1e-5})
+                                rotation=(Rotation.from_rotvec(result.x).as_matrix()
+                                          @ seed_rotation)
+                                qstate=local_wrist(base_qbase,rotation)
+                                if qstate is None:continue
+                                states=local_clear(qstate,rotation,current_bed_frame)
+                                if states is not None:
+                                    t.audit.emit('whole_posture_tilt',
+                                        'Found a clear bounded global clearance-margin posture for the whole edge',
+                                        level='DEBUG',data={'method':'bounded_clearance_margin_global_refinement',
+                                        'seed_up_index':int(up_index),'seed_roll_degrees':float(roll),
+                                        'evaluations':int(evaluations),'margin':float(-result.fun),
+                                        'pieces':int(count)})
+                                    return states
+                                if -result.fun>0.:
+                                    combined_attempted.add((up_index,roll))
+                                    refined,_,refined_margin=combined_refine(rotation)
+                                    if refined is not None:
+                                        t.audit.emit('whole_posture_tilt',
+                                            'Found a clear bounded global start/end clearance-margin posture for the whole edge',
+                                            level='DEBUG',data={'method':'bounded_clearance_margin_global_start_end_refinement',
+                                            'seed_up_index':int(up_index),'seed_roll_degrees':float(roll),
+                                            'evaluations':int(evaluations),'margin':float(refined_margin),
+                                            'pieces':int(count)})
+                                        return refined
+                            # A forced whole-edge posture needs both the alignment
+                            # start point and every piece endpoint to clear. If
+                            # endpoint-margin seeds did not produce a positive
+                            # endpoint, directly refine the combined start/end
+                            # margin from the best bounded global seeds within
+                            # the remaining budget; exact local_clear still checks.
+                            for margin,up_index,roll,seed_rotation in sampled[:6]:
+                                if global_left()<=0.08:break
+                                if (up_index,roll) in combined_attempted:continue
+                                t.audit.checkpoint()
+                                refined,_,refined_margin=combined_refine(seed_rotation)
+                                if refined is not None:
+                                    t.audit.emit('whole_posture_tilt',
+                                        'Found a clear bounded global combined start/end clearance-margin posture for the whole edge',
+                                        level='DEBUG',data={'method':'bounded_clearance_margin_global_start_end_refinement',
+                                        'seed_up_index':int(up_index),'seed_roll_degrees':float(roll),
+                                        'evaluations':int(evaluations),'margin':float(refined_margin),
+                                        'pieces':int(count)})
+                                    return refined
+                            return None
+                        def local_search():
+                            trials=0
+                            for qbase,base_head,bed in ordered:
+                                e1=base_head[:,0];e2=base_head[:,1];u0=base_head[:,2]
+                                for tilt in tilt_radii:
+                                    for azimuth in azimuths:
+                                        if trials>=1024:return None
+                                        axis=(np.cos(np.deg2rad(azimuth))*e1
+                                              +np.sin(np.deg2rad(azimuth))*e2)
+                                        u=Rotation.from_rotvec(axis*np.deg2rad(tilt)).apply(u0)
+                                        projected=e1-u*(e1@u)
+                                        if np.linalg.norm(projected)<1e-8:
+                                            projected=e2-u*(e2@u)
+                                        if np.linalg.norm(projected)<1e-8:continue
+                                        projected=unit(projected)
+                                        base_frame=np.column_stack((projected,np.cross(u,projected),u))
+                                        for roll in roll_offsets:
+                                            if trials>=1024:return None
+                                            trials+=1
+                                            t.audit.checkpoint()
+                                            rotation=(Rotation.from_rotvec(u*np.deg2rad(roll)).as_matrix()
+                                                      @ base_frame)
+                                            orientation=local_wrist(qbase,rotation)
+                                            if orientation is None:continue
+                                            states=local_clear(orientation,rotation,bed)
+                                            if states is not None:
+                                                t.audit.emit('whole_posture_tilt',
+                                                    'Found a clear bounded tool-axis tilt and roll posture for the whole edge',
+                                                    level='DEBUG',data={'tilt_degrees':float(tilt),
+                                                    'azimuth_degrees':float(azimuth),'roll_degrees':float(roll),
+                                                    'trials':int(trials),'pieces':int(count)})
+                                                return states
+                            return None
+                        states=margin_search()
+                        if states is None:states=local_search()
+                        if states is not None:
+                            t._whole_posture_q=states[0].copy()
+                    if t._whole_posture_q is not None:
+                        from .kinematics import Candidate
+                        from .math3d import angle
+                        from .quality import pose_quality
+                        pose=t.kinematics.forward(t._whole_posture_q)
+                        bed=pose.frames[t.machine.bed]
+                        error=angle(pose.up,bed[:3,:3]@normals[0])
+                        nominal=transform_points(bed,targets[0])
+                        cand=Candidate(pose,pose_quality(t.kinematics,pose,nominal,t.q),
+                                       0.,error,0.,False,True,
+                                       error>t.settings.orientation_tolerance)
+                        try:
+                            t._align_clearance_pose(cand,start,start_normal,180.,
+                                                    targets[0],normals[0])
+                        except PlanningError as exc:
+                            if exc.code=='SEGMENT_TIME_LIMIT':raise
                 execute(t,start,end,start_normal,end_normal,tangent,rotary,extrusion,
                         heights,volume_scales,nominal_thickness,_before_piece=before_piece)
-                if len(t.support.beads)<=trial.b or not np.allclose(t.current_point,end,atol=1e-8,rtol=0):
+                final_limit=(p.settings.position_tolerance if policy=='whole_posture' else 1e-8)
+                if (len(t.support.beads)<=trial.b
+                        or float(np.linalg.norm(t.current_point-end))>final_limit+1e-9):
                     raise PlanningError('RECOVERY_SEAM_UNPROVED','Incomplete speculative deposition')
                 for old,new in seams:
                     if new>=len(t.support.beads) or not seam_overlap(t.support.beads[old],t.support.beads[new]):
@@ -510,6 +984,223 @@ def try_upright_segment(p,point,normal,tangent,rotary,extrusion,depth):
     return False
 
 
+class _FreshMaterial:
+    """Minimal material container for the exact freshly deposited beads."""
+    __slots__ = ('centers', 'axes', 'halves', 'index')
+
+    def __init__(self, centers, axes, halves):
+        self.centers, self.axes, self.halves = centers, axes, halves
+        self.index = self
+
+    def intersection(self, bounds):
+        return range(len(self.halves))
+
+    def geometry_arrays(self, ids):
+        return self.centers[ids], self.axes[ids], self.halves[ids]
+
+
+@timed('deposition.post_collision')
+def post_deposition_pose_collision(p,q,point,trace,normals,height,width,affine):
+    """Check the endpoint pose against only the bead just deposited.
+
+    The incoming sweep already certified structural pairs and all earlier
+    occupancy at this pose.  Only freshly created capsules can introduce a
+    new collision, so the exact ordinary separating-plane predicate is
+    applied directly to those beads for nearby machine components.  The
+    broad phase uses the same component box and clearance as bead_separated.
+    """
+    from .audit import PlanningError
+    from .collision import (CollisionResult, _shape_collisions, _within_bounds,
+                            cone_contact_cut)
+    from .material_collision import bead_separated
+    from .math3d import transform_points, unit
+    points = np.asarray(trace)
+    normals = np.asarray(normals)
+    edges = np.diff(points, axis=0)
+    lengths = np.linalg.norm(edges, axis=1)
+    valid = lengths > PATH_POSITION_EPSILON
+    all_valid = bool(valid.all())
+    if (affine and not all_valid and len(points) > 1
+            and np.any(edges[~valid] != 0.)
+            and np.array_equal(normals, np.broadcast_to(normals[0], normals.shape))
+            and np.linalg.norm(points[-1]-points[0]) > PATH_POSITION_EPSILON):
+        points = points[[0, -1]]
+        normals = normals[[0, -1]]
+        edges = np.diff(points, axis=0)
+        lengths = np.linalg.norm(edges, axis=1)
+        all_valid = True
+    if affine:
+        affine = bool(all_valid and np.array_equal(
+            normals, np.broadcast_to(normals[0], normals.shape)))
+    centers, axes_list, halves = [], [], []
+
+    def add(start, end, normal):
+        direction = np.asarray(end) - start
+        length = np.linalg.norm(direction)
+        if length < 1e-8:
+            return
+        tangent = direction/length
+        up = np.asarray(normal) - tangent*np.dot(normal, tangent)
+        if np.linalg.norm(up) < 1e-8 or not np.isfinite(up).all():
+            raise PlanningError('SUPPORT_BUILD_NORMAL',
+                                'A deposition move has no resolved transverse bead direction.')
+        up = unit(up)
+        sideways = np.cross(up, tangent)
+        axes = np.empty((3, 3))
+        axes[:, 0], axes[:, 1], axes[:, 2] = tangent, sideways, up
+        half = np.array([length/2, np.asarray(width).item()/2, height/2])
+        centers.append((np.asarray(start)+end)/2-up*height/2)
+        axes_list.append(axes)
+        halves.append(half)
+
+    if affine:
+        add(points[0], points[-1], normals[0])
+    else:
+        starts, ends = ((points[:-1], points[1:]) if all_valid
+                        else (points[:-1][valid], points[1:][valid]))
+        selected_normals = normals[1:] if all_valid else normals[1:][valid]
+        for start, end, normal in zip(starts, ends, selected_normals):
+            add(start, end, normal)
+    if not centers:
+        return CollisionResult(True)
+    material = _FreshMaterial(np.asarray(centers), np.asarray(axes_list), np.asarray(halves))
+    # Build the exact same conservative sphere occupancy as the collision
+    # world would add for this trace, then run the ordinary sphere predicate
+    # and the same tool-contact exemption before the real-bead fallback.
+    selected_edges = edges if all_valid else edges[valid]
+    selected_lengths = lengths if all_valid else lengths[valid]
+    spacing = min(p.settings.line_width, p.settings.layer_height)
+    if not len(selected_lengths):
+        sphere_centers = np.empty((0, 3)); sphere_radii = np.empty(0)
+    else:
+        counts = (None if selected_lengths.max() <= spacing
+                  else np.maximum(1, np.ceil(selected_lengths/spacing).astype(int)))
+        selected_starts = points[:-1] if all_valid else points[:-1][valid]
+        if counts is None or counts.max() == 1:
+            sphere_centers = selected_starts + selected_edges*.5
+            ds = selected_lengths
+            sites = slice(None)
+        else:
+            sites = np.repeat(np.arange(len(counts)), counts)
+            bases = np.repeat(np.r_[0, np.cumsum(counts[:-1])], counts)
+            fractions = (np.arange(len(sites))-bases+.5)/counts[sites]
+            sphere_centers = selected_starts[sites] + selected_edges[sites]*fractions[:, None]
+            ds = selected_lengths/counts
+        sphere_radii = np.sqrt((max(p.settings.line_width, width)/2)**2
+                               + (max(p.settings.layer_height, height)/2)**2
+                               + (ds/2)**2)[sites]
+    pose = p.kinematics.forward(q)
+    frames = pose.frames
+    inverse_bed = np.linalg.inv(frames[p.machine.bed])
+    for component in p.world.components:
+        if component.name == p.machine.bed:
+            continue
+        part_frame = inverse_bed@frames[component.name]
+        bounds = p.world.bounds[component.name]
+        strict_cone = (getattr(p.settings, 'strict_cone_tip_clearance', False)
+                       and component.name == p.machine.tool
+                       and component.geometry.kind == 'cone')
+        if strict_cone and p.world.has_material_geometry():
+            local_contact = transform_points(np.linalg.inv(part_frame), point)
+            cut = cone_contact_cut(p.machine, component.geometry, local_contact)
+            if (not bead_separated(p.world, component, pose, material,
+                                   matrix=part_frame, tip_cut=cut)
+                    or (cut and not bead_separated(p.world, component, pose, material,
+                                                   matrix=part_frame, allow_touch=True))):
+                return CollisionResult(
+                    False, 'Continuous cone body clearance or outlet nonpenetration is not certified',
+                    (component.name, 'printed_material'))
+            continue
+        if not len(sphere_centers):
+            continue
+        local = transform_points(np.linalg.inv(part_frame), sphere_centers)
+        near_radii = sphere_radii + p.machine.clearance
+        eligible = _within_bounds(local, bounds, near_radii)
+        if not eligible.any():
+            continue
+        local = local[eligible]
+        close_centers = sphere_centers[eligible]
+        close_radii = sphere_radii[eligible]
+        collided = _shape_collisions(local, component.geometry, bounds,
+                                     close_radii + p.machine.clearance)
+        if point is not None and component.name == p.machine.tool and not strict_cone:
+            near_contact = (np.linalg.norm(close_centers-point, axis=1)
+                            <= p.machine.contact_allowance+close_radii)
+            axial = (local-np.asarray(p.machine.tcp))@unit(p.machine.tool_up)
+            collided &= ~(near_contact & (axial < p.machine.contact_allowance))
+        if not collided.any():
+            continue
+        if p.world.has_material_geometry():
+            cut = 0.
+            if (component.name == p.machine.tool and component.geometry.kind == 'cone'
+                    and point is not None and not strict_cone):
+                local_contact = transform_points(np.linalg.inv(part_frame), point)
+                cut = cone_contact_cut(p.machine, component.geometry, local_contact)
+            if cut:
+                exemption = (
+                    point, p.machine.contact_allowance,
+                    transform_points(part_frame, np.asarray(p.machine.tcp)),
+                    part_frame[:3, :3] @ unit(p.machine.tool_up))
+                certified = (
+                    bead_separated(p.world, component, pose, material,
+                                   matrix=part_frame, tip_cut=cut)
+                    and bead_separated(p.world, component, pose, material,
+                                       matrix=part_frame, allow_touch=True,
+                                       contact_exemption=exemption))
+            else:
+                certified = bead_separated(p.world, component, pose, material,
+                                           matrix=part_frame)
+            if certified:
+                continue
+        return CollisionResult(False, 'Tool or machine intersects freshly deposited material',
+                               (component.name, 'printed_material'))
+    return CollisionResult(True)
+
+
+def fresh_bead_records(trace,normals,height,width,affine):
+    """Build the exact ordered capsule records deposited by a trace."""
+    points,normals=np.asarray(trace),np.asarray(normals)
+    edges=np.diff(points,axis=0);lengths=np.linalg.norm(edges,axis=1)
+    valid=lengths>PATH_POSITION_EPSILON;all_valid=bool(valid.all())
+    if (affine and not all_valid and len(points)>1
+            and np.any(edges[~valid]!=0.)
+            and np.array_equal(normals,np.broadcast_to(normals[0],normals.shape))
+            and np.linalg.norm(points[-1]-points[0])>PATH_POSITION_EPSILON):
+        points=points[[0,-1]];normals=normals[[0,-1]]
+        edges=np.diff(points,axis=0);lengths=np.linalg.norm(edges,axis=1)
+        all_valid=True
+    if affine:
+        affine=bool(all_valid and np.array_equal(
+            normals,np.broadcast_to(normals[0],normals.shape)))
+    records=[]
+    def add(start,end,normal):
+        direction=np.asarray(end)-start;length=np.linalg.norm(direction)
+        if length<1e-8:return
+        tangent=direction/length
+        up=np.asarray(normal)-tangent*np.dot(normal,tangent)
+        if np.linalg.norm(up)<1e-8 or not np.isfinite(up).all():
+            raise PlanningError('SUPPORT_BUILD_NORMAL',
+                                'A deposition move has no resolved transverse bead direction.')
+        up=unit(up)
+        if tangent.shape==(3,) and tangent.dtype==np.float64:
+            x,y,z=up;a,b,c=tangent
+            sideways=np.array((y*c-z*b,z*a-x*c,x*b-y*a))
+        else:
+            sideways=np.cross(up,tangent)
+        axes=np.empty((3,3));axes[:,0]=tangent;axes[:,1]=sideways;axes[:,2]=up
+        half=np.array([length/2,np.asarray(width).item()/2,height/2])
+        records.append((((np.asarray(start)+end)/2-up*height/2),axes,half))
+    if affine:
+        add(points[0],points[-1],normals[0])
+    else:
+        starts,ends=((points[:-1],points[1:]) if all_valid
+                     else (points[:-1][valid],points[1:][valid]))
+        selected_normals=normals[1:] if all_valid else normals[1:][valid]
+        for start,end,normal in zip(starts,ends,selected_normals):add(start,end,normal)
+    return records
+
+
+@timed('deposition.prospective_gate')
 def prospective_bead_rejection(p,q,point,trace,normals,height,width,affine):
     """Check the exact post-command material union without mutating the owner.
 
@@ -518,17 +1209,19 @@ def prospective_bead_rejection(p,q,point,trace,normals,height,width,affine):
     width and adjusted height) at the endpoint, with the ordinary contact and
     collision predicates. No future bead is admitted as support.
     """
-    trial=EdgeTrial(p);t=trial.planner
-    t.world.record_deposits=False
-    t._deposit_trace(trace,normals,height,width,affine)
-    if not t.world.check_pose(t.kinematics.forward(q),point).clear:
+    collision=post_deposition_pose_collision(p,q,point,trace,normals,height,width,affine)
+    if not collision.clear:
         return 'POST_DEPOSITION_COLLISION'
-    # Use the same exact private geometry to reject a trapping candidate
-    # while alternative postures for this source edge remain available.
-    from .future_access import preserves_future_access, preserves_local_access
-    if not preserves_local_access(p,trial):
+    # Use the same exact fresh capsule geometry to reject a trapping candidate
+    # while alternative postures for this source edge remain available. The
+    # old endpoint certificate already covers the unchanged prefix material.
+    from .future_access import preserves_beads
+    fresh=fresh_bead_records(trace,normals,height,width,affine)
+    if not preserves_beads(p,fresh,getattr(p,'_local_future_access_targets',()),
+                           'local_future_access_declined'):
         return 'LOCAL_FUTURE_ACCESS_BLOCKED'
-    if not preserves_future_access(p,trial):
+    if not preserves_beads(p,fresh,getattr(p,'_future_access_targets',()),
+                           'future_access_declined'):
         return 'FUTURE_ACCESS_BLOCKED'
     return None
 

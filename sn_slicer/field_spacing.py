@@ -47,11 +47,18 @@ class LayerDomain:
 
 class LayerSpacing:
     def __init__(self, original, warped, cells, jacobians, support_plane=None, support_adjustment=0., gap_allowance=0.,
-                 *, domain=None, build_gradient=None):
+                 *, domain=None, build_gradient=None, overhang_gap=None, shear_chart=None):
         self.support_plane=support_plane
         self.support_adjustment=support_adjustment
         self.minimum_build=float(warped[:,2].min())
         self.gap_allowance=gap_allowance
+        # Optional exact analytic chart parameters for an accepted affine
+        # height shear.  None keeps the original piecewise-affine spacing.
+        self.shear_chart=shear_chart
+        # Optional upper bound for an air gap that a bead can span along its
+        # normal when the previous-layer plane is reached beyond an overhang.
+        # None keeps the original chord-tolerance-only gap rule.
+        self.overhang_gap=overhang_gap
         if domain is None:
             domain = LayerDomain(original, cells)
         self.base, self.inverse, self.index = domain.base, domain.inverse, domain.index
@@ -102,6 +109,110 @@ class LayerSpacing:
             reachable=max(reachable,float(hi[i]))
         return t, valid, reachable, weights, denom, lo, hi, intervals
 
+    def _shear_reach(self, point, normal, lower, upper, length):
+        """Connected original-solid intervals along point - t * normal."""
+        candidates = np.fromiter(self.index.intersection(tuple(lower)+tuple(upper)), dtype=int)
+        if not len(candidates):
+            return [], 0., np.empty((0, 2)), np.empty(0)
+        base = self.base[candidates]
+        inverse = self.inverse[candidates]
+        containing = np.einsum('nij,nj->ni', inverse, point-base)
+        weights = np.column_stack((1-containing.sum(axis=1), containing))
+        directions = np.einsum('nij,j->ni', inverse, normal)
+        directions = np.column_stack((-directions.sum(axis=1), directions))
+        parallel = np.abs(directions)<=1e-12
+        crossing = np.divide(weights+1e-9, directions, out=np.zeros_like(weights), where=~parallel)
+        lo = np.maximum(0, np.where(directions < -1e-12, crossing, -np.inf).max(axis=1))
+        hi = np.minimum(length, np.where(directions > 1e-12, crossing, np.inf).min(axis=1))
+        intervals = np.flatnonzero((lo<=hi) & ~np.any(parallel & (weights < -1e-9), axis=1))
+        intervals = intervals[np.argsort(lo[intervals])]
+        reachable = 0.
+        connected = []
+        for i in intervals:
+            if lo[i]>reachable+1e-7:
+                break
+            reachable = max(reachable, float(hi[i]))
+            connected.append(i)
+        return connected, reachable, np.column_stack((lo[intervals], hi[intervals])), intervals
+
+    def _shear_height(self, point, normal, source, thickness, target):
+        from .shear_chart import analytic_gradient, _warped_height_component
+        chart = self.shear_chart
+        gradient, determinant = analytic_gradient(point, chart)
+        denom = float(gradient @ normal)
+        if denom <= 1e-12 or not np.isfinite(denom):
+            raise PlanningError('FIELD_LAYER_HEIGHT', 'The mapped layer has no positive normal spacing', point=point)
+        local = float(thickness / denom)
+        p, q, c = chart['p'], chart['q'], chart['c']
+        start, end = chart['ramp_start_mm'], chart['ramp_end_mm']
+        span = end - start
+
+        def plane_height(t):
+            z = point[2] - t * normal[2]
+            h = p * (point[0] - t * normal[0]) + q * (point[1] - t * normal[1]) - c
+            value, _, _ = _warped_height_component(z, h, start, span)
+            return value - target
+
+        first = plane_height(0.)
+        root = None
+        if first > 0.:
+            low = 0.
+            high = local if local > 0. else float(thickness)
+            value = plane_height(high)
+            limit = max(self.diameter, high)
+            while value > 0. and high < limit:
+                low = high
+                high = min(limit, high * 2.)
+                value = plane_height(high)
+            if value <= 0.:
+                for _ in range(50):
+                    middle = .5 * (low + high)
+                    if plane_height(middle) > 0.:
+                        low = middle
+                    else:
+                        high = middle
+                root = .5 * (low + high)
+        prefix = max(4*thickness, 2*self.gap_allowance, .001)
+        length = self.diameter
+        end_point = point - length * normal
+        lower = np.minimum(point, end_point) - 1e-7
+        upper = np.maximum(point, end_point) + 1e-7
+        result = None
+        intervals_all = None
+        if root is not None and root <= prefix:
+            short_end = point - prefix * normal
+            short_lower = np.maximum(lower, np.minimum(point, short_end) - self.prefix_padding)
+            short_upper = np.minimum(upper, np.maximum(point, short_end) + self.prefix_padding)
+            connected, reachable, _, _ = self._shear_reach(point, normal, short_lower, short_upper, prefix)
+            if root <= reachable + 1e-7:
+                result = root
+        if result is None:
+            connected, reachable, intervals, ids = self._shear_reach(point, normal, lower, upper, length)
+            intervals_all = intervals
+            if root is not None and root <= reachable + 1e-7:
+                result = root
+        if result is None:
+            allowed_gap = max(self.gap_allowance, 0. if self.overhang_gap is None else float(self.overhang_gap))
+            if root is not None and allowed_gap > 0:
+                # Out-of-solid length from the start up to the candidate hit.
+                spans = intervals_all if intervals_all is not None else np.empty((0, 2))
+                missing = 0.; cursor = 0.
+                for a, b in spans:
+                    if a >= root:
+                        break
+                    missing += max(0., min(float(a), root) - cursor)
+                    cursor = max(cursor, min(float(b), root))
+                missing += max(0., root - cursor)
+                if abs(root - local) <= allowed_gap and missing <= allowed_gap:
+                    result = root
+            if result is None:
+                result = local
+        if self.support_plane is not None and target <= self.minimum_build + 1e-7 and normal[2] > 1e-8:
+            bed_height = (point[2] - self.support_plane) / normal[2]
+            if bed_height > 0 and abs(bed_height - result) <= self.support_adjustment:
+                result = float(bed_height)
+        return float(result)
+
     def height(self, point, normal, source, thickness):
         target = float(source[2]-thickness)
         # Rounding source.z - thickness can give the same target for
@@ -110,6 +221,13 @@ class LayerSpacing:
         if key in self.cache:
             self.cache.move_to_end(key)
             return self.cache[key]
+        if self.shear_chart is not None:
+            result = self._shear_height(np.asarray(point, dtype=float),
+                                        np.asarray(normal, dtype=float), source, thickness, target)
+            self.cache[key] = result
+            if len(self.cache)>4096:
+                self.cache.popitem(last=False)
+            return result
         end = point-self.diameter*normal
         lower = np.minimum(point, end)-1e-7
         upper = np.maximum(point, end)+1e-7
@@ -140,11 +258,14 @@ class LayerSpacing:
             if not positive.any():
                 raise PlanningError('FIELD_LAYER_HEIGHT', 'The mapped layer has no positive normal spacing', point=point)
             result = float(thickness/denom[np.flatnonzero(positive)[0]])
-            if self.gap_allowance>0:
+            allowed_gap=max(self.gap_allowance,0. if self.overhang_gap is None else float(self.overhang_gap))
+            if allowed_gap>0:
                 # A bead can span a small overhang beyond the target boundary.
                 # Keep an exact preceding-layer intersection only when both its
                 # total out-of-solid ray length and deviation from the local
-                # spacing proposal fit the configured geometric error bound.
+                # spacing proposal fit the configured bound. The chord bound is
+                # the default; a containing field may pass a layer-height bound
+                # so a bead can reach the preceding layer across an overhang.
                 # Real earlier-material contact is still required by Planner.
                 gaps=[];reach=0.
                 for i in intervals:
@@ -156,9 +277,9 @@ class LayerSpacing:
                 if reach < self.diameter:
                     gaps.append((reach,self.diameter))
                 for hit in np.sort(t[unrestricted]):
-                    if abs(hit-result)>self.gap_allowance:continue
+                    if abs(hit-result)>allowed_gap:continue
                     missing=sum(max(0.,min(float(hit),b)-a) for a,b in gaps if hit>a)
-                    if missing<=self.gap_allowance:
+                    if missing<=allowed_gap:
                         result=float(hit);break
         if self.support_plane is not None and target<=self.minimum_build+1e-7 and normal[2]>1e-8:
             # The bed exists outside the object's footprint too. A ray leaving

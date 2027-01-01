@@ -54,6 +54,34 @@ def test_flat_bead_separation_removes_only_proxy_hit_and_keeps_real_collision(tm
     finally:audit.close()
 
 
+def test_tail_forecast_world_does_not_use_old_bead_proxies(tmp_path):
+    from sn_slicer.layer_schedule import fork_world, forecast_only_world
+    settings=Settings(record_state=False,record_replay=False,visual_enabled=False)
+    audit=Audit(settings,tmp_path)
+    try:
+        p=Planner(Document(trimesh.creation.box(),'bead','bead',np.zeros(3)),wrist_machine(),settings,audit)
+        a=np.array([-3.,0.,40.]);b=np.array([3.,0.,40.])
+        p.world.deposit_many([a],[b],height=.4,width=4.6)
+        p.support.add(a,b,[0.,0.,1.],.4,4.6)
+        q=p.kinematics.home.copy()
+        bed=p.kinematics.forward(q).frames['bed'][:3,:3]
+        q[:3]=bed@np.array([0.,0.,41.5]);pose=p.kinematics.forward(q)
+        p.world.register_material_geometry(p.support)
+        assert p.world.check_pose(pose).clear
+        # A fork with hypothetical tail spheres loses the registered count and
+        # its coarse old-material proxy rejects the pose; the live bead
+        # certificate remains valid and the forecast-only fork checks only
+        # the new material.
+        future=fork_world(p.world);future.deposit_many([[20.,0.,40.]],[[21.,0.,40.]])
+        assert not future.has_material_geometry()
+        assert not future.check_pose(pose).clear
+        forecast=forecast_only_world(p.world)
+        assert not forecast.centers and forecast.material_geometry is None
+        forecast.deposit_many([[20.,0.,40.]],[[21.,0.,40.]])
+        assert forecast.check_pose(pose).clear
+    finally:audit.close()
+
+
 def test_planner_keeps_geometry_registration_only_for_complete_deposits(tmp_path):
     settings=Settings(record_state=False,record_replay=False,visual_enabled=False)
     audit=Audit(settings,tmp_path)

@@ -64,8 +64,11 @@ def print_height_profile(p,start,end,start_normal,end_normal,tangent,rotary,extr
             if _before_piece is not None:
                 _before_piece(start if i==0 else (1-u[i])*start+u[i]*end,
                               end if i+1==count else (1-u[i+1])*start+u[i+1]*end,normal0,normal1,tangent,rotary)
+            piece_endpoint=getattr(p,'_height_piece_endpoint',None)
+            p._height_piece_endpoint=None
             with p.audit.scope(height_piece=i,height_pieces=count):
                 p.print_segment(end if i+1==count else (1-u[i+1])*start+u[i+1]*end,
-                                end_normal if i+1==count else normal1,tangent,rotary,float(amount))
+                                end_normal if i+1==count else normal1,tangent,rotary,float(amount),
+                                checked_endpoint=piece_endpoint)
     finally:
         p._source_calculation=old_calculation;p._height_profile=old_profile

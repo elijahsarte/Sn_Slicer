@@ -86,6 +86,31 @@ def test_non_timeout_errors_are_not_swallowed():
     assert not p._arrival_quick_route
 
 
+def test_deep_next_probes_best_golden_ranked_pending_endpoint_first():
+    audit = Audit()
+    p = SimpleNamespace(audit=audit, settings=Settings())
+    calls = []
+
+    def routes(q, *_):
+        calls.append((q[0], p._arrival_quick_route))
+        return None if p._arrival_quick_route else [q]
+
+    p._travel_routes = routes
+
+    def ranked(x, score):
+        return SimpleNamespace(pose=SimpleNamespace(q=np.array([x], dtype=float)),
+                               score=score, orientation_error=0.)
+
+    s = ArrivalSearch(p, np.zeros(3), np.ones(3))
+    worse = ranked(0., (0., 0., 0., 1., 6.))
+    better = ranked(1., (0., 0., 0., .5, 5.))
+    assert s.quick(worse, 'conventional') is None
+    assert s.quick(better, 'conventional') is None
+    candidate, route, mode = s.deep_next()
+    assert candidate is better and route and mode == 'conventional'
+    assert calls == [(0., True), (1., True), (1., False)]
+
+
 def test_exact_endpoint_is_not_retested_for_different_candidate_labels():
     p=SimpleNamespace(audit=Audit(),settings=Settings())
     calls=[]

@@ -135,6 +135,43 @@ def test_failed_buffer_union_recovers_with_continuous_clearance(tmp_path, monkey
             assert edge.distance(line) >= (width+settings.line_width)/2-1e-9
 
 
+def test_narrow_residual_strip_gets_one_minimum_width_bead_inside_target(tmp_path):
+    # Two 0.45 mm beads leave a 0.15 mm strip in the middle of an 8 x 1 mm
+    # target band.  The strip is too narrow for a clearance-bounded bead, but
+    # a minimum-width (0.225 mm) bead fits wholly inside the target.
+    settings=options(adaptive_gap_fill=True);audit=Audit(settings,tmp_path)
+    target=box(-4.,.8,4.,1.8)
+    previous=[PathSegment(np.array([[-4.,1.,.4],[4.,1.,.4]]),0,'wall',.4),
+              PathSegment(np.array([[-4.,1.6,.4],[4.,1.6,.4]]),0,'wall',.4)]
+    minimum=settings.line_width*settings.gap_min_width_ratio
+    try:paths=gap_paths(target,previous,settings,audit)
+    finally:audit.close()
+    assert paths
+    assert all(len(w)==len(p)-1 for p,w in paths)
+    assert any(np.all(np.abs(w-minimum)<1e-9) for _,w in paths)
+    for points,widths in paths:
+        assert np.all(widths>=minimum*(1-1e-8))
+        for a,b,width in zip(points[:-1],points[1:],widths):
+            footprint=LineString([a,b]).buffer(width/2,quad_segs=32)
+            assert footprint.difference(target).area<1e-10
+
+
+def test_narrow_target_narrower_than_minimum_bead_is_not_widened_outside(tmp_path):
+    settings=options(adaptive_gap_fill=True);audit=Audit(settings,tmp_path)
+    target=box(-4.,1.,4.,1.2)  # 0.20 mm wide, below the 0.225 mm minimum
+    try:paths=gap_paths(target,[],settings,audit)
+    finally:audit.close()
+    assert paths==[]
+
+
+def test_narrow_ring_sliver_over_raster_budget_is_skipped_not_fatal(tmp_path):
+    settings=options(adaptive_gap_fill=True);audit=Audit(settings,tmp_path)
+    target=box(0.,0.,40.,40.).difference(box(.1,.1,39.9,39.9))  # 0.1 mm ring, 40 mm box
+    try:paths=gap_paths(target,[],settings,audit)
+    finally:audit.close()
+    assert paths==[]
+
+
 def test_tiny_tolerance_is_rejected_before_raster_integer_overflow(tmp_path):
     settings=options(chord_tolerance=1e-15);audit=Audit(settings,tmp_path)
     try:

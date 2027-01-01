@@ -1,6 +1,6 @@
 import numpy as np
 import pytest
-from sn_slicer.field_normals import coherent_vertex_normals
+from sn_slicer.field_normals import cell_shape_quality, coherent_vertex_normals
 
 
 def domain():
@@ -35,3 +35,21 @@ def test_opposing_cell_normals_still_have_no_shared_forward_cone(weights):
     _,stats=coherent_vertex_normals(p,cells,normals,np.array(weights))
     assert 0 in stats['unresolved_vertices']
     assert stats['minimum_forward_normal_cosine']<=0
+
+
+def test_cell_shape_quality_separates_regular_and_sliver_tetrahedra():
+    vertices=np.array([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.],[0.,0.,1.],
+                       [1.,1e-4,0.]])
+    quality=cell_shape_quality(vertices,np.array([[0,1,2,3],[0,1,4,3]]))
+    assert quality[0]>.2
+    assert quality[1]<.005
+
+
+def test_quality_conditioning_stays_near_reliable_cells_without_inverting_sliver():
+    p,cells=domain();normals=np.array([[0.,0.,1.],[1.,0.,.01]])
+    normals/=np.linalg.norm(normals,axis=1)[:,None]
+    weights=np.array([1e9,1.]);quality=np.array([1.,.001])
+    averaged,stats=coherent_vertex_normals(p,cells,normals,weights,quality=quality)
+    np.testing.assert_allclose(averaged[0],[0.,0.,1.],atol=1e-6)
+    assert np.min(normals@averaged[0])>0
+    assert not stats['unresolved_vertices']

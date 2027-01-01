@@ -101,6 +101,7 @@ class ArrivalSearch:
         self._retrying = False
         self._last_timeout = False
         self._preferred_attempted = set()
+        self._deep_attempted = set()
 
     def prefer_ideal_before(self, alternative):
         """Check a queued golden-lower-bound endpoint before a worse arrival.
@@ -114,7 +115,7 @@ class ArrivalSearch:
                          key=lambda pair:candidate_quality(pair[0]))
         for candidate,mode in proposals[:2]:
             key=np.asarray(candidate.pose.q,dtype=float).tobytes()
-            if key in self._preferred_attempted:continue
+            if key in self._preferred_attempted or key in self._deep_attempted:continue
             self._preferred_attempted.add(key)
             seconds=min(8.,max(2.,float(self.planner.settings.arrival_time_limit)*.2))
             route=self._try(candidate,False,seconds)
@@ -145,28 +146,77 @@ class ArrivalSearch:
         finally:
             p._arrival_quick_route = previous
 
+    def _outcome(self, stage, candidate, mode, route, elapsed, extra=None):
+        data = {'clear': route is not None, 'seconds': round(float(elapsed), 4),
+                'pending': len(self.pending), 'mode': mode,
+                'score': getattr(candidate, 'score', None),
+                'orientation_error_deg': float(getattr(candidate, 'orientation_error', 0.)),
+                'timed_out': bool(self._last_timeout)}
+        if extra:
+            data.update(extra)
+        self.planner.audit.emit(stage, 'Checked an arrival endpoint and route family',
+                                level='DEBUG', data=data)
+
     def quick(self, candidate, mode):
+        import time
         key = np.asarray(candidate.pose.q, dtype=np.float64).tobytes()
         if key in self.seen:
             return None
         self.seen.add(key)
+        started = time.monotonic()
         route = self._try(candidate, True, 2.)
         if route is None:
             self.pending.append((candidate, mode))
+        self._outcome('arrival_quick_checked', candidate, mode, route,
+                      time.monotonic()-started, {'seen': len(self.seen)})
         return route
+
+    def _pop_pending(self):
+        """Choose the best golden-ranked pending endpoint, then FIFO aliases.
+
+        A later candidate family can contain a posture with a strictly better
+        golden quality than an earlier family. Deep route probes must not let
+        discovery order bypass that ranking. Incomplete candidate metadata
+        keeps the original FIFO order for compatibility with simple callers.
+        """
+        from .quality import ideal_geometry, candidate_quality
+        best_index = best_rank = None
+        for index, (candidate, mode) in enumerate(self.pending):
+            try:
+                score = tuple(float(value) for value in candidate_quality(candidate))
+                if len(score) < 3 or not all(np.isfinite(score)):
+                    continue
+                key = np.asarray(candidate.pose.q, dtype=np.float64).tobytes()
+                rank = (1 if key in self._deep_attempted else 0,
+                        0 if ideal_geometry(candidate) else 1, score)
+            except (AttributeError, TypeError, ValueError):
+                continue
+            if best_rank is None or rank < best_rank:
+                best_index, best_rank = index, rank
+        if best_index is None:
+            return self.pending.popleft()
+        item = self.pending[best_index]
+        del self.pending[best_index]
+        return item
 
     def deep_next(self, final=False):
         if not self.pending:
             return None
-        candidate, mode = self.pending.popleft()
+        import time
+        candidate, mode = self._pop_pending()
+        self._deep_attempted.add(np.asarray(candidate.pose.q,dtype=np.float64).tobytes())
         # When other candidates remain, never let one stochastic detour
         # exhaust the segment. The last candidate gets the ordinary search.
         seconds = (None if final and not self.pending else
                    max(2., float(self.planner.settings.arrival_time_limit) /
                        max(8., 2.*(len(self.pending)+1))))
+        started = time.monotonic()
         route = self._try(candidate, False, seconds)
         if self._last_timeout and not self._retrying:
             self.timed_out.append((candidate, mode))
+        self._outcome('arrival_deep_checked', candidate, mode, route,
+                      time.monotonic()-started,
+                      {'final': bool(final), 'allowance': seconds})
         return None if route is None else (candidate, route, mode)
 
     def retry_timed_out(self):

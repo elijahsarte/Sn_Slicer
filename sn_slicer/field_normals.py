@@ -56,8 +56,29 @@ def _forward_conflict(vertex, ids, adjacent, result):
                 weights=weights.tolist(), cosine_upper_bound=bound)
 
 
+def cell_shape_quality(vertices, cells):
+    """Scale-invariant tetrahedron shape quality in (0, ~0.3].
+
+    quality = |det(edge matrix)| / (longest edge * sum of the three face
+    parallelogram areas).  Regular tetrahedra are about 0.24; slivers with
+    near-duplicate vertices approach zero.  This is a geometric reliability
+    for normal conditioning only, not an acceptance threshold.
+    """
+    edges=np.transpose(vertices[cells[:,1:]]-vertices[cells[:,0,None]],(0,2,1))
+    determinant=np.abs(np.linalg.det(edges))
+    longest=np.linalg.norm(edges,axis=1).max(axis=1)
+    faces=(np.linalg.norm(np.cross(edges[:,:,0],edges[:,:,1]),axis=1)
+           +np.linalg.norm(np.cross(edges[:,:,0],edges[:,:,2]),axis=1)
+           +np.linalg.norm(np.cross(edges[:,:,1],edges[:,:,2]),axis=1))
+    denominator=longest*faces
+    quality=np.zeros(len(cells))
+    valid=denominator>1e-15
+    quality[valid]=determinant[valid]/denominator[valid]
+    return quality
+
+
 @timed('field.vertex_normals')
-def coherent_vertex_normals(vertices,cells,normals,weights):
+def coherent_vertex_normals(vertices,cells,normals,weights,quality=None):
     averaged=np.zeros_like(vertices)
     vertex_weights=np.zeros(len(vertices))
     for corner in range(4):
@@ -98,7 +119,7 @@ def coherent_vertex_normals(vertices,cells,normals,weights):
         if np.min(adjacent@value)<=1e-6:
             continue
         averaged[vertex]=value;repaired+=1
-    averaged,conditioned=condition_forward_normals(vertices,cells,normals,averaged,incidence)
+    averaged,conditioned=condition_forward_normals(vertices,cells,normals,averaged,incidence,quality)
     dots=np.einsum('ij,ikj->ik',normals,averaged[cells])
     unresolved=np.unique(cells[dots<=1e-6]).tolist()
     unresolved_set = set(unresolved)

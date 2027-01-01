@@ -117,7 +117,7 @@ def _layer_copy(paths, layer, z):
                       widths=None if path.widths is None else path.widths.copy())
 
 
-def _closing_row_order(paths, axis, substrate, width, audit):
+def _closing_row_order(paths, axis, substrate, width, audit, max_bridge_span=None):
     """Advance rows from either rim according to their available contact intervals."""
     rows = sorted((p for p in paths if p.role == 'solid'),
                   key=lambda p: p.points[0, axis])
@@ -135,13 +135,22 @@ def _closing_row_order(paths, axis, substrate, width, audit):
         low, high = extents[index]
         cursor = low
         uncovered = []
+        start_gap = 0.
         for a, b in sorted(contacts[index]+sides[index][side]):
             if b < cursor or a > high:
                 continue
-            uncovered.append(max(0., a-cursor))
+            gap = max(0., a-cursor)
+            if gap and cursor <= low + 1e-9:
+                start_gap = gap
+            uncovered.append(gap)
             cursor = max(cursor, b)
-        uncovered.append(max(0., high-cursor))
-        return round(max(uncovered), 9), round(sum(uncovered), 9)
+        end_gap = max(0., high-cursor)
+        uncovered.append(end_gap)
+        ends_covered = start_gap <= 1e-9 and end_gap <= 1e-9
+        largest = max(uncovered, default=0.)
+        printable = ends_covered and (max_bridge_span is None
+                                      or largest <= max_bridge_span + 1e-9)
+        return (0 if printable else 1), round(largest, 9), round(sum(uncovered), 9)
 
     queue, order = [], {}
     generation = [0]*len(rows)
@@ -153,7 +162,7 @@ def _closing_row_order(paths, axis, substrate, width, audit):
         update(i)
     while queue:
         audit.checkpoint()
-        _, _, i, version, side = heappop(queue)
+        _, _, _, i, version, side = heappop(queue)
         if generation[i] != version or id(rows[i]) in order:
             continue
         path = rows[i]
@@ -230,6 +239,35 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
             context_bounds=(skin_context.bounds[:, 2] if skin_context is not None else None))
         return shell, outer.difference(shell)
 
+    effective_shells = effective_outers = effective_cavities = None
+    if settings.hollow and not preformed_shell:
+        from .hollow import brace_hollow_shells
+        outer_layers, shell_layers = [], []
+        for index in range(count):
+            audit.checkpoint()
+            layer_z = min(low+(index+1)*h, terminal_cap)
+            layer_thickness = min(h, high-(low+index*h))
+            layer_sample = (low+index*h+layer_thickness/2
+                            if centered_sections else layer_z)
+            outer_layer = sample(float(layer_sample))
+            outer_layers.append(outer_layer)
+            if outer_layer.is_empty:
+                shell_layers.append(outer_layer)
+            else:
+                shell_layer, _ = shell_at(float(layer_sample))
+                shell_layers.append(shell_layer)
+        reach = (h*np.tan(np.deg2rad(settings.max_overhang))
+                 + min(.03, h*.05))
+        effective_shells, added_columns = brace_hollow_shells(
+            outer_layers, shell_layers, reach=reach)
+        effective_outers = outer_layers
+        effective_cavities = [outer.difference(shell) if not outer.is_empty else outer
+                              for outer, shell in zip(outer_layers, effective_shells)]
+        for column in added_columns:
+            audit.emit("hollow_support", "Added internal support column beneath isolated hollow-shell component",
+                       data={**column, "span_layers": [min(column["layers"]), max(column["layers"])],
+                             "reach_mm": reach})
+
     layer = -1
     while layer+1 < count:
         layer = max(layer+1, control.next_layer if control is not None else 0)
@@ -253,17 +291,28 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
                 thickness=h
                 z=low+(layer+1)*h
         representative_z = _section_height(float(sample_z), certificate)
-        geometry = sample(sample_z)
-        source_section_area = float(geometry.area)
+        if effective_shells is not None:
+            geometry = effective_shells[layer]
+            source_section_area = float(effective_outers[layer].area)
+        else:
+            geometry = sample(sample_z)
+            source_section_area = float(geometry.area)
         roof = GeometryCollection()
         cavity = GeometryCollection()
         if settings.hollow and not preformed_shell and not geometry.is_empty:
-            geometry, _ = shell_at(float(sample_z))
-            if layer:
-                prior_z = low+(layer-.5)*h if centered_sections else low+layer*h
-                prior_shell, cavity = shell_at(float(prior_z))
-                if not cavity.is_empty:
-                    roof = geometry.intersection(cavity)
+            if effective_shells is not None:
+                if layer:
+                    prior_shell = effective_shells[layer-1]
+                    cavity = effective_cavities[layer-1]
+                    if not cavity.is_empty:
+                        roof = geometry.intersection(cavity)
+            else:
+                geometry, _ = shell_at(float(sample_z))
+                if layer:
+                    prior_z = low+(layer-.5)*h if centered_sections else low+layer*h
+                    prior_shell, cavity = shell_at(float(prior_z))
+                    if not cavity.is_empty:
+                        roof = geometry.intersection(cavity)
         if geometry.is_empty:
             continue
         if homogeneous and settings.instruction_shortcut_version >= 3:
@@ -414,7 +463,8 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
                     # perimeter first, then the shallower exposed boundaries.
                     deferred_walls[id(path)] = line.distance(geometry.boundary)
             if deferred_walls:
-                closing_order = _closing_row_order(paths, front_axis, prior_shell.buffer(reach), width, audit)
+                closing_order = _closing_row_order(paths, front_axis, prior_shell.buffer(reach), width, audit,
+                                                   settings.max_bridge_span)
         for path in _ordered_paths(paths, previous, deferred_walls, closing_order, advancing, front_axis):
             if control is not None and control.next_layer > layer:
                 break

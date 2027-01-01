@@ -24,6 +24,26 @@ def intersection_volume(first, second):
     return abs(volume)
 
 
+def exact_boolean(meshes, operation):
+    """Evaluate a Boolean without simplifying coincident partition surfaces.
+
+    Simplification can move a shared cut face by enough to create sliver
+    solids and a nonzero volume error. Exact double-precision operands keep
+    the interface coordinates identical; zero-area artifacts are removed by
+    the caller's existing branch-volume filter.
+    """
+    solids = [manifold_solid(mesh) for mesh in meshes]
+    if any(solid.status() != Error.NoError for solid in solids):
+        raise ValueError(f"Invalid solid for {operation}")
+    result = solids[0]
+    for solid in solids[1:]:
+        result = result+solid if operation == "union" else result-solid if operation == "difference" else result ^ solid
+    if result.status() != Error.NoError:
+        raise ValueError(f"Solid {operation} failed: {result.status()}")
+    output = result.to_mesh64()
+    return trimesh.Trimesh(np.asarray(output.vert_properties)[:, :3], np.asarray(output.tri_verts), process=False)
+
+
 def boolean(meshes, operation):
     solids = []
     for mesh in meshes:

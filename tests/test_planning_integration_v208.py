@@ -14,6 +14,7 @@ from sn_slicer.future_access import (_contains_ball, future_targets, local_acces
 from sn_slicer.height_profile import height_profile_intervals
 from sn_slicer.instruction_shortcuts import PathCursor
 from sn_slicer.live_status import owner_status
+from sn_slicer.planner import _normal_search_directions
 from sn_slicer.snapshot import algorithm_trace_window, trace_instruction_at
 
 
@@ -68,6 +69,30 @@ def test_continuation_and_return_are_distinct():
     points = np.array([[0.,0.,0.],[1.,0.,0.],[1.1,0.,0.],[1.,.1,0.]])
     targets = local_short_targets(points,np.arange(1,4),0,Settings(),7)
     assert len(targets)==1 and np.array_equal(targets[0][1],points[-1])
+
+
+def test_curved_forward_stroke_is_still_continuation():
+    points = np.array([[0.,0.,0.],[1.,0.,0.],[1.04,.01,0.],[1.06,.03,0.],[1.07,.06,0.]])
+    assert local_short_targets(points,np.arange(1,len(points)),0,Settings(),7)==()
+    loop = np.array([[0.,0.,0.],[1.,0.,0.],[1.1,0.,0.],[1.02,.03,0.]])
+    targets = local_short_targets(loop,np.arange(1,len(loop)),0,Settings(),7)
+    assert len(targets)==1 and np.array_equal(targets[0][1],loop[-1])
+
+
+def test_normal_search_directions_cover_oblique_support_azimuths():
+    def degrees(a,b):
+        return float(np.degrees(np.arccos(np.clip(np.dot(a,b),-1.,1.))))
+    normal = np.array([-0.5232126196444686,0.8204137196182867,-0.23058595643893814])
+    normals = list(_normal_search_directions(normal))
+    assert all(abs(np.linalg.norm(n)-1.)<1e-12 for n in normals)
+    assert abs(degrees(normals[0],normal)-6.)<1e-9
+    tilted = [n for n in normals if 14.<=degrees(n,normal)<=16.]
+    toward = np.array([0.,0.,1.])-normal*normal[2]
+    toward /= np.linalg.norm(toward)
+    assert min(degrees(n,toward) for n in tilted)<76.
+    assert max(degrees(n,toward) for n in tilted)>104.
+    oblique = np.array([-0.4111,0.8141,-0.4102]);oblique/=np.linalg.norm(oblique)
+    assert min(degrees(n,oblique) for n in normals)<5.
 
 
 def test_integrated_profile():

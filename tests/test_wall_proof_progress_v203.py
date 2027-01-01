@@ -38,3 +38,20 @@ def test_enclosing_cap_remains_binding(monkeypatch):
     a=ClockAudit(now,60.);progress=wall.WallProofProgress(a,63.,30.)
     progress(a);assert a._deadline==63.
     now[0]=62.;progress(a);assert a._deadline==63. and progress.extensions==1
+
+
+def test_hard_proof_allowance_scales_with_mapped_wall_size():
+    from sn_slicer.config import Settings
+    settings=Settings(segment_time_limit=30.,arrival_time_limit=60.)
+    assert wall.whole_wall_hard_allowance(settings,4)==pytest.approx(120.)
+    assert wall.whole_wall_hard_allowance(settings,182)==pytest.approx(678.75)
+    assert wall.whole_wall_hard_allowance(settings,10000)==pytest.approx(720.)
+
+
+def test_complete_wall_record_allowance_scales_with_the_bounded_envelope():
+    from sn_slicer.config import Settings
+    settings=Settings(segment_time_limit=30.,arrival_time_limit=60.)
+    assert wall.whole_wall_record_allowance(settings,4)==50000
+    assert wall.whole_wall_record_allowance(settings,137)==130560
+    assert wall.whole_wall_record_allowance(settings,182)==173760
+    assert wall.whole_wall_record_allowance(settings,10000)==184320

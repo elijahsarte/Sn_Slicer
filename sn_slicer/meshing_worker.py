@@ -20,8 +20,15 @@ def main():
         # conversion/invocation, moved into an isolated native worker.
         unrefined = len(sys.argv)>4 and sys.argv[4]=='unrefined'
         normalized = unrefined or (len(sys.argv)>4 and sys.argv[4]=='normalized-quality')
-        origin = vertices.mean(axis=0) if normalized else np.zeros(3)
-        scale = np.ptp(vertices,axis=0).max() if normalized else 1.
+        precise = len(sys.argv)>4 and sys.argv[4]=='precise-quality'
+        centered = normalized or precise
+        # Keep the original quality mode unchanged for compatible checkpoints.
+        # Center and scale only the normalized/precise fallback modes so
+        # TetGen's absolute tolerances do not depend on chunk placement.
+        origin = vertices.mean(axis=0) if centered else np.zeros(3)
+        scale = np.ptp(vertices,axis=0).max() if centered else 1.
+        if centered and (not np.isfinite(scale) or scale <= 0):
+            scale = 1.
         mesher=tetgen.TetGen((vertices-origin)/scale,faces)
         for point in (holes-origin)/scale:
             mesher.add_hole(point)
@@ -32,7 +39,7 @@ def main():
         result=mesher.tetrahedralize(order=1,minratio=1.5,quality=not unrefined,
                                     nobisect=not normalized,quiet=True,steinerleft=steiner_limit,
                                     nomergefacet=normalized,
-                                    epsilon=1e-12 if normalized else 1e-8)
+                                    epsilon=1e-12 if centered else 1e-8)
         nodes,cells=np.asarray(result[0])*scale+origin,np.asarray(result[1])
         if len(cells)>limit:
             response={'status':'cell_limit','count':len(cells),'limit':limit}

@@ -37,7 +37,8 @@ def _continuous_cone_projection(local,projected,radius,height,tip_cut=0.):
 
 
 @timed('collision.material_bead')
-def bead_separated(world,component,pose,material, *, matrix=None, tip_cut=0., allow_touch=False):
+def bead_separated(world,component,pose,material, *, matrix=None, tip_cut=0.,
+                   allow_touch=False, contact_exemption=None):
     """Prove disjointness with EVERY nearby actual capsule prism.
 
     An unresolved projection retains the collision rejection. Candidate axes
@@ -59,14 +60,46 @@ def bead_separated(world,component,pose,material, *, matrix=None, tip_cut=0., al
     batch=16
     while ids:=list(islice(candidates,batch)):
         world.audit.checkpoint()
-        if not _batch_separated(component,matrix,bounds,middle,margin,material,ids,**({'tip_cut':tip_cut} if tip_cut else {}),**({'allow_touch':True} if allow_touch else {})):return False
+        if not _batch_separated(component,matrix,bounds,middle,margin,material,ids,
+                                **({'tip_cut':tip_cut} if tip_cut else {}),
+                                **({'allow_touch':True} if allow_touch else {}),
+                                **({'contact_exemption':contact_exemption}
+                                   if contact_exemption is not None else {})):return False
         batch=256
     return True
 
 
-def _batch_separated(component,matrix,bounds,middle,margin,material,ids,*,tip_cut=0.,allow_touch=False):
+def _batch_separated(component,matrix,bounds,middle,margin,material,ids,*,tip_cut=0.,
+                     allow_touch=False,contact_exemption=None):
     rotation=matrix[:3,:3]
     centers,axes,half=material.geometry_arrays(ids)
+    if allow_touch and contact_exemption is not None:
+        contact,radius,apex,axis=contact_exemption
+        contact=np.asarray(contact);apex=np.asarray(apex);axis=np.asarray(axis)
+        # Every proxy sphere center lies on the bead's path centerline between
+        # these two top-plane endpoints. If the centerline segment enters the
+        # contact allowance ball at a point in the finite axial tip region,
+        # the proximal proxy sphere of any tip penetration lies within the
+        # existing contact exemption (sphere spacing is at most
+        # min(line_width, layer_height), half that is inside every proxy
+        # radius). A long contact bead can extend beyond the axial tip limit
+        # away from the contact; the separate body-above-tip proof already
+        # requires positive clearance there. Exclude only such beads from the
+        # zero-gap proof; that body proof still covers every bead.
+        tangent=axes[:,:,0];up=axes[:,:,2]
+        extent=tangent*half[:,0,None];lift=up*half[:,2,None]
+        first=centers-extent+lift;last=centers+extent+lift
+        segment=last-first;length2=np.sum(segment*segment,axis=1)
+        fraction=np.divide(np.sum((contact-first)*segment,axis=1),
+                           length2,out=np.zeros(len(centers)),where=length2>0.)
+        fraction=np.clip(fraction,0.,1.)
+        closest=first+fraction[:,None]*segment
+        exempt=((np.linalg.norm(closest-contact,axis=1)<radius)
+                &((closest-apex)@axis<radius))
+        if exempt.any():
+            if exempt.all():return True
+            keep=~exempt
+            centers,axes,half=centers[keep],axes[keep],half[keep]
     # The component's Z axis is already one of the ordinary separating
     # directions below. Test it first, retaining exactly the same primitive
     # support and clearance. Most material below a nozzle needs no other axis.
@@ -101,37 +134,87 @@ def _batch_separated(component,matrix,bounds,middle,margin,material,ids,*,tip_cu
     if component.geometry.kind != 'cone':
         return False
     # Side normals can separate a bead even when neither solid's axes nor
-    # the center direction suffice. Every candidate tests both full solids.
-    for i in np.flatnonzero(~clear):
-        if not _cone_side_separated(component, matrix, bounds, middle, offset,
-                                    centers[i], axes[i], half[i], margin, tip_cut, allow_touch):
+    # the center direction suffice. Evaluate every unresolved bead in one
+    # vectorized support search; each bead keeps its own best azimuth.
+    remaining = np.flatnonzero(~clear)
+    for first in range(0, len(remaining), 32):
+        ids = remaining[first:first+32]
+        if not _cone_side_separated_many(component, matrix, bounds, middle, offset,
+                                         centers[ids], axes[ids], half[ids],
+                                         margin, tip_cut, allow_touch).all():
             return False
     return True
 
 
-def _cone_side_separated(component, matrix, bounds, middle, offset, center, axes, half,
-                         margin, tip_cut, allow_touch):
-    """Bounded azimuth search. Only an actual support gap proves clearance."""
+def _cone_side_directions(angles, matrix, slope):
+    local = np.stack((np.cos(angles), np.sin(angles), np.full_like(angles, -slope)), axis=-1)
+    directions = local @ matrix[:3, :3].T
+    return directions / np.linalg.norm(directions, axis=-1, keepdims=True)
+
+
+def _cone_side_separated_many(component, matrix, bounds, middle, offset, centers, axes,
+                              halves, margin, tip_cut, allow_touch):
+    """Batched bounded azimuth search with the same support-gap certificate."""
+    count = len(centers)
+    if count == 0:
+        return np.empty(0, dtype=bool)
     geometry = component.geometry
     slope = geometry.radius / geometry.height
-    step = 2 * np.pi / 64
-    angles = step * np.arange(64)
-    for _ in range(3):
-        local = np.column_stack((np.cos(angles), np.sin(angles), np.full(len(angles), -slope)))
-        directions = local @ matrix[:3, :3].T
-        directions /= np.linalg.norm(directions, axis=1)[:, None]
+    base_step = 2 * np.pi / 64
+    base_angles = base_step * np.arange(64)
+    separated = np.zeros(count, dtype=bool)
+    active = np.arange(count)
+    step = base_step
+    # Initial 64-direction ring: component support is shared by every bead.
+    directions = _cone_side_directions(base_angles, matrix, slope)
+    _, high = _component_projection(component, matrix, bounds, middle, directions,
+                                    offset=offset, tip_cut=tip_cut)
+    bead = np.einsum('ki,bij->bkj', directions, axes)
+    extent = (halves[:, 0, None] * abs(bead[..., 0])
+              + halves[:, 1, None] * _radial_norm(bead)
+              + halves[:, 2, None] * abs(bead[..., 2]))
+    gaps = np.einsum('ki,bi->bk', directions, centers) - extent - high
+    best = np.argmax(gaps, axis=1)
+    best_gap = gaps[np.arange(count), best]
+    clear = (best_gap > margin) if not allow_touch else (best_gap >= margin)
+    separated |= clear
+    active = np.flatnonzero(~separated)
+    if len(active) == 0:
+        return separated
+    best_angle = base_angles[best[active]]
+    for _ in range(2):
+        step /= 8
+        angles = best_angle[:, None] + step * np.arange(-8, 9)[None, :]
+        directions = _cone_side_directions(angles, matrix, slope)
         _, high = _component_projection(component, matrix, bounds, middle, directions,
                                         offset=offset, tip_cut=tip_cut)
-        bead = directions @ axes
-        extent = (half[0] * abs(bead[:, 0]) + half[1] * _radial_norm(bead)
-                  + half[2] * abs(bead[:, 2]))
-        gaps = directions @ center - extent - high
-        best = np.argmax(gaps)
-        if gaps[best] > margin or (allow_touch and gaps[best] == margin):
-            return True
-        step /= 8
-        angles = angles[best] + step * np.arange(-8, 9)
-    return False
+        bead = np.einsum('bki,bij->bkj', directions, axes[active])
+        extent = (halves[active, 0, None] * abs(bead[..., 0])
+                  + halves[active, 1, None] * _radial_norm(bead)
+                  + halves[active, 2, None] * abs(bead[..., 2]))
+        gaps = np.einsum('bki,bi->bk', directions, centers[active]) - extent - high
+        best = np.argmax(gaps, axis=1)
+        best_gap = gaps[np.arange(len(active)), best]
+        clear = (best_gap > margin) if not allow_touch else (best_gap >= margin)
+        if clear.any():
+            separated[active[clear]] = True
+            keep = ~clear
+            active = active[keep]
+            if len(active) == 0:
+                break
+            best = best[keep]
+            angles = angles[keep]
+        best_angle = angles[np.arange(len(active)), best]
+    return separated
+
+
+def _cone_side_separated(component, matrix, bounds, middle, offset, center, axes, half,
+                         margin, tip_cut, allow_touch):
+    """Bounded azimuth search for one bead; only a real support gap certifies."""
+    return bool(_cone_side_separated_many(
+        component, matrix, bounds, middle, offset,
+        np.asarray(center)[None, :], np.asarray(axes)[None, :, :], np.asarray(half)[None, :],
+        margin, tip_cut, allow_touch)[0])
 
 
 def _component_projection(component,matrix,bounds,middle,directions,*,offset=None,tip_cut=0.):

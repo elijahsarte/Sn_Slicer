@@ -183,6 +183,7 @@ class MaterialSupport:
         self.tolerance = min(.03, settings.layer_height*.05)
         self.spacing = min(settings.line_width, settings.layer_height)/2
         self.planar_layers = {}
+        self._contacts_cache = None
         self.bulk_loading = False
         self._bead_limit = None
         self._planar_limits = None
@@ -337,9 +338,18 @@ class MaterialSupport:
             ids = [j for j in ids if any(start <= j < end for start, end in intervals)]
         return ids
 
+    @timed('support.contacts')
     def contacts(self, points, normals, thickness, anchors=False):
         points, normals = np.asarray(points), unit(np.asarray(normals))
         heights = np.broadcast_to(thickness, (len(points),))
+        cache = self._contacts_cache
+        cache_key = None
+        if cache is not None and len(points) == 1:
+            cache_key = (points[0].tobytes(), normals[0].tobytes(),
+                         float(heights[0]), bool(anchors))
+            hit = cache.get(cache_key)
+            if hit is not None:
+                return hit.copy()
         probes = points-normals*heights[:, None]*(.5 if anchors else 1.)
         supported = np.zeros(len(points), dtype=bool)
         if self.bed is not None:
@@ -371,7 +381,10 @@ class MaterialSupport:
                         valid=distances<=radii[matches[0]]+half_width[matches[1]]
                         supported[batch[matches[0,valid]]]=True
         pending = np.flatnonzero(~supported)
-        if not len(pending):return supported
+        if not len(pending):
+            if cache_key is not None:
+                cache[cache_key] = supported.copy()
+            return supported
         radii = np.full(len(pending), self.settings.line_width/2) if anchors else allowance[pending]
         radii += self.tolerance
         neighborhoods = self._contact_neighbourhoods(probes[pending], normals[pending], radii)
@@ -426,6 +439,8 @@ class MaterialSupport:
             lateral=np.linalg.norm(delta-axial[:,None]*normals[missing],axis=1)
             contact=(np.abs(axial)<=self.tolerance) & (lateral<=allowance[missing]+self.tolerance)
             supported[missing] |= contact | mesh.contains(probes[missing])
+        if cache_key is not None:
+            cache[cache_key] = supported.copy()
         return supported
 
     def normal_proposals(self,point,reference,height,limit=24,audit=None):
@@ -668,6 +683,7 @@ class MaterialSupport:
                    math={"rule": "bead underside contacts bed or earlier material within layer-height overhang allowance; short straight fill bridges require two existing anchors"})
         return SupportedPath(bridges, len(samples), anchor_sites)
 
+    @timed('support.motion_check')
     def check_motion(self, points, normals, thickness, path, *, role="", audit=None, context=None, contour=-1):
         valid = self.contacts(points, normals, thickness)
         for start, end in path.bridges:

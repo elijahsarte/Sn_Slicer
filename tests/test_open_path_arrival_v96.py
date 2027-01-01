@@ -56,7 +56,7 @@ def test_directional_or_uncertified_paths_not_reversed(case):
 class Probe:
     def __init__(self, original=None, alternate=None, *, commit_first=False, commit_alternate=False):
         self.plan=SimpleNamespace(instructions=[])
-        self.settings=SimpleNamespace(arrival_time_limit=60.)
+        self.settings=SimpleNamespace(arrival_time_limit=60.,instruction_shortcut_version=6)
         self.events=[];self.calls=[]
         self.audit=SimpleNamespace(checkpoint=lambda:None,emit=lambda stage,*a,**kw:self.events.append(stage))
         self.errors=(original,alternate);self.commit=(commit_first,commit_alternate)
@@ -88,6 +88,22 @@ def test_opposite_endpoint_gets_full_budget_and_normal_planner():
 
 def test_successful_original_never_reversed():
     probe=Probe(); assert run(probe); assert len(probe.calls)==1; assert not probe.events
+
+
+def test_open_wall_first_edge_timeout_recovers_from_opposite_endpoint():
+    p,m=inputs(widths=np.array([.2,.3]));probe=Probe(fail('SEGMENT_TIME_LIMIT'))
+    assert run(probe,p,m)
+    assert len(probe.calls)==2
+    assert probe.calls[0][2] is None and probe.calls[1][2]==60.
+    np.testing.assert_array_equal(probe.calls[1][0].points,p.points[::-1])
+    assert probe.events==['arrival_reverse_candidate','arrival_reverse_recovered']
+
+
+def test_open_wall_timeout_after_extrusion_is_not_retried():
+    p,m=inputs();probe=Probe(fail('SEGMENT_TIME_LIMIT'),commit_first=True)
+    with pytest.raises(PlanningError) as info:run(probe,p,m)
+    assert info.value.code=='SEGMENT_TIME_LIMIT' and len(probe.calls)==1
+    assert 'arrival_reverse_candidate' not in probe.events
 
 
 @pytest.mark.parametrize('error',[fail(),fail('BUILD_DIRECTION_UNREACHABLE'),fail('SEGMENT_TIME_LIMIT')])

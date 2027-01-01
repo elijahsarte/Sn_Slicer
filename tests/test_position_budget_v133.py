@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from sn_slicer.config import Settings
-from sn_slicer.position_budget import scaled_position_tolerance, position_budget, trace_limit, length_ok
+from sn_slicer.position_budget import scaled_position_tolerance, global_position_tolerance, position_budget, trace_limit, length_ok
 
 
 @pytest.mark.parametrize('length', [1e-6,.01464,.08782,1.,10.,100.])
@@ -17,6 +17,7 @@ def test_nested_budgets_are_private_and_restore_after_exception():
     p=SimpleNamespace(settings=original); other=SimpleNamespace(settings=original)
     with position_budget(p,1.) as outer:
         assert outer==.025 and p.settings.position_tolerance==.025
+        assert global_position_tolerance(p)==.08
         assert other.settings is original and original.position_tolerance==.08
         try:
             with position_budget(p,.01) as inner:
@@ -24,7 +25,10 @@ def test_nested_budgets_are_private_and_restore_after_exception():
                 raise RuntimeError('deliberate speculative failure')
         except RuntimeError:pass
         assert p.settings.position_tolerance==.025
+        assert global_position_tolerance(p)==.08
     assert p.settings is original
+    assert not hasattr(p,'_global_position_tolerance')
+    assert global_position_tolerance(p)==.08
 
 
 def test_legacy_mode_does_not_copy_or_tighten():

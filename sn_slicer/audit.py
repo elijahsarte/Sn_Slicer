@@ -281,6 +281,12 @@ class Audit:
             if self._planning_clock() > self._planning_deadline:
                 raise PlanningError("SEGMENT_TIME_LIMIT", "Slicing timed out because this segment took too long.", **self._deadline_details)
 
+    def remaining_deadline(self):
+        """Seconds left in the active planning deadline, or None if unbounded."""
+        if self._planning_deadline is None:
+            return None
+        return max(0., self._planning_deadline - self._planning_clock())
+
     @contextlib.contextmanager
     def deadline(self, seconds, **details):
         previous = self._planning_deadline, self._deadline_details
@@ -291,6 +297,33 @@ class Audit:
         finally:
             self._planning_deadline, self._deadline_details = previous
             # Propagate only actual pauses, never a child budget renewal.
+            if self._planning_deadline is not None:
+                self._planning_deadline += getattr(self, "_paused_seconds", 0.) - paused_at_entry
+
+    @contextlib.contextmanager
+    def split_deadline(self, fraction=.5, *, reserve=0.):
+        """Reserve bounded time of the enclosing deadline for one recursive half.
+
+        With `reserve > 0`, leave that many seconds (capped at half the
+        remaining time) for the sibling; otherwise keep `fraction` of the
+        remaining time. The parent absolute deadline is restored on exit, so
+        unused time is available to the sibling and no recursion can extend
+        the enclosing segment allowance.
+        """
+        previous = self._planning_deadline, self._deadline_details
+        paused_at_entry = getattr(self, "_paused_seconds", 0.)
+        if self._planning_deadline is not None:
+            now = self._planning_clock()
+            remaining = max(0., self._planning_deadline-now)
+            if reserve > 0.:
+                keep = remaining-min(float(reserve), remaining*.5)
+            else:
+                keep = remaining*float(fraction)
+            self._planning_deadline = now + max(0., keep)
+        try:
+            yield
+        finally:
+            self._planning_deadline, self._deadline_details = previous
             if self._planning_deadline is not None:
                 self._planning_deadline += getattr(self, "_paused_seconds", 0.) - paused_at_entry
 

@@ -160,10 +160,13 @@ def _rooted_chart(chunk, piece, parent, number, tolerance, audit):
     return chart, to_chunk
 
 
-def _fit_partition(chunk, pieces, tolerance, audit):
+def _fit_partition(chunk, pieces, tolerance, audit, *, minimum_volume=0.0):
     mesh, parent = chunk.mesh, chunk.substrate
     volume_error = abs(sum(piece.volume for piece in pieces)-mesh.volume)
-    if len(pieces)<2 or any(not piece.is_volume for piece in pieces) or volume_error > max(1e-6, abs(mesh.volume)*1e-9):
+    minimum = max(1e-10, abs(mesh.volume)*1e-12, float(minimum_volume))
+    if (len(pieces)<2 or any(not piece.is_volume for piece in pieces)
+            or any(piece.volume < minimum for piece in pieces)
+            or volume_error > max(1e-6, abs(mesh.volume)*1e-9)):
         return []
 
     charts = []
@@ -176,6 +179,167 @@ def _fit_partition(chunk, pieces, tolerance, audit):
                data={"chunk": chunk.id, "pieces":len(charts), "volume_error_mm3": volume_error,
                      "phase":"geometry_preparation"})
     return charts
+
+
+def _single_material_body(side, audit):
+    if side.is_empty() or side.status() != Error.NoError:
+        return None
+    raw = side.to_mesh64()
+    if len(raw.tri_verts) == 0:
+        return None
+    body = trimesh.Trimesh(np.asarray(raw.vert_properties)[:, :3],
+                           np.asarray(raw.tri_verts), process=False)
+    components = _material_components(body, audit)
+    return components[0] if len(components) == 1 else None
+
+
+def _balanced_plane_split(chart, tolerance, audit, solid=None):
+    """Split a rooted chart by one vertical plane through its local centroid."""
+    mesh = chart.mesh
+    if solid is None:
+        solid = Manifold(Mesh64(np.array(mesh.vertices), np.array(mesh.faces, dtype=np.uint64)))
+        if solid.status() != Error.NoError:
+            return None
+    best = None
+    for axis in (0, 1):
+        audit.checkpoint()
+        normal = np.zeros(3)
+        normal[axis] = 1.
+        low, high = mesh.bounds[:, axis]
+        span = high-low
+        if span <= 1e-9:
+            continue
+        offsets = [float(mesh.centroid[axis])]
+        offsets.extend(float(low+span*fraction) for fraction in (.35, .65, .25, .75))
+        for offset in offsets:
+            if not low+1e-9 < offset < high-1e-9:
+                continue
+            if any(abs(offset-other) < span*1e-6 for other in offsets[:offsets.index(offset)]):
+                continue
+            audit.checkpoint()
+            negative, positive = solid.split_by_plane(tuple(normal), offset)
+            if negative.status() != Error.NoError or positive.status() != Error.NoError:
+                continue
+            first, second = _single_material_body(negative, audit), _single_material_body(positive, audit)
+            if first is None or second is None:
+                continue
+            first_faces = len(_attachment_faces(first, chart.substrate, tolerance, audit))
+            second_faces = len(_attachment_faces(second, chart.substrate, tolerance, audit))
+            if first_faces and second_faces:
+                if len(_attachment_faces(second, first, tolerance, audit)):
+                    # Both bodies touch the substrate and each other. Prefer a
+                    # dependent pair with the smaller side rooted directly on
+                    # the substrate, so only one leaf keeps the large parent
+                    # substrate while sibling continuations use the tiny cut.
+                    root, continuation = ((first, second) if first.volume <= second.volume
+                                          else (second, first))
+                    kind = 'dependent'
+                else:
+                    # Both bodies remain independently rooted on the substrate.
+                    kind, root, continuation = 'independent', first, second
+            elif bool(first_faces) != bool(second_faces):
+                root, continuation = (first, second) if first_faces else (second, first)
+                if not len(_attachment_faces(continuation, root, tolerance, audit)):
+                    continue
+                kind = 'dependent'
+            else:
+                continue
+            balance = min(root.volume, continuation.volume)
+            if best is None or balance > best[0]:
+                best = (balance, kind, root, continuation)
+            if balance >= 0.25*max(root.volume, continuation.volume):
+                break
+    return None if best is None else best[1:]
+
+
+def balanced_dependent_layouts(chunk, settings, tolerance, audit, solid=None):
+    """Propose bounded vertical partition trees with explicit root-to-leaf order.
+
+    A strongly unbalanced layout usually peels a small feature from a large
+    curved branch whose section growth still violates build order. Balanced
+    cuts expose internal vertical walls and reduce section growth per piece.
+    Every split must return one parent-rooted body and one body attached to it;
+    each leaf keeps its real parent contacts, volume, and prerequisite leaves.
+    """
+    if solid is None:
+        solid = Manifold(Mesh64(np.array(chunk.mesh.vertices), np.array(chunk.mesh.faces, dtype=np.uint64)))
+        if solid.status() != Error.NoError:
+            return
+    minimum = max(1e-10, abs(chunk.mesh.volume)*1e-12, float(settings.minimum_chunk_volume))
+    seen = set()
+    emitted = 0
+    for fraction in (.2, .125, .1):
+        target = abs(chunk.mesh.volume)*fraction
+        leaves, dependencies, counter = [], {}, [0]
+
+        # Build the root subtree before using its leaves as continuation deps.
+        def walk(piece, prerequisites, depth, piece_solid=None, to_original=None):
+            if (depth >= 6 or piece.mesh.volume <= max(target, float(settings.minimum_chunk_volume))
+                    or len(leaves) >= 15 or len(dependencies) >= 32):
+                leaves.append((piece, to_original))
+                dependencies[id(piece)] = tuple(prerequisites)
+                return
+            split = _balanced_plane_split(piece, tolerance, audit, piece_solid)
+            if split is None:
+                leaves.append((piece, to_original))
+                dependencies[id(piece)] = tuple(prerequisites)
+                return
+            kind, root_mesh, continuation_mesh = split
+            number = counter[0]
+            counter[0] += 2
+            root = _rooted_chart(piece, root_mesh, piece.substrate, number, tolerance, audit)
+            parent_of_continuation = piece.substrate if kind == 'independent' else root_mesh
+            continuation = _rooted_chart(piece, continuation_mesh, parent_of_continuation,
+                                         number+1, tolerance, audit)
+            if root is None or continuation is None:
+                leaves.append((piece, to_original))
+                dependencies[id(piece)] = tuple(prerequisites)
+                return
+            root_to = to_original @ root[1]
+            continuation_to = to_original @ continuation[1]
+            before = len(leaves)
+            walk(root[0], prerequisites, depth+1, to_original=root_to)
+            root_leaves = tuple(pair[0] for pair in leaves[before:])
+            # Independent siblings both rest on the same parent substrate and
+            # inherit only the prerequisites of their common parent piece.
+            next_prerequisites = prerequisites if kind == 'independent' else tuple(prerequisites)+root_leaves
+            walk(continuation[0], next_prerequisites, depth+1, to_original=continuation_to)
+
+        walk(chunk, (), 0, solid, np.eye(4))
+        charts = leaves
+        if not 2 <= len(charts) <= 16:
+            continue
+        error = abs(sum(piece.mesh.volume for piece, _ in charts)-chunk.mesh.volume)
+        if (error > max(1e-6, abs(chunk.mesh.volume)*1e-9)
+                or any(not piece.mesh.is_volume or piece.mesh.volume < minimum for piece, _ in charts)):
+            continue
+        signature = tuple(sorted((round(float(piece.mesh.volume), 6),
+                                  tuple(np.round(piece.mesh.centroid, 4)))
+                                 for piece, _ in charts))
+        if signature in seen:
+            continue
+        seen.add(signature)
+        mapping = {id(piece): f"{chunk.id}-chart-{index+1:02d}"
+                   for index, (piece, _) in enumerate(charts)}
+        for piece, _ in charts:
+            piece.id = mapping[id(piece)]
+        for piece, _ in charts:
+            order = []
+            for dependency in dependencies[id(piece)]:
+                name = mapping.get(id(dependency))
+                if name is not None and name not in order:
+                    order.append(name)
+            piece.after = tuple(order)
+        if any(any(name not in mapping.values() for name in piece.after) for piece, _ in charts):
+            continue
+        audit.emit('field_balanced_partition', 'Separated a balanced rooted partition tree from the source chunk',
+                   data={'chunk': chunk.id, 'pieces': len(charts), 'target_volume_mm3': target,
+                         'volumes_mm3': [float(piece.mesh.volume) for piece, _ in charts],
+                         'volume_error_mm3': error})
+        yield charts
+        emitted += 1
+        if emitted >= 3:
+            return
 
 
 def rejoining_attachment_layout(chunk, settings, tolerance, audit, solid=None, *, refine_height=False):
@@ -327,23 +491,72 @@ def attached_core_layout(chunk, settings, audit):
     return []
 
 
+def _single_split_layout(chunk, tolerance, audit, solid, *, minimum_volume=0.0):
+    """Split a single-footprint rooted attachment once, keeping both halves rooted."""
+    split = _balanced_plane_split(chunk, tolerance, audit, solid=solid)
+    if split is None:
+        return None
+    kind, root_mesh, continuation_mesh = split
+    root = _rooted_chart(chunk, root_mesh, chunk.substrate, 0, tolerance, audit)
+    parent = chunk.substrate if kind == 'independent' else root_mesh
+    continuation = _rooted_chart(chunk, continuation_mesh, parent, 1, tolerance, audit)
+    if root is None or continuation is None:
+        return None
+    root_chart, root_to = root
+    continuation_chart, continuation_to = continuation
+    root_chart.id = f"{chunk.id}-chart-01"
+    continuation_chart.id = f"{chunk.id}-chart-02"
+    root_chart.after = ()
+    continuation_chart.after = (root_chart.id,) if kind == 'dependent' else ()
+    error = abs(root_chart.mesh.volume + continuation_chart.mesh.volume - chunk.mesh.volume)
+    minimum = max(1e-10, abs(chunk.mesh.volume)*1e-12, float(minimum_volume))
+    if (error > max(1e-6, abs(chunk.mesh.volume)*1e-9)
+            or not root_chart.mesh.is_volume or not continuation_chart.mesh.is_volume
+            or root_chart.mesh.volume < minimum or continuation_chart.mesh.volume < minimum):
+        return None
+    audit.emit('field_single_plane_partition',
+               'Separated a single rooted attachment by one balanced plane',
+               data={'chunk': chunk.id, 'pieces': 2, 'kind': kind,
+                     'volumes_mm3': [float(root_chart.mesh.volume), float(continuation_chart.mesh.volume)],
+                     'volume_error_mm3': error})
+    return [(root_chart, root_to), (continuation_chart, continuation_to)]
+
+
 def attachment_layouts(chunk, settings, audit, *, include_rejoining=True):
     """Generate complementary, parent-rooted source partitions in trial order."""
     parent, mesh = chunk.substrate, chunk.mesh
     tolerance = min(1e-6, settings.chord_tolerance*1e-3)
     faces = _attachment_faces(mesh, parent, tolerance, audit)
     centers = _attachment_centers(mesh, faces, audit)
-    if len(centers)<2:
+    if not centers:
         return
     solid = Manifold(Mesh64(np.array(mesh.vertices), np.array(mesh.faces, dtype=np.uint64)))
     if solid.status() != Error.NoError:
         return
+    if len(centers) == 1:
+        # One planar attachment footprint can be divided by a bounded vertical
+        # plane through its local centroid. Both halves keep a real portion of
+        # the original parent contact, so the two-piece split is tried before
+        # deeper balanced trees.
+        single = _single_split_layout(chunk, tolerance, audit, solid,
+                                      minimum_volume=settings.minimum_chunk_volume)
+        if single:
+            yield single
+        yield from balanced_dependent_layouts(chunk, settings, tolerance, audit, solid=solid)
+        return
+    staged = None
     if include_rejoining:
         staged = rejoining_attachment_layout(chunk, settings, tolerance, audit, solid)
         if staged:
             yield staged
-    charts = _fit_partition(chunk, _cut_regions(solid, centers, audit), tolerance, audit)
+    charts = _fit_partition(chunk, _cut_regions(solid, centers, audit), tolerance, audit,
+                            minimum_volume=settings.minimum_chunk_volume)
     yielded = int(bool(charts))
+    if not staged and (not charts or max(chart.mesh.volume for chart, _ in charts) > 0.8*mesh.volume):
+        # The ordinary proposal is absent or peels a tiny feature and leaves
+        # almost the whole chunk in one curved piece. Try checked balanced trees first.
+        for balanced in balanced_dependent_layouts(chunk, settings, tolerance, audit, solid=solid):
+            yield balanced
     if charts:
         yield charts
     # Coarser complementary cells can avoid carving a disconnected strip
@@ -356,7 +569,8 @@ def attachment_layouts(chunk, settings, audit, *, include_rejoining=True):
                 break
             consumed += 1
             audit.checkpoint()
-            charts = _fit_partition(chunk, _cut_regions(solid, pair, audit), tolerance, audit)
+            charts = _fit_partition(chunk, _cut_regions(solid, pair, audit), tolerance, audit,
+                                    minimum_volume=settings.minimum_chunk_volume)
             if charts:
                 yielded += 1
                 yield charts
@@ -367,13 +581,15 @@ def attachment_layouts(chunk, settings, audit, *, include_rejoining=True):
     for pair in pairs[:2]:
         for fraction in (.35, .65, .2, .8):
             audit.checkpoint()
-            charts = _fit_partition(chunk, _cut_regions(solid, pair, audit, pair_fraction=fraction), tolerance, audit)
+            charts = _fit_partition(chunk, _cut_regions(solid, pair, audit, pair_fraction=fraction), tolerance, audit,
+                                    minimum_volume=settings.minimum_chunk_volume)
             if charts:
                 yield charts
     if len(centers) > 2:
         for pair in pairs[consumed:8]:
             audit.checkpoint()
-            charts = _fit_partition(chunk, _cut_regions(solid, pair, audit), tolerance, audit)
+            charts = _fit_partition(chunk, _cut_regions(solid, pair, audit), tolerance, audit,
+                                    minimum_volume=settings.minimum_chunk_volume)
             if charts:
                 yield charts
 

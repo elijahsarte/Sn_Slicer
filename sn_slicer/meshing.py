@@ -142,11 +142,12 @@ def tetrahedralize_variant(mesh,settings,audit,permutation,remaining, *, boundar
 
 @timed('geometry.tetrahedralize')
 def tetrahedralize(mesh,settings,audit, _unrefined=False, _deadline=None, _normalized_quality=False, _tried=None,
-                   _allowance=None, _reindex=False):
+                   _allowance=None, _reindex=False, _precise_quality=False):
     started=time.monotonic()
     if _deadline is None:
         _deadline=started+settings.field_meshing_time_limit
-    mode='unrefined' if _unrefined else 'normalized-quality' if _normalized_quality else 'quality'
+    mode=('unrefined' if _unrefined else 'normalized-quality' if _normalized_quality
+          else 'precise-quality' if _precise_quality else 'quality')
     attempt_key = 'unrefined-zyx' if _reindex else mode
     if _tried is None:
         _tried={}
@@ -200,6 +201,8 @@ def tetrahedralize(mesh,settings,audit, _unrefined=False, _deadline=None, _norma
             command.append('unrefined')
         elif _normalized_quality:
             command.append('normalized-quality')
+        elif _precise_quality:
+            command.append('precise-quality')
         env=dict(os.environ,PYTHONDONTWRITEBYTECODE='1')
         process=None
         timeout_error=None
@@ -416,4 +419,21 @@ def tetrahedralize(mesh,settings,audit, _unrefined=False, _deadline=None, _norma
                     audit.emit('field_domain', 'Normalized meshing retry expired before the shared deadline',
                                level='WARNING', data={'retry_limit_s':retry_seconds,'remaining_variants':slots-1})
                 raise
+        if mode == 'quality':
+            from .field import _check_source_inverse
+            try:
+                _check_source_inverse(edges)
+            except PlanningError as error:
+                if 'precise-quality' in _tried or time.monotonic() >= _deadline:
+                    raise
+                audit.emit(
+                    'field_domain',
+                    'Retrying a source-cell inverse failure with centered tight-tolerance quality meshing',
+                    level='WARNING',
+                    data={'boundary_changed': False,
+                          'bad_cells': error.details.get('bad_cells'),
+                          'barycentric_tolerance': error.details.get('barycentric_tolerance')})
+                return tetrahedralize(
+                    mesh, settings, audit, _precise_quality=True,
+                    _deadline=_deadline, _tried=_tried, _allowance=_allowance)
         return points,cells

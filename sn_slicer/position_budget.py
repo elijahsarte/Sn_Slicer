@@ -3,6 +3,12 @@ from contextlib import contextmanager
 import math
 
 
+def global_position_tolerance(planner):
+    """Configured tolerance for travel, unaffected by a local motion budget."""
+    return float(getattr(planner, '_global_position_tolerance',
+                         planner.settings.position_tolerance))
+
+
 def scaled_position_tolerance(settings, length):
     """Zero factor retains compatibility. Positive factors are dimensionless."""
     cap = float(settings.position_tolerance)
@@ -26,11 +32,18 @@ def position_budget(planner, length):
     if cap == old.position_tolerance:
         yield cap
         return
+    previous = getattr(planner, '_global_position_tolerance', None)
+    if previous is None:
+        planner._global_position_tolerance = float(old.position_tolerance)
     planner.settings = old.model_copy(update={'position_tolerance': cap})
     try:
         yield cap
     finally:
         planner.settings = old
+        if previous is None:
+            del planner._global_position_tolerance
+        else:
+            planner._global_position_tolerance = previous
 
 
 def first_piece_length(length, heights, thickness):
