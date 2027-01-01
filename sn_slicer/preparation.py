@@ -413,62 +413,83 @@ def _prepare_primary_attachment_layout(chunk, settings, audit, allow_nested_rejo
     return None, {**declines[-1], 'primary_layout_trials': declines} if declines else None
 
 
-def _validate_partition_support(chunk, settings, audit, archives, layout):
+def _validate_partition_support(chunk, settings, audit, archives, layout, pieces=None):
     """Reject a fallback layout whose prepared paths lack nominal support.
 
     The physical planner checks these same object-space beads and writes fail
     on a nominal miss or spend the bounded segment allowance on a posture
     search.  Attachment-piece boundaries can expose sub-bead parent tapers or
     corner gaps that solid substrate witnesses accept; replay the exact
-    prepared stream in publication order before committing the layout.
+    prepared stream in publication order before committing the layout.  Each
+    completed earlier piece is also a certified solid substrate for later
+    pieces, matching the substrate the piece planner used when its paths were
+    generated; otherwise a rotated continuation's first layer can be rejected
+    even though its parent cut surface is present.
     """
     from .support import MaterialSupport
     support = MaterialSupport(settings, None)
     if chunk.substrate is not None:
         support.substrates = [chunk.substrate]
     count = 0
-    for path, mapped in _partition_paths(chunk, audit, archives, layout, announce=False):
-        count += 1
-        audit.checkpoint()
-        points = np.asarray(mapped.points)
-        normals = np.asarray(mapped.normals)
-        if path.thickness is None:
-            thickness = np.full(len(points), settings.layer_height)
-        else:
-            thickness = (path.thickness * mapped.thickness_scales
-                         if mapped.thickness_scales is not None else np.full(len(points), path.thickness))
-        if path.thickness is not None:
-            try:
-                support.check_path(points, normals, thickness, path.role, audit,
-                                   {'chunk': chunk.id, 'layer': path.layer, 'contour': count,
-                                    'partition_support_preflight': True})
-            except PlanningError as exc:
-                if exc.code != 'UNSUPPORTED_DEPOSITION':
-                    raise
-                raise PlanningError(
-                    'FIELD_PARTITION_SUPPORT',
-                    'Prepared attachment-partition paths lack nominal material support: ' + str(exc),
-                    phase='geometry_preparation', machine_printability='undetermined',
-                    layout=layout, layer=path.layer, contour=count,
-                    unsupported_samples=exc.details.get('unsupported_samples'),
-                    first_unsupported_sample=exc.details.get('first_unsupported_sample')) from exc
-        heights = np.broadcast_to(thickness, len(points))
-        source = np.asarray(mapped.source_points) if mapped.source_points is not None else points
-        for index in range(len(points) - 1):
-            mapped_length = float(np.linalg.norm(points[index + 1] - points[index]))
-            if mapped_length < 1e-8:
-                continue
-            width = settings.line_width
-            if path.widths is not None:
-                width_index = min(len(path.widths) - 1,
-                                  int(index * len(path.widths) / max(1, len(points) - 1)))
-                width = float(path.widths[width_index])
-            source_length = (float(np.linalg.norm(source[index + 1] - source[index]))
-                             if len(source) == len(points) else mapped_length)
-            height = max(float(heights[index + 1]), 1e-12)
-            bead_thickness = settings.layer_height if path.thickness is None else path.thickness
-            width = width * (source_length / mapped_length) * (bead_thickness / height)
-            support.add(points[index], points[index + 1], normals[index + 1], height, width)
+    offset = chunk.layer_offset
+    for archive_index, (target, to_chunk) in enumerate(archives):
+        first = None
+        last = offset
+        for path, mapped in read_paths(target):
+            audit.checkpoint()
+            if first is None:
+                first = path.layer
+            layer = offset+path.layer-first
+            last = max(last, layer)
+            path = replace(path, layer=layer, front=None)
+            mapped = replace(mapped, points=transform_points(to_chunk, mapped.points),
+                             normals=mapped.normals@to_chunk[:3,:3].T)
+            count += 1
+            points = np.asarray(mapped.points)
+            normals = np.asarray(mapped.normals)
+            if path.thickness is None:
+                thickness = np.full(len(points), settings.layer_height)
+            else:
+                thickness = (path.thickness * mapped.thickness_scales
+                             if mapped.thickness_scales is not None else np.full(len(points), path.thickness))
+            if path.thickness is not None:
+                try:
+                    support.check_path(points, normals, thickness, path.role, audit,
+                                       {'chunk': chunk.id, 'layer': path.layer, 'contour': count,
+                                        'partition_support_preflight': True})
+                except PlanningError as exc:
+                    if exc.code != 'UNSUPPORTED_DEPOSITION':
+                        raise
+                    raise PlanningError(
+                        'FIELD_PARTITION_SUPPORT',
+                        'Prepared attachment-partition paths lack nominal material support: ' + str(exc),
+                        phase='geometry_preparation', machine_printability='undetermined',
+                        layout=layout, layer=path.layer, contour=count,
+                        unsupported_samples=exc.details.get('unsupported_samples'),
+                        first_unsupported_sample=exc.details.get('first_unsupported_sample')) from exc
+            heights = np.broadcast_to(thickness, len(points))
+            source = np.asarray(mapped.source_points) if mapped.source_points is not None else points
+            for point_index in range(len(points) - 1):
+                mapped_length = float(np.linalg.norm(points[point_index + 1] - points[point_index]))
+                if mapped_length < 1e-8:
+                    continue
+                width = settings.line_width
+                if path.widths is not None:
+                    width_index = min(len(path.widths) - 1,
+                                      int(point_index * len(path.widths) / max(1, len(points) - 1)))
+                    width = float(path.widths[width_index])
+                source_length = (float(np.linalg.norm(source[point_index + 1] - source[point_index]))
+                                 if len(source) == len(points) else mapped_length)
+                height = max(float(heights[point_index + 1]), 1e-12)
+                bead_thickness = settings.layer_height if path.thickness is None else path.thickness
+                width = width * (source_length / mapped_length) * (bead_thickness / height)
+                support.add(points[point_index], points[point_index+1], normals[point_index+1], height, width)
+        offset = last+1
+        if pieces is not None:
+            piece = pieces[archive_index][0]
+            completed = trimesh.Trimesh(transform_points(to_chunk, piece.mesh.vertices),
+                                        piece.mesh.faces, process=False)
+            support.substrates.append(completed)
 
 
 def _partitioned_chunk_paths(chunk, settings, audit, original_error, *, preformed_shell=False,
@@ -491,7 +512,7 @@ def _partitioned_chunk_paths(chunk, settings, audit, original_error, *, preforme
             with advisory_geometry():
                 archives = _prepare_chart_pieces(chunk, settings, audit, pieces, layout, preformed_shell,
                                                  partition_level=partition_level)
-                _validate_partition_support(chunk, settings, audit, archives, layout)
+                _validate_partition_support(chunk, settings, audit, archives, layout, pieces=pieces)
         except Cancelled:
             raise
         except PlanningError as error:

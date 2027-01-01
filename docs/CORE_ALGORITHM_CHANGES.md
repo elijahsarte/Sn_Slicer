@@ -1,3 +1,46 @@
+# 2027-01-01.421 — include completed piece solids in partition support preflight
+
+## Previous behavior and exact evidence
+
+The `.420` `stress_15/14.stl` run `20270101T230626-3d6c998d` split the former
+root branch and prepared all 16 pieces of layout 6, then rejected the layout
+with `FIELD_PARTITION_SUPPORT`: piece `chunk-002-chart-02` (volume 43.2675
+mm³, a continuation attached to root `chunk-002-chart-01`) failed its first
+local layer at global layer 35, path 85, with 46 of 129 wall samples lacking
+support.  When `chunk-002-chart-02` was planned, its planner used its parent
+piece solid `piece.substrate` as a substrate and accepted the path.  The
+combined support preflight only placed `chunk.substrate` in
+`MaterialSupport.substrates` and replayed earlier pieces as beads; it did not
+add the completed parent piece as a solid substrate, so the rotated
+continuation's bottom interface was not recognized even though the cut face
+was present.
+
+## New behavior
+
+- `_validate_partition_support` now walks the prepared archives in publication
+  order directly and, after each piece's paths are validated and added as
+  beads, appends that completed piece's mesh (transformed into the chunk
+  frame) to `support.substrates` for all later pieces.  Each piece still uses
+  the original chunk substrate plus all completed earlier piece solids, which
+  matches the solid parent substrate used when that piece's paths were
+  planned.
+- Current-piece material is never added to its own substrate before its path
+  check; every path still passes the exact nominal support check, and the
+  volume/attachment/dependency gates remain unchanged.
+
+## Files
+
+- `sn_slicer/preparation.py`: incremental completed-piece solid substrates in
+  partition support preflight.
+- `sn_slicer/algorithm.py`: revision `2027-01-01.421` and change identifier.
+- `docs/CORE_ALGORITHM_CHANGES.md`: this section.
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. .venv/bin/python -m pytest -q tests/test_field_preparation_v114.py tests/test_attachment_partition.py tests/test_cavity_owner_v237.py` → 15 passed.
+- Replaying the archived prepared paths of `20270101T230626-3d6c998d` layout 6 with the new preflight passes the former first-layer failure at path 85 and advances to path 101 (6 of 129 samples unsupported near a genuine later-piece overhang at `(22.629, 1.607, 12.514)` mm), which is still rejected honestly; the check was not weakened.
+
+
 # 2027-01-01.420 — append finer balanced attachment layouts after coarse support rejection
 
 ## Previous behavior and exact evidence
