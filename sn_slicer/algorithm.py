@@ -1,8 +1,9 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2027-01-01.407"
+ALGORITHM_REVISION = "2027-01-01.408"
 ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES.md"
 ALGORITHM_CHANGES = (
+    "cap-optional-normal-clearance-slices-to-the-current-enclosing-deadline-so-the-small-floor-share-cannot-extend-an-almost-expired-parent-deadline",
     "give-the-bounded-private-arc-subdivision-proof-a-larger-share-of-the-enclosing-segment-deadline-while-keeping-a-fallback-reserve-so-an-expired-partial-arc-trial-does-not-cause-the-normal-search-to-repeat-the-same-work-and-hit-segment-time-limit",
     "require-every-generated-attachment-partition-piece-to-meet-the-configured-minimum-chunk-volume-and-bound-preformed-shell-piece-layouts-to-one-nested-piece-level-so-under-minimum-slivers-and-deep-piece-repartition-loops-can-no-longer-repeat-field-chart-search-or-unprintable-thin-chunk-rejections",
     "allow-hollow-chunks-with-a-skin-context-to-use-the-checked-preformed-shell-attachment-partition-fallback-after-a-field-chart-failure-while-keeping-the-primary-layout-and-internal-cut-guards",

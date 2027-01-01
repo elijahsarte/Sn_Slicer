@@ -2630,6 +2630,15 @@ class Planner:
             if left<=0.:
                 self.audit.checkpoint()
                 return
+            # Never let the optional slice extend an almost-expired enclosing
+            # deadline.  The floor share (.25 s) can exceed a tiny remaining
+            # parent allowance; cap it from the current enclosing remainder.
+            current=(self.audit.remaining_deadline()
+                     if hasattr(self.audit,'remaining_deadline') else None)
+            if current is not None:left=min(left,current)
+            if left<=0.:
+                self.audit.checkpoint()
+                return
             try:
                 with self.audit.deadline(left,point=point,
                                          chunk=self._context.get('chunk'),

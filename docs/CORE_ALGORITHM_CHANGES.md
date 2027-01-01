@@ -1,3 +1,43 @@
+# 2027-01-01.408 — cap optional normal-clearance slices to the enclosing deadline
+
+## Previous behavior and exact evidence
+
+The `.406` `stress_15/08.stl` failure traceback ended in
+`planner.py:_bounded_normal_clearance_groups`, which computes a local slice
+share with a minimum floor of `0.25 s` and then opens
+`self.audit.deadline(left)`.  `Audit.deadline` replaces the active planning
+deadline with `now + seconds`; it does not cap an optional child slice to the
+enclosing deadline.  When the enclosing segment had less than `0.25 s` left,
+that floor could extend the optional slice past the enclosing deadline.  The
+same slice then expired inside the generator, and the handler called
+`self.audit.checkpoint()`, which raised the enclosing `SEGMENT_TIME_LIMIT`.
+
+## New behavior
+
+- `sn_slicer/planner.py:_bounded_normal_clearance_groups` now reads the
+  current enclosing remainder immediately before opening each optional slice
+  and caps the slice length to `min(left, current)`.  If the enclosing deadline
+  is already exhausted, it performs the ordinary checkpoint and returns
+  without extending time or answering the segment.
+- All yielded groups, exact endpoint checks, work accounting and enclosing
+  segment timeout behavior remain unchanged.
+
+## Files
+
+- `sn_slicer/planner.py`: cap optional normal-clearance slices to the current
+  enclosing deadline.
+- `sn_slicer/algorithm.py`: revision `2027-01-01.408` and change identifier.
+- `docs/CORE_ALGORITHM_CHANGES.md`: this section.
+- `tests/test_bounded_normal_deadline_v408.py`: deterministic regression for
+  the cap against a tiny enclosing remainder.
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. .venv/bin/python -m pytest -q
+  tests/test_bounded_normal_deadline_v408.py tests/test_analytic_wrist.py`:
+  43 passed.  The regression requires the optional slice to be capped to the
+  current enclosing remainder and never opens a longer child deadline.
+
 # 2027-01-01.407 — budget the private arc-subdivision proof from the enclosing segment deadline
 
 ## Previous behavior and exact evidence
