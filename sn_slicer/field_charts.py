@@ -156,6 +156,20 @@ def planar_chart(chunk, settings, audit, proposals, *, start_number=0):
         inverse=np.linalg.inv(matrix)
         mesh=chunk.mesh.copy();mesh.apply_transform(inverse)
         parent=chunk.substrate.copy();parent.apply_transform(inverse)
+        # A flat parent contact face must stay parallel to the build planes.
+        # Tilting it can still satisfy the solid layer-order proposal while the
+        # actual first layer leaves the printed parent face, so reject it with
+        # the same rule used by rigid_field before any area overlay.
+        original_support=np.asarray(chunk.support_points)
+        if len(original_support)>1:
+            support=transform_points(inverse,original_support)
+            if (float(np.ptp(original_support[:,2]))<=settings.chord_tolerance
+                    and float(np.ptp(support[:,2]))>settings.chord_tolerance):
+                audit.emit('field_planar_rejected','Rejected a planar chart that tilts a flat parent attachment plane',
+                           data={'proposal':number,'reason':'flat_attachment_tilted',
+                                 'attachment_z_span_mm':float(np.ptp(original_support[:,2])),
+                                 'transformed_z_span_mm':float(np.ptp(support[:,2]))})
+                continue
         # Native B-rep section provenance refers to the imported original
         # frame, even if this rigid rotation happens to preserve its bounds.
         mesh.metadata.pop('native_section',None)
@@ -270,6 +284,16 @@ def _search_field_chart(chunk,settings,audit):
         mesh=chunk.mesh.copy();mesh.apply_transform(inverse)
         bed=chunk.substrate.copy();bed.apply_transform(inverse)
         support=transform_points(inverse,chunk.support_points)
+        original_support = np.asarray(chunk.support_points)
+        if (len(original_support) > 1
+                and float(np.ptp(original_support[:, 2])) <= settings.chord_tolerance
+                and float(np.ptp(support[:, 2])) > settings.chord_tolerance):
+            raise PlanningError('FIELD_SUBSTRATE_CHART',
+                'A rigid slicing chart would tilt the flat parent attachment plane away from the layer planes. The chart would start inside the parent or expose an unsupported low layer; use a chart that keeps the attachment plane horizontal or partition the piece.',
+                phase='geometry_preparation', machine_printability='undetermined',
+                kinematics_evaluated=False, rigid_chart_proposal=number,
+                attachment_z_span_mm=float(np.ptp(original_support[:, 2])),
+                transformed_z_span_mm=float(np.ptp(support[:, 2])))
         audit.emit('field_chart_proposal','Testing a rigid slicing chart with the real curved attachment retained',
                    data={'chunk':chunk.id,'proposal':number,'chart_to_chunk':matrix,
                          'source_extent_below_attachment_mm':under,'boundary_changed':False,

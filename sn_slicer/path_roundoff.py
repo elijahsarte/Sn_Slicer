@@ -123,6 +123,54 @@ def _one_sided_transfers(ids, neighbors, lengths, source_lengths, amounts, bound
     return result
 
 
+VOLUME_SCALE_JUMP_RATIO=2.0
+
+
+def integrate_volume_amounts(base_amounts,scales,audit,*,ratio=VOLUME_SCALE_JUMP_RATIO):
+    """Integrate discontinuous tetrahedron volume scales with exact path total.
+
+    A prepared edge with a scale jump larger than ``ratio`` is conservatively
+    assigned the smaller endpoint scale. The filament difference from the
+    trapezoidal rule is redistributed in proportion to the uncorrected base
+    source extrusion, so the path's exact original trapezoidal total is kept.
+    """
+    base_amounts=np.asarray(base_amounts,float);scales=np.asarray(scales,float)
+    trapezoid=base_amounts*(scales[:-1]*0.5+scales[1:]*0.5)
+    info={'threshold_ratio':float(ratio),'corrected_edges':0,'deficit_mm':0.,
+          'redistribution_factor':1.,'jump_mask':np.zeros(len(trapezoid),bool),
+          'reallocation':np.zeros(len(trapezoid)),'adjusted':False}
+    if len(trapezoid)==0 or len(scales)<2:
+        return trapezoid,info
+    hi=np.maximum(scales[:-1],scales[1:]);lo=np.minimum(scales[:-1],scales[1:])
+    jump=hi>ratio*lo
+    if not jump.any():
+        return trapezoid,info
+    reduced=trapezoid.copy()
+    reduced[jump]=base_amounts[jump]*lo[jump]
+    total=float(trapezoid.sum());before=float(reduced.sum());deficit=total-before
+    weights=base_amounts*(~jump)
+    if weights.sum()<=0:
+        weights=base_amounts.copy()
+    weight_total=float(weights.sum())
+    if weight_total<=0 or not np.isfinite(deficit) or deficit<0:
+        return trapezoid,info
+    reallocation=deficit*weights/weight_total
+    amounts=reduced+reallocation
+    residual=total-float(amounts.sum())
+    if residual:
+        amounts[int(np.argmax(weights))]+=residual
+    info.update(adjusted=True,corrected_edges=int(jump.sum()),deficit_mm=deficit,
+                redistribution_factor=1.+deficit/max(before,np.finfo(float).eps),
+                jump_mask=jump,reallocation=reallocation)
+    audit.emit('volume_scale_jump_conservation',
+               'Assigned discontinuous volume-scale edges the lower endpoint scale and conserved the exact path filament total',
+               level='DEBUG',data={**{k:v for k,v in info.items() if k not in ('jump_mask','reallocation')},
+                                   'corrected_edge_indices':np.flatnonzero(jump).tolist(),
+                                   'filament_dropped':0.},
+               math={'rule':'E_reduced = E_base*min(J_start,J_end) on edges with J_high > ratio*J_low; deficit = sum(E_trapezoid)-sum(E_reduced); E_final = E_reduced + deficit*E_base_uncorrected/sum(E_base_uncorrected); exact path sum is restored'})
+    return amounts,info
+
+
 def conserve_roundoff(lengths,source_lengths,amounts,filament_per_mm,settings,role,audit,
                       *, mapped_field=False, field_profile=None, field_normals=None):
     usable=lengths>=PATH_POSITION_EPSILON

@@ -161,6 +161,64 @@ def test_free_heading_clears_a_channel_when_preserved_seed_headings_collide(tmp_
     finally:audit.close()
 
 
+def test_normal_clearance_margin_filters_before_exact_endpoint(tmp_path,monkeypatch):
+    import trimesh
+    from sn_slicer.planner import Planner
+    from sn_slicer.geometry import Document
+    settings=Settings(record_state=False,record_replay=False,visual_enabled=False)
+    audit=Audit(settings,tmp_path)
+    try:
+        planner=Planner(Document(trimesh.creation.box(),'cone-test','test',np.zeros(3)),rig(),settings,audit)
+        planner.q[2]=40
+        point=np.array([1.,0.,40.]);normal=np.array([0.,0.,1.]);tangent=np.array([1.,0.,0.])
+        from types import SimpleNamespace
+        world=planner.world
+        world.material_geometry=object();world.centers=[np.zeros(3)];world.radii=[.1]
+        world.material_geometry_sphere_count=1
+        monkeypatch.setattr(world,'has_material_geometry',lambda:True)
+        monkeypatch.setattr(world,'endpoint_margin_context',lambda contact:None)
+        exact=[]
+        monkeypatch.setattr(planner,'_endpoint_clear',
+                            lambda pose,contact:exact.append(contact) or SimpleNamespace(clear=True))
+        monkeypatch.setattr(world,'endpoint_clearance_margin',lambda pose,contact,cap=1.,context=None:0.)
+        assert list(planner._normal_clearance_groups(point,normal,tangent,True,'rotary'))==[]
+        assert exact==[]
+        monkeypatch.setattr(world,'endpoint_clearance_margin',lambda pose,contact,cap=1.,context=None:cap)
+        options,mode=next(planner._normal_clearance_groups(point,normal,tangent,True,'rotary'))
+        assert options and mode=='rotary' and exact
+        assert all(c.orientation_error<=settings.orientation_tolerance for c in options)
+    finally:audit.close()
+
+
+def test_strict_normal_families_leave_quality_fallback_allowance(tmp_path,monkeypatch):
+    import time
+    import trimesh
+    from sn_slicer.planner import Planner
+    from sn_slicer.geometry import Document
+    settings=Settings(record_state=False,record_replay=False,visual_enabled=False)
+    audit=Audit(settings,tmp_path)
+    try:
+        planner=Planner(Document(trimesh.creation.box(),'cone-test','test',np.zeros(3)),rig(),settings,audit)
+        calls=[]
+        def slow_normal(point,normal,tangent,rotary,mode,**kwargs):
+            calls.append((rotary,mode))
+            while True:
+                time.sleep(.005)
+                planner.audit.checkpoint()
+            yield [],mode
+        monkeypatch.setattr(planner,'_normal_clearance_groups',slow_normal)
+        point=np.array([1.,0.,40.]);normal=np.array([0.,0.,1.]);tangent=np.array([1.,0.,0.])
+        with audit.deadline(1.):
+            began=time.monotonic()
+            assert list(planner._bounded_normal_clearance_groups(point,normal,tangent,True,'rotary'))==[]
+            assert list(planner._bounded_normal_clearance_groups(point,normal,tangent,False,'planar_fallback'))==[]
+            elapsed=time.monotonic()-began
+            assert elapsed<.9
+            assert audit.remaining_deadline()>.35
+        assert calls==[(True,'rotary'),(False,'planar_fallback')]
+    finally:audit.close()
+
+
 @pytest.mark.parametrize('sequence',['XYZ','XZY'])
 def test_pure_yaw_preserves_exact_horizontal_height(tmp_path, sequence):
     machine = rig(sequence)

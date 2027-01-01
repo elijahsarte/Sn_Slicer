@@ -204,6 +204,7 @@ class CollisionWorld:
     """
     def __init__(self, kinematics, settings, audit, component_meshes=None):
         self.kinematics, self.settings, self.audit = kinematics, settings, audit
+        self._sweep_blocked = OrderedDict()
         self.machine = kinematics.machine
         self.components = [c for c in self.machine.components if c.collision and c.geometry.kind != "none"]
         self._collision_pairs = tuple((a,b) for i,a in enumerate(self.components)
@@ -503,8 +504,17 @@ class CollisionWorld:
         return self._nearby_many(transform_points(frame,centers),radii+self.machine.clearance+extra+1e-8,
                                  material_padding=True)
 
+    def _shape_nearby_groups(self,geometry,frame,bounds,extra=0.):
+        """Yield individual enclosing cover balls for exact incremental checks."""
+        kind=geometry.kind
+        centers,radii=_local_shape_cover(kind,geometry.radius,geometry.height,tuple(geometry.offset))
+        world=transform_points(frame,centers)
+        order=np.argsort(-radii)
+        for i in order:
+            yield world[i:i+1],radii[i:i+1]+self.machine.clearance+extra+1e-8
+
     @timed('collision.pose')
-    def check_pose(self, pose, contact=None, *, _sphere_prefix=None):
+    def check_pose(self, pose, contact=None, *, _sphere_prefix=None, only=None):
         self.kinematics.check_limits(pose.q)
         sphere_clear = True
         if _sphere_prefix is not None:
@@ -536,6 +546,8 @@ class CollisionWorld:
         for component in self.components:
             if component.name == self.machine.bed:
                 continue
+            if only is not None and component.name != only:
+                continue
             strict_cone=(getattr(self.settings,'strict_cone_tip_clearance',False) and component.name==self.machine.tool
                          and component.geometry.kind=='cone')
             if strict_cone and self.has_material_geometry():
@@ -565,6 +577,75 @@ class CollisionWorld:
                 if np.all(center_part > solid.bounds[0]) and np.all(center_part < solid.bounds[1]) and solid.contains([center_part])[0]:
                     return CollisionResult(False, "Machine component lies inside assumed prerequisite solid", (component.name, name))
             part_frame=inverse_bed@frames[component.name]
+            if (_sphere_prefix is None and self.has_material_geometry()
+                    and component.geometry.kind in ('sphere','cylinder','cone')):
+                # Query cover balls from largest to smallest and stop at the
+                # first non-exempt proxy collision whose complete real-bead
+                # separation either certifies the whole component or fails.
+                # Every ball is still visited when collisions are absent or all
+                # exempt near the deposition contact; decisions are identical.
+                from .material_collision import bead_separated
+                local_from_part = np.linalg.inv(frames[component.name]) @ bed_frame
+                groups = list(self._shape_nearby_groups(
+                        component.geometry,part_frame,self.bounds[component.name]))
+                if not groups:
+                    continue
+                # Query the union of all enclosing cover balls in one batched
+                # KD traversal. Its candidate set is exactly the union of
+                # separate ball queries; exact shape distances and the real
+                # bead-separation certificate still decide the outcome, so
+                # early-exit order cannot change any collision decision.
+                cover_centers = np.concatenate([centers for centers, _ in groups])
+                cover_radii = np.concatenate([radii for _, radii in groups])
+                nearby, radii = self._nearby_many(
+                    cover_centers,cover_radii,material_padding=True)
+                if len(nearby) == 0:
+                    continue
+                local = transform_points(local_from_part, nearby)
+                eligible = _within_bounds(local, self.bounds[component.name], radii+self.machine.clearance)
+                if not eligible.any():
+                    continue
+                if not eligible.all():
+                    local, nearby, radii = local[eligible], nearby[eligible], radii[eligible]
+                collided = _shape_collisions(local,component.geometry,self.bounds[component.name],radii+self.machine.clearance)
+                if not collided.any():
+                    continue
+                if contact is not None and component.name == self.machine.tool:
+                    near_contact = np.linalg.norm(nearby-contact, axis=1) <= self.machine.contact_allowance+radii
+                    tip_local = np.asarray(self.machine.tcp)
+                    axial = (local-tip_local) @ unit(self.machine.tool_up)
+                    collided &= ~(near_contact & (axial < self.machine.contact_allowance))
+                if not collided.any():
+                    continue
+                cut = 0.
+                if (contact is not None and component.name == self.machine.tool
+                        and component.geometry.kind == 'cone' and not strict_cone):
+                    local_contact = transform_points(np.linalg.inv(part_frame), contact)
+                    cut = cone_contact_cut(self.machine, component.geometry, local_contact)
+                if cut:
+                    # The intended outlet contact region may touch its bead,
+                    # so a whole-cone separating proof cannot include that
+                    # finite tip. Certify the remaining continuous body with
+                    # positive clearance and the whole cone with no
+                    # penetration, excluding only beads completely inside the
+                    # same conservative contact ball the proxy exemption uses.
+                    exemption = (
+                        contact, self.machine.contact_allowance,
+                        transform_points(part_frame, np.asarray(self.machine.tcp)),
+                        part_frame[:3, :3] @ unit(self.machine.tool_up))
+                    certified = (
+                        bead_separated(self,component,pose,self.material_geometry,
+                                       matrix=part_frame,tip_cut=cut)
+                        and bead_separated(self,component,pose,self.material_geometry,
+                                           matrix=part_frame,allow_touch=True,
+                                           contact_exemption=exemption))
+                else:
+                    certified = bead_separated(self,component,pose,self.material_geometry,
+                                               matrix=part_frame)
+                if certified:
+                    sphere_clear = False
+                    continue
+                return CollisionResult(False, "Tool or machine intersects already deposited material", (component.name, "printed_material"))
             if _sphere_prefix is None:
                 nearby, radii = self._shape_nearby(component.geometry,part_frame,self.bounds[component.name])
             else:
@@ -614,16 +695,193 @@ class CollisionWorld:
                 return CollisionResult(False, "Tool or machine intersects already deposited material", (component.name, "printed_material"))
         return CollisionResult(True, _sphere_clear=sphere_clear)
 
+    def endpoint_margin_context(self, contact):
+        """Precompute advisory tool-proxy candidate spheres for one contact.
+
+        This cache is only for repeated search-guidance margin queries. It
+        stores the conservative sphere subset around the fixed endpoint
+        contact and validates material identity/count before reuse; exact
+        check_pose/_endpoint_clear still decides every accepted pose.
+        """
+        if not self.has_material_geometry():return None
+        material=self.material_geometry
+        centers_all=np.asarray(self.centers);radii_all=np.asarray(self.radii)
+        contact=np.asarray(contact,dtype=float)
+        result={'material':(id(material),len(centers_all),len(material.beads)),
+                'components':{}}
+        strict_cone=getattr(self.settings,'strict_cone_tip_clearance',False)
+        for component in self.components:
+            if (component.name!=self.machine.tool or strict_cone
+                    or component.geometry.kind not in ('sphere','cylinder','cone')):
+                continue
+            bounds=self.bounds[component.name]
+            tcp=np.asarray(self.machine.tcp,dtype=float)
+            corners=np.array([[x,y,z] for x in (bounds[0,0],bounds[1,0])
+                              for y in (bounds[0,1],bounds[1,1])
+                              for z in (bounds[0,2],bounds[1,2])])
+            reach=float(np.linalg.norm(corners-tcp,axis=1).max())
+            mask=(np.linalg.norm(centers_all-contact,axis=1)
+                  <=reach+radii_all+self.machine.clearance+1e-6)
+            centers=centers_all[mask].copy();radii=radii_all[mask].copy()
+            result['components'][component.name]={
+                'centers':centers,'radii':radii,
+                'near_slack':(self.machine.contact_allowance+radii
+                              -np.linalg.norm(centers-contact,axis=1))}
+        return result
+
+    def endpoint_clearance_margin(self, pose, contact=None, cap=1.0, *, context=None):
+        """Advisory signed clearance margin for bounded endpoint posture search.
+
+        Positive values are only a search heuristic. Every accepted pose still
+        needs the unchanged exact check_pose/_endpoint_clear proof. For box
+        components the value mirrors the exact separating-plane support gap
+        used by bead_separated; for the tool primitive it mirrors the current
+        cover-sphere collision and contact-exemption margin. Unsupported
+        components fall back to their exact component check.
+        """
+        cap=float(cap);best=cap
+        frames=pose.frames;inverse_bed=np.linalg.inv(frames[self.machine.bed])
+        for a,b in self._collision_pairs:
+            ka,kb=self._box_geometry[a.name],self._box_geometry[b.name]
+            ca=transform_points(frames[a.name],ka[0]);cb=transform_points(frames[b.name],kb[0])
+            if box_overlap(ca,frames[a.name][:3,:3],ka[1],cb,frames[b.name][:3,:3],kb[1],
+                           self.machine.clearance/2):
+                return -cap
+        if not self.has_material_geometry():
+            return cap if self.check_pose(pose,contact).clear else -cap
+        material=self.material_geometry
+        from itertools import islice
+        from .material_collision import _component_projection,_radial_norm
+        strict_cone=getattr(self.settings,'strict_cone_tip_clearance',False)
+        for component in self.components:
+            if component.name==self.machine.bed:continue
+            bounds=self.bounds[component.name]
+            matrix=inverse_bed@frames[component.name]
+            kind=component.geometry.kind
+            if kind=='box':
+                rotation=matrix[:3,:3]
+                middle=transform_points(matrix,bounds.mean(axis=0))
+                extent=np.abs(rotation)@((bounds[1]-bounds[0])*.5)
+                margin=self.machine.clearance+1e-8
+                candidates=iter(material.index.intersection(
+                    tuple(middle-extent-margin)+tuple(middle+extent+margin)))
+                offset=transform_points(matrix,component.geometry.offset)
+                worst=float('inf');batch=16
+                while ids:=list(islice(candidates,batch)):
+                    centers,axes,half=material.geometry_arrays(ids)
+                    delta=centers-middle
+                    delta/=np.maximum(np.linalg.norm(delta,axis=1)[:,None],1e-20)
+                    directions=np.empty((len(centers),7,3))
+                    directions[:,:3]=axes.transpose(0,2,1)
+                    directions[:,3:6]=rotation.T
+                    directions[:,6]=delta
+                    lo,hi=_component_projection(component,matrix,bounds,middle,directions,offset=offset)
+                    local=np.einsum('bki,bij->bkj',directions,axes)
+                    ext=(half[:,0,None]*np.abs(local[:,:,0])
+                         +half[:,1,None]*_radial_norm(local)
+                         +half[:,2,None]*np.abs(local[:,:,2]))
+                    proj=np.einsum('bki,bi->bk',directions,centers)
+                    gaps=np.maximum(lo-(proj+ext),(proj-ext)-hi)
+                    worst=min(worst,float(gaps.max(axis=1).min()))
+                    if worst<=self.machine.clearance-cap:return -cap
+                    batch=256
+                if worst<float('inf'):
+                    best=min(best,worst-self.machine.clearance)
+                    if best<=-cap:return -cap
+                continue
+            if (component.name==self.machine.tool and contact is not None
+                    and kind in ('sphere','cylinder','cone') and not strict_cone):
+                local_from_part=np.linalg.inv(frames[component.name])@frames[self.machine.bed]
+                cached=None
+                if (context is not None
+                        and context.get('material')==(id(material),len(self.centers),len(material.beads))):
+                    cached=context.get('components',{}).get(component.name)
+                if cached is not None:
+                    centers_c=cached['centers'];radii= cached['radii']
+                    if len(centers_c):
+                        local=transform_points(local_from_part,centers_c)
+                        eligible=_within_bounds(local,bounds,radii+self.machine.clearance)
+                        if eligible.any():
+                            local_c=local[eligible];radii_c=radii[eligible]
+                            collided=_shape_collisions(local_c,component.geometry,bounds,
+                                                       radii_c+self.machine.clearance)
+                            if collided.any():
+                                axial=((local_c[collided]-np.asarray(self.machine.tcp))
+                                       @unit(self.machine.tool_up))
+                                near_slack=cached['near_slack'][eligible][collided]
+                                slack=np.minimum(self.machine.contact_allowance-axial,near_slack)
+                                best=min(best,float(slack.min()))
+                                if best<=-cap:return -cap
+                    continue
+                groups=list(self._shape_nearby_groups(component.geometry,matrix,bounds))
+                if not groups:continue
+                cover_centers=np.concatenate([g[0] for g in groups])
+                cover_radii=np.concatenate([g[1] for g in groups])
+                nearby,radii=self._nearby_many(cover_centers,cover_radii,material_padding=True)
+                if len(nearby)==0:continue
+                local=transform_points(local_from_part,nearby)
+                eligible=_within_bounds(local,bounds,radii+self.machine.clearance)
+                if not eligible.any():continue
+                if not eligible.all():
+                    local,nearby,radii=local[eligible],nearby[eligible],radii[eligible]
+                collided=_shape_collisions(local,component.geometry,bounds,
+                                           radii+self.machine.clearance)
+                if not collided.any():continue
+                local_c=local[collided];centers_c=nearby[collided];radii_c=radii[collided]
+                axial=(local_c-np.asarray(self.machine.tcp))@unit(self.machine.tool_up)
+                slack=np.minimum(
+                    self.machine.contact_allowance-axial,
+                    self.machine.contact_allowance+radii_c
+                    -np.linalg.norm(centers_c-np.asarray(contact),axis=1))
+                best=min(best,float(slack.min()))
+                if best<=-cap:return -cap
+                continue
+            if not self.check_pose(pose,contact,only=component.name).clear:
+                return -cap
+        return float(max(-cap,min(cap,best)))
+
     def _check_swept_pose(self, pose, contact):
         if self.assumed_solids or getattr(self.settings,'strict_cone_tip_clearance',False):
             return self.check_pose(pose, contact)
         if self.centers is not self._sweep_occupancy[0] or self.radii is not self._sweep_occupancy[1]:
             self._sweep_occupancy = self.centers, self.radii
             self._sweep_clear = OrderedDict()
-        key = (id(pose), None if contact is None else np.asarray(contact, dtype=float).tobytes(),
+            self._sweep_blocked = OrderedDict()
+        # check_pose compares material centers, assumed solids and the
+        # contact point in the bed/part frame, and machine-component pairs by
+        # their relative transforms. Therefore its result depends only on
+        # each colliding component's transform relative to the bed frame,
+        # not on the absolute world placement or on non-colliding carriage
+        # transforms. Distinct yaw allocations and Euler winding aliases of
+        # the same posture share these relative frames (FK differences are
+        # below 1e-14) and had repeated the complete material proof. Key by
+        # the rounded bed-relative frames of the colliding components; the
+        # 1e-10 rounding only collapses floating-point aliases, far below
+        # every configured collision tolerance. Only clear proxy results
+        # enter this cache; appended material still forces the prefix recheck
+        # below and failed results are still compared with the material
+        # prefix marker.
+        frames = pose.frames
+        inverse_bed = np.linalg.inv(frames[self.machine.bed])
+        relative = tuple(np.round(inverse_bed @ frames[component.name], 10).tobytes()
+                         for component in self.components)
+        key = (relative,
+               None if contact is None else np.ascontiguousarray(contact, dtype=np.float64).tobytes(),
                self.machine.clearance, self.machine.contact_allowance, self.machine.nozzle_diameter, getattr(self.settings,'strict_cone_tip_clearance',False))
         prior = self._sweep_clear.get(key)
         count = len(self.centers)
+        blocked = self._sweep_blocked.get(key)
+        if blocked is not None:
+            prior_count, marker, blocked_result = blocked
+            if (count >= prior_count and (prior_count == 0 or (count and self.centers[prior_count-1] is marker))):
+                # Additional deposited beads cannot remove an already
+                # certified collision. Reuse the exact failure witness while
+                # the old sphere prefix is unchanged.
+                self._sweep_blocked.move_to_end(key)
+                return CollisionResult(blocked_result.clear, blocked_result.reason,
+                                       blocked_result.pair, blocked_result.fraction,
+                                       blocked_result.samples, blocked_result._sphere_clear)
+            self._sweep_blocked.pop(key, None)
         prior_count = prior[1] if prior is not None else -1
         if (prior is not None and 0 <= count-prior_count <= 128
                 and (prior_count == 0 or self.centers[prior_count-1] is prior[2])):
@@ -637,14 +895,25 @@ class CollisionWorld:
                 result = self.check_pose(pose, contact, _sphere_prefix=prior_count)
         else:
             result = self.check_pose(pose, contact)
-        if getattr(result, "_sphere_clear", False):
+        if result.clear and getattr(result, "_sphere_clear", False):
             marker = self.centers[-1] if count else None
             self._sweep_clear[key] = pose, count, marker
             self._sweep_clear.move_to_end(key)
-            if len(self._sweep_clear) > 32:
+            if len(self._sweep_clear) > 256:
                 self._sweep_clear.popitem(last=False)
-        else:
+        elif not result.clear:
             self._sweep_clear.pop(key, None)
+            marker = self.centers[count-1] if count else None
+            self._sweep_blocked[key] = (count, marker, result)
+            self._sweep_blocked.move_to_end(key)
+            if len(self._sweep_blocked) > 256:
+                self._sweep_blocked.popitem(last=False)
+        else:
+            # A clear result obtained by a full bead proof is not reused:
+            # appended material can invalidate it and the proof is not a
+            # simple all-clear sphere certificate.
+            self._sweep_clear.pop(key, None)
+            self._sweep_blocked.pop(key, None)
         return result
 
     def axisymmetric_tool_material_clear(self,point,up,contact=None):
@@ -711,29 +980,46 @@ class CollisionWorld:
 
     @timed('collision.material_clearance')
     def material_clearance(self,pose,contact,cap):
-        """Capped component-to-bead margin for advisory scheduling only."""
+        """Capped component-to-bead margin for advisory scheduling only.
+
+        A capped query initially searches a small radius. If the true margin
+        is within that radius, every bead outside the returned cover envelope
+        has a strictly larger proxy lower bound, so the exact minimum is
+        already known. Otherwise the radius expands to the best margin found
+        (bounded by cap), and the same exact distance predicate is evaluated.
+        """
         inverse_bed=np.linalg.inv(pose.frames[self.machine.bed]);best=float(cap)
+        cap=float(cap)
+        if cap<=0:return cap
         for component in self.components:
             if component.name==self.machine.bed:continue
             matrix=pose.frames[component.name];bounds=self.bounds[component.name]
-            center=transform_points(inverse_bed@matrix,bounds.mean(axis=0))
-            nearby,radii=self._shape_nearby(component.geometry,inverse_bed@matrix,bounds,cap)
-            if not len(nearby):continue
-            local=transform_points(np.linalg.inv(matrix)@pose.frames[self.machine.bed],nearby)
+            frame=inverse_bed@matrix
+            local_from_part=np.linalg.inv(matrix)@pose.frames[self.machine.bed]
             strict_cone=(getattr(self.settings,'strict_cone_tip_clearance',False) and component.name==self.machine.tool
                          and component.geometry.kind=='cone')
-            local_contact=(transform_points(np.linalg.inv(matrix)@pose.frames[self.machine.bed],contact)
+            local_contact=(transform_points(local_from_part,contact)
                            if strict_cone and contact is not None else None)
             cut=cone_contact_cut(self.machine,component.geometry,local_contact) if strict_cone else 0.
-            distances=(cone_distance(local,component.geometry,tip_cut=cut) if component.geometry.kind=='cone'
-                       else signed_shape_distance(local,component.geometry,bounds))-radii-self.machine.clearance
-            if cut:
-                distances=np.minimum(distances,cone_distance(local,component.geometry)-radii)
-            if component.name==self.machine.tool and contact is not None and not strict_cone:
-                immediate=(np.linalg.norm(nearby-contact,axis=1)<=self.machine.contact_allowance+radii)
-                immediate&=((local-np.asarray(self.machine.tcp))@unit(self.machine.tool_up)<self.machine.contact_allowance)
-                distances=distances[~immediate]
-            if len(distances):best=min(best,float(distances.min()))
+            limit=min(cap,.5)
+            while True:
+                nearby,radii=self._shape_nearby(component.geometry,frame,bounds,limit)
+                component_best=None
+                if len(nearby):
+                    local=transform_points(local_from_part,nearby)
+                    distances=(cone_distance(local,component.geometry,tip_cut=cut) if component.geometry.kind=='cone'
+                               else signed_shape_distance(local,component.geometry,bounds))-radii-self.machine.clearance
+                    if cut:
+                        distances=np.minimum(distances,cone_distance(local,component.geometry)-radii)
+                    if component.name==self.machine.tool and contact is not None and not strict_cone:
+                        immediate=(np.linalg.norm(nearby-contact,axis=1)<=self.machine.contact_allowance+radii)
+                        immediate&=((local-np.asarray(self.machine.tcp))@unit(self.machine.tool_up)<self.machine.contact_allowance)
+                        distances=distances[~immediate]
+                    if len(distances):
+                        component_best=float(distances.min())
+                        if component_best<best:best=component_best
+                if limit>=cap or (component_best is not None and component_best<=limit):break
+                limit=min(cap,max(limit*2,(component_best+1e-6) if component_best is not None else limit*2))
         return best
 
     def travel_contact(self, pose, endpoints):

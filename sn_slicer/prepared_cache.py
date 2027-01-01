@@ -5,6 +5,7 @@ import importlib.metadata
 import json
 import re
 import shutil
+import sqlite3
 import tempfile
 import sys
 from pathlib import Path
@@ -88,6 +89,46 @@ def _copy_verified(entry, key, run, target, cache, *, check_index=True):
         return False
     finally:
         if temporary is not None: temporary.unlink(missing_ok=True)
+
+
+def resume_lineage_indexes(source, *, max_depth=16):
+    """Yield prepared-chunk indexes recorded by a resumed session's ancestors.
+
+    A resumed run may itself die before publishing its own index, or may
+    have recovered recorded source-run archives without republishing them.
+    Follow the saved ``resumed_from`` chain and read both ordinary and
+    parallel prepared-cache indexes, newest ancestor first. Callers still
+    verify every copied archive against the recorded SHA-256 before use.
+    """
+    from .snapshot import StateReader
+    path=Path(source)
+    seen_runs=set()
+    seen_files=set()
+    for _ in range(max_depth):
+        try:
+            run=path.parent.resolve()
+            if run in seen_runs or path in seen_files or not path.is_file():
+                break
+            seen_runs.add(run);seen_files.add(path)
+            reader=StateReader(path,recover=False)
+            try:
+                resumed=reader.state('resumed_from')
+            finally:
+                reader.close()
+            if not isinstance(resumed,dict) or not isinstance(resumed.get('file'),str):
+                break
+            next_path=Path(resumed['file'])
+            next_run=next_path.parent
+            entries={}
+            for name in ('prepared-cache.json','prepared-parallel-cache.json'):
+                for key,entry in _read_index(next_run,name).items():
+                    if key not in entries and isinstance(entry,dict):
+                        entries[key]=entry
+            if entries:
+                yield next_run, entries
+            path=next_path
+        except (OSError,ValueError,RuntimeError,sqlite3.DatabaseError):
+            break
 
 
 class PreparedCache:

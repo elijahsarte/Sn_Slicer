@@ -247,6 +247,9 @@ def _nearest_field_faces(mesh, centers, audit):
     return near
 
 
+MAXIMUM_VOLUME_STRETCH = 4.0
+
+
 def _candidate_rejections(rows):
     """Count the first failed chart gate without retaining full solver records."""
     counts = {}
@@ -257,6 +260,8 @@ def _candidate_rejections(rows):
             gate = 'nonfinite'
         elif row['minimum_volume_ratio'] <= .05:
             gate = 'volume'
+        elif row.get('maximum_volume_ratio', 0.) > MAXIMUM_VOLUME_STRETCH:
+            gate = 'stretch'
         elif not row['above_substrate']:
             gate = 'substrate'
         elif not row.get('normal_coherent', True):
@@ -585,7 +590,9 @@ class RotationField:
         curved_support = support_points is not None and len(support_points) > 0 and np.ptp(np.asarray(support_points)[:, 2]) > settings.chord_tolerance
         contact_fixed = np.unique(seed_vertices)
         contact_locked = np.flatnonzero(np.isin(self.cells,contact_fixed).all(axis=1)) if curved_support else []
-        preserve_contact = bool(curved_support and (len(contact_locked) or self._contact_mode=='preserve') and substrate is not None
+        attached_support = support_points is not None and len(support_points) > 0 and substrate is not None
+        preserve_contact = bool(attached_support and (not curved_support or len(contact_locked)
+                                                      or self._contact_mode=='preserve')
                                 and settings.instruction_shortcut_version >= 5)
         if curved_support and not preserve_contact:
             fixed = np.unique(seed_vertices)
@@ -698,6 +705,8 @@ class RotationField:
         if np.any(invalid_cells):
             raise PlanningError("FIELD_SINGULAR_CELL", "The original tetrahedral domain contains a singular or nonfinite cell",
                                 count=int(invalid_cells.sum()), cells=np.flatnonzero(invalid_cells)[:32])
+        from .field_normals import cell_shape_quality
+        cell_quality = cell_shape_quality(self.original, self.cells)
         tetrahedral_volume = float(np.abs(old_det).sum()/6)
         if abs(tetrahedral_volume-mesh.volume) > max(mesh.volume*1e-4, 1e-5):
             raise PlanningError("TET_VOLUME_MISMATCH", "Tetrahedralization changed enclosed volume; cavities or invalid boundaries require a different domain", source_volume=mesh.volume, tetrahedral_volume=tetrahedral_volume)
@@ -738,6 +747,7 @@ class RotationField:
         accepted = False
         nonfolding = False
         selected_method = None
+        self.shear_chart = None
         layer_domain = None
         tilt_candidates = []
         height_retry = None
@@ -753,10 +763,13 @@ class RotationField:
             edges = np.transpose(candidate[self.cells[:, 1:]]-candidate[self.cells[:, 0, None]], (0, 2, 1))
             ratios = np.linalg.det(edges)/old_det
             finite = bool(np.isfinite(candidate).all() and np.isfinite(ratios).all())
-            valid = finite and bool(np.all(ratios > 0.05))
+            valid = finite and bool(np.all((ratios > 0.05) & (ratios <= MAXIMUM_VOLUME_STRETCH)))
             above = finite and float(candidate[:, 2].min()) >= minimum_build_z
             record = {"method": method, "strength": fraction, "finite": finite,
-                      "minimum_volume_ratio": float(ratios.min()), "folded_or_collapsed_cells": int(np.count_nonzero(ratios <= 0.05)),
+                      "minimum_volume_ratio": float(ratios.min()),
+                      "maximum_volume_ratio": float(ratios.max()),
+                      "folded_or_collapsed_cells": int(np.count_nonzero(ratios <= 0.05)),
+                      "overstretched_cells": int(np.count_nonzero(ratios > MAXIMUM_VOLUME_STRETCH)),
                       "worst_cells": np.argsort(ratios)[:8], "minimum_z": float(candidate[:, 2].min()),
                       "support_minimum_z": support_minimum, "above_substrate": above,
                       "solver": solver, "supported_order": None}
@@ -770,7 +783,13 @@ class RotationField:
                     gradients=np.linalg.solve(jacobians.transpose(0,2,1),np.broadcast_to([[[0.],[0.],[1.]]],(len(self.cells),3,1)))[...,0]
                     normals=unit(gradients)
                     from .field_normals import coherent_vertex_normals
-                    averaged,normal_statistics=coherent_vertex_normals(self.original,self.cells,normals,np.abs(old_det))
+                    try:
+                        averaged,normal_statistics=coherent_vertex_normals(
+                            self.original,self.cells,normals,np.abs(old_det),quality=cell_quality)
+                    except TypeError as exc:
+                        if 'quality' not in str(exc):raise
+                        averaged,normal_statistics=coherent_vertex_normals(
+                            self.original,self.cells,normals,np.abs(old_det))
                     dots=np.einsum('ij,ikj->ik',normals,averaged[self.cells])
                     normal_coherent=bool(np.all(dots>1e-6))
                     record['minimum_forward_normal_cosine']=float(dots.min())
@@ -797,8 +816,10 @@ class RotationField:
                                                        build_gradient=gradients, allow_tilt=allow_tilt,
                                                        chart_to_chunk=chart_to_source)
                     try:
-                        transition = _support_transition(surface_mesh, settings, initial_bed=not curved_support,
-                                                         extra_support=extra_support, diagnostics=support_diagnostics)
+                        transition = _support_transition(surface_mesh, settings,
+                                                         initial_bed=not curved_support and not preserve_contact,
+                                                         extra_support=extra_support, diagnostics=support_diagnostics,
+                                                         printed_footprint=preserve_contact)
                         record["supported_order"] = transition is None
                         record["first_unsupported_height"] = None if transition is None else transition[0]
                         if transition is not None:
@@ -824,7 +845,7 @@ class RotationField:
             attempts.append(record)
             audit.emit("deformation_candidate", "Accepted field candidate" if record["accepted"] else "Rejected field candidate",
                        level="INFO" if record["accepted"] else "WARNING", data=record,
-                       math={"acceptance": "all finite; det(E_new)/det(E_old) > 0.05 for every cell; min(z) >= substrate_min - chord_tolerance; deformed layers supported",
+                       math={"acceptance": f"all finite; 0.05 < det(E_new)/det(E_old) <= {MAXIMUM_VOLUME_STRETCH:g} for every cell; min(z) >= substrate_min - chord_tolerance; deformed layers supported",
                              "strength": fraction, "method": method,
                              "gradient_energy": "sum_c |det(E_old)|/6 * ||E_new*inverse(E_old) - R_c||_F^2",
                              "repair_energy": "min 0.5*||delta/movement_limit||^2, subject to det ratios >= 0.051 in every incident cell; fixed contact vertices unchanged"})
@@ -1009,6 +1030,56 @@ class RotationField:
             audit.checkpoint()
             _, base, statistics = geodesic_retry
             inspect_geodesic(base, statistics, 1.95)
+        if (not accepted and settings.instruction_shortcut_version >= 6
+                and not curved_support and float(np.ptp(fixed_positions[:, 2])) <= settings.chord_tolerance):
+            # Original bounded fallback, not extracted from main.ipynb.  An
+            # affine height shear above the fixed build plane turns horizontal
+            # overhangs into printable slopes.  Each proposal still passes the
+            # unchanged fold, substrate, forward-normal and layer-order gates.
+            from .shear_chart import shear_candidates, apply_shear, overhang_slopes
+            audit.checkpoint()
+            bed_z = float(np.median(fixed_positions[:, 2]))
+            surface = boundary.mesh(self.original)
+            slopes, _ = overhang_slopes(surface, settings, bed_z)
+            proposals = []
+            if len(slopes):
+                try:
+                    original_transition = _support_transition(surface, settings,
+                                                              initial_bed=not curved_support and not preserve_contact,
+                                                              printed_footprint=preserve_contact)
+                except PlanningError as exc:
+                    if exc.code != 'OPEN_CONTOUR':
+                        raise
+                    original_transition = None
+                if original_transition is not None:
+                    # Keep every cell touching the fixed plane unshifted so the
+                    # first layer planes keep their original clearance.  End the
+                    # ramp two layers below the first unsupported original layer
+                    # so overhanging cells stay in the shear-null region.
+                    incident = np.any(np.isin(self.cells, fixed), axis=1)
+                    contact_top = float(self.original[np.unique(self.cells[incident]), 2].max())
+                    ramp_end = float(original_transition[0]) - 2.0 * settings.layer_height
+                    proposals = shear_candidates(surface, settings, bed_z, ramp_start=contact_top,
+                                                 ramp_end=ramp_end)
+            if proposals:
+                audit.emit("field_shear_search", "Trying bounded affine height-shear chart candidates",
+                           level="WARNING", data={"bed_z_mm": bed_z,
+                               "first_unsupported_original_mm": float(original_transition[0]),
+                               "proposals": len(proposals),
+                               "best_uncovered_overhang_area_mm2": proposals[0]["uncovered_overhang_area_mm2"],
+                               "ramp_start_mm": proposals[0]["ramp_start_mm"],
+                               "ramp_end_mm": proposals[0]["ramp_end_mm"]})
+            for index, proposal in enumerate(proposals):
+                if accepted: break
+                audit.checkpoint()
+                candidate = apply_shear(self.original, fixed, fixed_positions, proposal)
+                accepted, new_edges, ratios, surface_mesh = inspect(
+                    candidate, "affine_height_shear", 1., {"proposal": index, **proposal})
+                if accepted:
+                    warped, fraction, selected_method = candidate, 1., "affine_height_shear"
+                    from .shear_chart import chart_parameters
+                    self.shear_chart = chart_parameters(proposal, self.original)
+                    break
         audit.set_state("field_attempts", attempts)
         if not accepted:
             if any(not r.get('normal_coherent',True) for r in attempts):
@@ -1027,6 +1098,13 @@ class RotationField:
                           f" In the first shape ({first['strength']:.1%} rotation strength), the section"
                           f" above {height:.3f} mm in deformed coordinates extends beyond the previous section's"
                           f" {settings.max_overhang:g}° overhang allowance.")
+            elif any(record['finite'] and record['minimum_volume_ratio']>.05
+                     and record.get('maximum_volume_ratio', 0.)>MAXIMUM_VOLUME_STRETCH
+                     for record in attempts):
+                code = 'FIELD_CHART_SEARCH'
+                reason = ('Noninverting field candidates were found, but every candidate expands at least one'
+                          f' tetrahedron beyond the {MAXIMUM_VOLUME_STRETCH:g}x bounded volume ratio. Smaller'
+                          ' attached pieces or a different attachment coordinate chart are needed.')
             elif any(record['finite'] and record['minimum_volume_ratio']>.05 for record in attempts):
                 code = 'FIELD_SUBSTRATE_ORDER'
                 reason = ('Noninverting field candidates were found, but they begin below the attachment\'s'
@@ -1065,7 +1143,9 @@ class RotationField:
             self.layer_spacing = LayerSpacing(self.original, warped, self.cells, self.jacobians,
                                              support_plane=zmin if bed_rooted else None,
                                              support_adjustment=settings.chord_tolerance,
-                                             gap_allowance=settings.chord_tolerance, domain=layer_domain)
+                                             gap_allowance=settings.chord_tolerance, domain=layer_domain,
+                                             overhang_gap=settings.layer_height*max(1.0,np.tan(np.deg2rad(settings.max_overhang))),
+                                             shear_chart=self.shear_chart)
         if not np.isfinite(self.jacobians).all() or not np.isfinite(self.scales).all() or np.any(self.scales <= 0):
             raise PlanningError("FIELD_JACOBIAN", "The inverse field has a nonfinite or nonpositive volume scale")
         try:
@@ -1099,14 +1179,19 @@ class RotationField:
                 _, self.vertex_normals, normal_statistics = accepted_forward_normals
             else:
                 from .field_normals import coherent_vertex_normals
-                self.vertex_normals, normal_statistics = coherent_vertex_normals(
-                    self.original, self.cells, self.normals, np.abs(old_det))
+                try:
+                    self.vertex_normals, normal_statistics = coherent_vertex_normals(
+                        self.original, self.cells, self.normals, np.abs(old_det), quality=cell_quality)
+                except TypeError as exc:
+                    if 'quality' not in str(exc):raise
+                    self.vertex_normals, normal_statistics = coherent_vertex_normals(
+                        self.original, self.cells, self.normals, np.abs(old_det))
             if normal_statistics['unresolved_vertices']:
                 raise PlanningError('FIELD_NORMAL_CHART','The field has no shared forward normal at an attachment vertex',**normal_statistics)
             audit.emit('field_normal_cones','Constrained continuous build normals to incident forward hemispheres',
                        data={**normal_statistics, 'reused_accepted_normals': reused})
-        audit.emit("deformation", "Deformed volume ready for conventional slicing", data={"minimum_volume_ratio": float(ratios.min()), "maximum_volume_ratio": float(ratios.max()), "strength": fraction, "method": selected_method}, math={"objective": ("sum_c volume_c * ||F_c - R_c||_F^2; exact fixed contact vertices" if selected_method in ("volume_weighted_gradient", "gradient_local_untangling") else "centered-cell compatibility; exact fixed contact vertices"), "original_vertices": self.original, "deformed_vertices": warped, "cells": self.cells, "J_inverse_map": self.jacobians}, visual={"deformed_mesh": {"vertices": self.mesh.vertices, "faces": self.mesh.faces}})
-        audit.set_state("field", {"original": self.original, "warped": self.warped, "cells": self.cells, "cell_inverses": self.cell_inverses, "jacobians": self.jacobians, "scales": self.scales, "normals": self.normals, "vertex_normals": self.vertex_normals, "strength": fraction, "surface_vertices": self.mesh.vertices, "surface_faces": self.mesh.faces})
+        audit.emit("deformation", "Deformed volume ready for conventional slicing", data={"minimum_volume_ratio": float(ratios.min()), "maximum_volume_ratio": float(ratios.max()), "strength": fraction, "method": selected_method}, math={"objective": ("sum_c volume_c * ||F_c - R_c||_F^2; exact fixed contact vertices" if selected_method in ("volume_weighted_gradient", "gradient_local_untangling") else ("affine height shear z + w(z)*(p*x+q*y-c); exact fixed contact vertices" if selected_method == "affine_height_shear" else "centered-cell compatibility; exact fixed contact vertices")), "original_vertices": self.original, "deformed_vertices": warped, "cells": self.cells, "J_inverse_map": self.jacobians}, visual={"deformed_mesh": {"vertices": self.mesh.vertices, "faces": self.mesh.faces}})
+        audit.set_state("field", {"original": self.original, "warped": self.warped, "cells": self.cells, "cell_inverses": self.cell_inverses, "jacobians": self.jacobians, "scales": self.scales, "normals": self.normals, "vertex_normals": self.vertex_normals, "shear_chart": self.shear_chart, "strength": fraction, "surface_vertices": self.mesh.vertices, "surface_faces": self.mesh.faces})
         # main.ipynb cell 2, lines 126-143 records in-air support paths.
         # Every accepted candidate above has passed the layer-ordering scan;
         # actual deposition support and machine checks remain in Planner.
@@ -1131,6 +1216,26 @@ class RotationField:
             position, normal, scale, height = cache[key]
             result = (position.copy(), normal.copy(), scale)
             return (*result,height) if include_height else result
+        chart = getattr(self, 'shear_chart', None)
+        if chart is not None:
+            from .shear_chart import analytic_map_point
+            original, normal, scale, gradient, inverse_jacobian = analytic_map_point(p, chart)
+            height = 1.
+            if self.layer_spacing is not None:
+                height = float(1 / np.dot(gradient, normal))
+                if height <= 0 or not np.isfinite(height):
+                    raise PlanningError('FIELD_LAYER_HEIGHT', 'The inverse field has no positive normal layer spacing', point=point)
+            if self.audit.settings.log_math or self.audit.settings.record_state:
+                self.audit.emit("inverse_map", "Mapped deposition point", level="DEBUG",
+                                math={"cell": None, "deformed_point": p, "barycentric": None,
+                                      "original_point": original, "normal": normal,
+                                      "cell_gradient_normal": normal, "jacobian": inverse_jacobian,
+                                      "volume_multiplier": scale, "shear_chart": chart})
+            if cache is not None:
+                cache[key] = (original.copy(), normal.copy(), scale, height)
+                if len(cache)>4096: cache.popitem(last=False)
+            result = (original, normal, scale)
+            return (*result, height) if include_height else result
         query_lower, query_upper = p-1e-7, p+1e-7
         window = getattr(self, '_cell_window', None)
         candidates = window.candidates(p, query_lower, query_upper) if window is not None else None

@@ -41,15 +41,33 @@ def local_short_targets(points, ends, position, settings, path_index):
     if length <= PATH_POSITION_EPSILON:
         return ()
     direction = direction / length
+    cumulative = None
     targets = []
     for j in ends[position+1:position+9]:
         delta = points[j] - points[i]
         if np.linalg.norm(points[j]-points[j-1]) > settings.line_width:
             continue
-        if np.linalg.norm(delta) <= PATH_POSITION_EPSILON:
+        chord = float(np.linalg.norm(delta))
+        if chord <= PATH_POSITION_EPSILON:
             continue
-        if delta @ direction > 0 and np.linalg.norm(np.cross(delta, direction)) <= PATH_POSITION_EPSILON:
-            continue
+        if delta @ direction > 0:
+            # A straight or smoothly mapped curve ahead is the same stroke.
+            # The old exact-collinearity test treated every mapped curvature
+            # sample as a distinct return.  A return that goes around a detour
+            # has path length clearly longer than its chord; a forward sample
+            # on the continuing stroke stays within the geometric chord
+            # tolerance of its own arc length.
+            if cumulative is None:
+                cumulative = np.r_[0., np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))]
+            arc = float(cumulative[j] - cumulative[i])
+            smooth_limit=max(settings.chord_tolerance, .25*arc)
+            if (np.linalg.norm(np.cross(delta, direction)) <= PATH_POSITION_EPSILON
+                    or arc - chord <= smooth_limit + 1e-12):
+                # Forward mapped curves can bend substantially between dense
+                # samples while still being one continuing stroke.  A genuine
+                # return around a detour has extra path length larger than
+                # both the chord tolerance and a quarter of its own arc.
+                continue
         targets.append((path_index, points[j].copy(), settings.position_tolerance))
     return tuple(targets)
 
@@ -71,15 +89,20 @@ def _contains_ball(bead, point, radius):
             and np.hypot(max(0., abs(x)-half[0]), y) + radius + 1e-9 < half[1])
 
 
-def _preserves(p, trial, targets, stage):
+def preserves_beads(p, beads, targets, stage):
+    """Test prospective beads against fixed future tolerance balls."""
     for index, point, radius in targets:
-        for bead in trial.planner.support.beads[trial.b:]:
+        for bead in beads:
             if _contains_ball(bead, point, radius):
                 p.audit.emit(stage, 'Proposed material encloses a future target tolerance ball',
                              data=dict(contour=index, point=point, radius_mm=radius,
                                        bead_center=bead[0], bead_axes=bead[1], bead_half=bead[2]))
                 return False
     return True
+
+
+def _preserves(p, trial, targets, stage):
+    return preserves_beads(p, trial.planner.support.beads[trial.b:], targets, stage)
 
 
 def preserves_future_access(p, trial):

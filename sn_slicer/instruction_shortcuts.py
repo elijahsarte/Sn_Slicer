@@ -69,6 +69,18 @@ class ProofAudit:
     def record_material(self, *args):
         pass
 
+    def record_segment_geometry(self, *args, **kwargs):
+        # TrialAudit replays its buffered geometry records on commit to any
+        # owner audit. A proof wrapper must absorb them like record_material:
+        # speculative certificate geometry never enters the printer replay.
+        pass
+
+    def record_solver_evaluation(self, *args, **kwargs):
+        pass
+
+    def record_solver_result(self, *args, **kwargs):
+        pass
+
     def set_state(self,*args):
         pass
 
@@ -78,8 +90,46 @@ class ProofAudit:
     def rotary_search_deadline(self):
         return self.audit.rotary_search_deadline()
 
+    def split_deadline(self, fraction=.5, *, reserve=0.):
+        return self.audit.split_deadline(fraction, reserve=reserve)
+
     def deadline(self,*args,**kwargs):
         return self.audit.deadline(*args,**kwargs)
+
+    # Read-only configuration, worker handles and deadline state come from the
+    # wrapped audit. Private trials use this wrapper as their owner audit and
+    # read these attributes for rejection diagnostics and deadline bounding;
+    # writes remain suppressed by the methods above.
+    @property
+    def settings(self):
+        return self.audit.settings
+
+    @property
+    def pause(self):
+        return self.audit.pause
+
+    @property
+    def cancel(self):
+        return self.audit.cancel
+
+    @property
+    def performance(self):
+        return self.audit.performance
+
+    @property
+    def run_id(self):
+        return self.audit.run_id
+
+    @property
+    def _deadline(self):
+        return self.audit._deadline
+
+    @_deadline.setter
+    def _deadline(self, value):
+        self.audit._deadline = value
+
+    def remaining_deadline(self):
+        return self.audit.remaining_deadline()
 
 
 @dataclass

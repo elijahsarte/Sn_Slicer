@@ -92,6 +92,25 @@ def test_terrace_keeps_the_full_footprint_of_the_wall_above_it():
     assert shell(3.8).covers(Point(4.6,0.)) and not shell(3.8).covers(Point(0.,0.))
 
 
+def test_cavity_interior_drops_hairline_mitre_needles():
+    from sn_slicer.hollow import cavity_interior
+    from sn_slicer.geometry import polygons
+    # A regular 18 x 18 mm cavity core with a 0.1 mm long hairline needle
+    # (2 nanometres wide at its base) of the kind GEOS mitre erosion leaves
+    # where a strip exactly two wall thicknesses wide meets a cap core.
+    spiked = Polygon([(11, 11), (29, 11), (29, 29), (20.000001, 29),
+                      (20.0, 29.1), (19.999999, 29), (11, 29)])
+    cleaned = cavity_interior(spiked)
+    parts = polygons(cleaned)
+    assert len(parts) == 1
+    minx, miny, maxx, maxy = parts[0].bounds
+    np.testing.assert_allclose([minx, miny, maxx, maxy], [11, 11, 29, 29], atol=1e-6)
+    assert abs(parts[0].area - 324.0) < 1e-6
+    # Lower-dimensional pieces are not cavity area and are discarded too.
+    from shapely.geometry import LineString
+    assert cavity_interior(LineString([(0, 0), (1, 1)])).is_empty
+
+
 def test_hollow_disabled_keeps_original_fill_behaviour():
     mesh=trimesh.creation.cylinder(radius=8,height=4,sections=48)
     mesh.apply_translation((0,0,2))

@@ -3,7 +3,7 @@
 Original scheduling mathematics; no extraction from main.ipynb. Lookahead is
 advisory. The ordinary planner still validates every executed motion/support.
 """
-from collections import deque
+from collections import OrderedDict, deque
 from dataclasses import dataclass
 import copy
 import time
@@ -72,6 +72,32 @@ def fork_world(world):
     result._block_extrema=dict(world._block_extrema)
     result.material_bounds=None if world.material_bounds is None else world.material_bounds.copy()
     result.record_deposits=False;result.audit=ProofAudit(world.audit)
+    return result
+
+
+def forecast_only_world(world):
+    """Empty-material fork for testing ONLY newly forecast occupancy.
+
+    The live world already certifies an option against every real deposit,
+    including the registered real-bead geometry when its count matches. If
+    hypothetical forecast spheres are appended to a fork of that world, the
+    registered count no longer matches and check_pose falls back to coarse
+    enclosing spheres for the old material as well; a real bead that was
+    proved separated from the arm can then be reported as a collision even
+    though the forecast layer is far away. Check the forecast layer against
+    an empty fork and keep the live world's exact certificate for the old
+    material. The forecast spheres themselves remain unregistered and are
+    checked conservatively with their full inflated radius.
+    """
+    result=fork_world(world)
+    result.centers=[];result.radii=[]
+    result._sweep_occupancy=(result.centers,result.radii)
+    result._sweep_clear=OrderedDict();result._sweep_blocked=OrderedDict()
+    result._index_blocks={};result._block_extrema={}
+    result._indexed=0;result.tree=None
+    result._points=np.empty((0,3));result._radii=np.empty(0)
+    result.material_bounds=None;result.maximum_bead_radius=0.
+    result.material_geometry=None;result.material_geometry_sphere_count=-1
     return result
 
 
@@ -287,11 +313,13 @@ class SiblingScheduler:
             self.probe_coverage[chosen.id] = {}
             return (0, 0, 0, 0, 0., 0., stream.layers[0][0][1][0].layer, chosen.id)
         future=fork_world(p.world)
+        forecast=forecast_only_world(p.world)
         inflation=settings.chord_tolerance+settings.position_tolerance
         for _,(path,mapped) in stream.layers[0]:
             points=transform_points(chosen.to_part,mapped.points)
             height,width=forecast_bead_dimensions(path,mapped,settings,np.pi*(p.kinematics.machine.filament_diameter/2)**2)
             future.deposit_many(points[:-1],points[1:],height=height+2*inflation,width=width+2*inflation)
+            forecast.deposit_many(points[:-1],points[1:],height=height+2*inflation,width=width+2*inflation)
         blocked=0;newly_blocked=0;lost_options=0;uncertain=0;margins=[]
         work=list(self.access_probes(chosen,siblings))
         coverage={c.id:{'checked_witnesses':0,'unresolved_witnesses':0} for c in siblings if c.id!=chosen.id}
@@ -309,7 +337,10 @@ class SiblingScheduler:
                 tested+=1
                 if not self.corridor_clear(p.world,candidate,point):continue
                 baseline+=1
-                if not self.corridor_clear(future,candidate,point):continue
+                # Old material is certified by the live world (with the real
+                # bead geometry when available); the speculative layer adds
+                # only the forecast occupancy in the empty forecast world.
+                if not self.corridor_clear(forecast,candidate,point):continue
                 clear.append(candidate)
                 if len(clear)>=2:break
             coverage[other.id]['checked_witnesses']+=bool(tested)

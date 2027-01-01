@@ -12,6 +12,7 @@ import trimesh
 from .audit import PlanningError
 from .chunks import Chunk, _unsupported
 from .math3d import frame, transform_points, translation
+from .proximity import surface_contacts
 from .solid_boolean import boolean
 
 
@@ -45,6 +46,22 @@ def stage_supported_cores(chunks,settings,audit):
         spans={child.id:transform_points(np.linalg.inv(node.to_part)@child.to_part,child.support_points)[:,2]
                for child in attached if len(child.support_points)}
         spans={name:(float(z.min()),float(z.max())) for name,z in spans.items()}
+        # Axial stages can release a child only at a stage whose top reaches
+        # the child's highest support point. A refined final core can be
+        # shorter than the base core used to attach outer branches, so a
+        # child's support points may lie above node.mesh's top (or below its
+        # bottom). Such a node cannot be certified as an axial staging tree;
+        # decline staging and let build() keep the whole node and attach its
+        # children unchanged instead of failing after partial splitting.
+        outside={name:span for name,span in spans.items()
+                 if span[0]<low-tolerance or span[1]>high+tolerance}
+        if outside:
+            audit.emit('core_staging_declined',
+                       'Retained the original core because a child attachment lies outside its axial bounds',
+                       data={'chunk': node.id, 'low': float(low), 'high': float(high),
+                             'reason': 'child_support_outside_parent',
+                             'outside_spans': {name: list(span) for name,span in outside.items()}})
+            return None, spans
         flat=not len(node.support_points) or np.ptp(node.support_points[:,2])<=settings.chord_tolerance
         if (not attached or len(spans)!=len(attached) or not flat
                 or _unsupported(node.mesh,settings,initial_bed=node.parent is None)):
@@ -198,15 +215,34 @@ def stage_supported_cores(chunks,settings,audit):
                     'cut':cut}
         return None
 
-    def make(node,mesh,to_part,parent,parent_part,support,depth,name,**extra):
+    def make(node,mesh,to_part,parent,parent_part,support,depth,name,*,preserve_substrate=False,**extra):
         part=mesh.copy();part.apply_transform(to_part)
         substrate=None
-        if parent_part is not None:
+        preserve = preserve_substrate and node.substrate is not None
+        if not preserve and parent_part is not None and node.substrate is not None and len(support):
+            # A staged parent slab or refined parent part can omit surfaces
+            # that still exist in the child's certified attachment (for
+            # example a sibling branch deposited before this child). Keep the
+            # original local substrate if the rebuilt one loses support points.
+            rebuilt = parent_part.copy(); rebuilt.apply_transform(np.linalg.inv(to_part))
+            tolerance = min(1e-6, settings.chord_tolerance*1e-3)
+            points = np.asarray(support, dtype=float)
+            original_hits = int(surface_contacts(node.substrate, points, tolerance,
+                                                  audit.checkpoint, inclusive=True).sum())
+            rebuilt_hits = int(surface_contacts(rebuilt, points, tolerance,
+                                                audit.checkpoint, inclusive=True).sum())
+            preserve = original_hits > rebuilt_hits
+        if preserve:
+            # An unchanged parent keeps the exact saved local substrate; a
+            # staged parent preserves it only when the replacement lost real
+            # support contact and the saved surface remains the actual support.
+            substrate=node.substrate.copy()
+        elif parent_part is not None:
             substrate=parent_part.copy();substrate.apply_transform(np.linalg.inv(to_part))
         return Chunk(name,mesh,to_part,parent,support,depth,part_mesh=part,substrate=substrate,
                      source_id=node.id,**extra)
 
-    def build(node,parent=None,parent_part=None,depth=0):
+    def build(node,parent=None,parent_part=None,depth=0,parent_preserves_contact=False):
         attached=children[node.id]
         parts,spans=partition(node,attached)
         if parts is None:
@@ -218,7 +254,8 @@ def stage_supported_cores(chunks,settings,audit):
                 # rotary-field mapping and its original parent contact.
                 base=make(node,terminal['support'],node.to_part.copy(),
                           parent,parent_part,node.support_points.copy(),depth,
-                          f'{node.id}.terminal-support',
+                          f'{node.id}.terminal-support',after=node.after,
+                          preserve_substrate=parent_preserves_contact,
                           # Only an axial +Z cut creates a new local top. A
                           # transverse tip must not suppress the branch's real
                           # upper skin or change the curved field's build axis.
@@ -238,9 +275,13 @@ def stage_supported_cores(chunks,settings,audit):
                                   'continuation_waits_for':[]})
                 return
         if parts is None:
-            stage=make(node,node.mesh.copy(),node.to_part.copy(),parent,parent_part,node.support_points.copy(),depth,node.id)
+            # This node keeps its geometry. Its children's original local
+            # substrates remain exact for the same parent surface; rebuilding
+            # them from a refined world part can lose shared faces.
+            stage=make(node,node.mesh.copy(),node.to_part.copy(),parent,parent_part,node.support_points.copy(),depth,node.id,
+                       after=node.after,preserve_substrate=parent_preserves_contact)
             output.append(stage)
-            for child in attached:build(child,stage.id,stage.part_mesh,depth+1)
+            for child in attached:build(child,stage.id,stage.part_mesh,depth+1,parent_preserves_contact=True)
             return
         released=set();previous=None;after=()
         for index,(bottom,top,raw) in enumerate(parts):
@@ -257,7 +298,7 @@ def stage_supported_cores(chunks,settings,audit):
                                         phase='geometry_preparation',machine_printability='undetermined')
             context=node.mesh.copy();context.apply_translation([0.,0.,-bottom])
             stage=make(node,local,matrix,prior,prior_part,np.array(support),depth+index,
-                       f'{node.id}.stage-{index+1:02d}',after=after,internal_bottom=index>0,
+                       f'{node.id}.stage-{index+1:02d}',after=tuple(node.after)+tuple(after),internal_bottom=index>0,
                        internal_top=index+1<len(parts),layer_offset=int(round((bottom-parts[0][0])/settings.layer_height)),
                        skin_context=context)
             output.append(stage);before=len(output)
@@ -266,7 +307,7 @@ def stage_supported_cores(chunks,settings,audit):
                 if spans[child.id][0]<bottom-tolerance:
                     raise PlanningError('CORE_STAGE_ATTACHMENT','A child attachment crosses an axial stage boundary',chunk=child.id,
                                         phase='geometry_preparation',machine_printability='undetermined')
-                build(child,stage.id,stage.part_mesh,stage.depth+1);released.add(child.id)
+                build(child,stage.id,stage.part_mesh,stage.depth+1,parent_preserves_contact=False);released.add(child.id)
             after=tuple(c.id for c in output[before:])
             decisions.append({'source_chunk':node.id,'stage':stage.id,'bottom':bottom,'top':top,
                               'released':list(after),'continuation_waits_for':list(after)})

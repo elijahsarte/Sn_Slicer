@@ -129,8 +129,15 @@ def plan_with_arrival_recovery(planner, chunk, path, mapped, material_area, path
         timed_out = (resume_first is not None and original.code == 'SEGMENT_TIME_LIMIT'
                      and path.role == 'wall' and mapped.thickness_scales is not None
                      and _closed_to_roundoff(path.points))
+        # An untouched open wall can try its one certified opposite endpoint
+        # after a bounded first-edge timeout, just as it already does after
+        # NO_DEPOSITION_ROUTE.  This starts a different checked source edge;
+        # it never restarts the timed-out segment or extends its deadline.
+        open_wall_timeout = (original.code == 'SEGMENT_TIME_LIMIT'
+                             and path.role == 'wall' and not _closed_to_roundoff(path.points))
         first_edge_failure = (allow_edge_retry and getattr(planner, '_verify_prefix', None) is None
-                              and (timed_out or original.code in {'NO_DEPOSITION_ROUTE', 'UNSUPPORTED_MOTION'})
+                              and (timed_out or open_wall_timeout
+                                   or original.code in {'NO_DEPOSITION_ROUTE', 'UNSUPPORTED_MOTION'})
                               and untouched())
         if not (arrival_failure or first_edge_failure):
             raise

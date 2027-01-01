@@ -92,3 +92,22 @@ def test_only_small_bounded_overhang_gap_can_retain_exact_previous_plane_hit():
     assert LayerSpacing(*args).height(*query)==pytest.approx(.5)
     assert LayerSpacing(*args,gap_allowance=.02).height(*query)==pytest.approx(.5)
     assert LayerSpacing(*args,gap_allowance=.04).height(*query)==pytest.approx(.53)
+
+
+def test_configured_overhang_gap_accepts_exact_previous_plane_hit_beyond_chord_tolerance():
+    # Lower block is unchanged; the upper block is compressed 3x in z, so its
+    # local affine proposal is 0.1 mm while the previous layer plane lies in
+    # the lower block across a 0.03 mm air gap at distance 0.156667 mm.
+    lower=np.array([[x,y,z] for z in (0.,.5) for x in (-1.,1.) for y in (-1.,1.)])
+    upper=np.array([[x,y,z] for z in (.8,.5433333333333333) for x in (-1.,1.) for y in (-1.,1.)])
+    original=np.concatenate((lower,upper))
+    cells=np.concatenate([Delaunay(lower).simplices,Delaunay(upper).simplices+8])
+    warped=original.copy();warped[8:,2]=3*original[8:,2]-1.1
+    old=(original[cells[:,1:]]-original[cells[:,0,None]]).transpose(0,2,1)
+    new=(warped[cells[:,1:]]-warped[cells[:,0,None]]).transpose(0,2,1)
+    args=(original,warped,cells,old@np.linalg.inv(new))
+    query=(np.array([0.,0.,.6]),np.array([0.,0.,1.]),np.array([0.,0.,.7]),.3)
+    assert LayerSpacing(*args).height(*query)==pytest.approx(.1)
+    assert LayerSpacing(*args,gap_allowance=.035).height(*query)==pytest.approx(.1)
+    assert LayerSpacing(*args,gap_allowance=.035,overhang_gap=.3).height(*query)==pytest.approx(.2)
+    assert LayerSpacing(*args,gap_allowance=.035,overhang_gap=.02).height(*query)==pytest.approx(.1)

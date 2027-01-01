@@ -10,7 +10,7 @@ import time
 import numpy as np
 from .audit import PlanningError, advisory_path_motion
 from .deposition_recovery import EdgeTrial, _RETRYABLE
-from .future_access import preserves_future_access, local_short_targets
+from .future_access import preserves_future_access, local_short_targets, _contains_ball
 from .math3d import transform_points, PATH_POSITION_EPSILON
 from .path_arrival import closed_wall_starts, _closed_to_roundoff
 from .performance import timed
@@ -77,6 +77,74 @@ def sharp_return_vertices(path, mapped, settings):
     return [i for _,_,i in sorted(candidates,key=lambda x:(x[0],-x[1],x[2]))[:4]]
 
 
+def _reversed_profiled(path, mapped):
+    """Return the exact undirected reversal, or None for degenerate markers."""
+    reversible = all(np.isfinite(a).all() and
+                     np.all(np.linalg.norm(np.diff(a, axis=0), axis=1) > PATH_POSITION_EPSILON)
+                     for a in (path.points, mapped.points, mapped.source_points))
+    if not reversible:
+        return None
+    thickness = (None if mapped.thickness_scales is None
+                 else mapped.thickness_scales[::-1].copy())
+    return (replace(path, points=path.points[::-1].copy()),
+            replace(mapped, points=mapped.points[::-1].copy(), normals=mapped.normals[::-1].copy(),
+                    source_points=mapped.source_points[::-1].copy(),
+                    volume_scales=mapped.volume_scales[::-1].copy(), thickness_scales=thickness))
+
+
+def nominal_local_enclosure_count(path, mapped, settings):
+    """Count nominal beads that enclose a next local short target.
+
+    Proposal ordering only: the private proof still uses actual deposition
+    sweeps and collision checks. Each bead uses the mapped normal, line width
+    and scalar layer thickness at the ending vertex.
+    """
+    if mapped.thickness_scales is None:
+        return 0
+    points = np.asarray(mapped.points)
+    ends = np.flatnonzero(np.linalg.norm(np.diff(points, axis=0), axis=1)
+                          > PATH_POSITION_EPSILON) + 1
+    thickness = path.thickness if path.thickness is not None else settings.layer_height
+    count = 0
+    for position in range(len(ends)):
+        targets = local_short_targets(points, ends, position, settings, -1)
+        if not targets:
+            continue
+        i = int(ends[position]); a, b = points[i-1], points[i]
+        up = np.asarray(mapped.normals[i], dtype=float)
+        up_length = float(np.linalg.norm(up))
+        height = float(thickness * mapped.thickness_scales[i])
+        axis = b - a; length = float(np.linalg.norm(axis))
+        if up_length <= 1e-12 or height <= 0 or length <= PATH_POSITION_EPSILON:
+            continue
+        up = up / up_length; axis = axis / length
+        side = np.cross(up, axis); side_length = float(np.linalg.norm(side))
+        if side_length <= 1e-8:
+            continue
+        side = side / side_length
+        bead = ((a + b) * .5 - up * height * .5, np.array((axis, side, up)),
+                np.array((length * .5, settings.line_width * .5, height * .5)))
+        count += sum(_contains_ball(bead, point, radius) for _, point, radius in targets)
+    return count
+
+
+def nominal_local_enclosure(path, mapped, settings):
+    return nominal_local_enclosure_count(path, mapped, settings) > 0
+
+
+def deferred_complete_wall(path, mapped, settings, source=0):
+    """Offer complete proofs in the traversal least obstructed by local targets."""
+    candidates = [(source, False, path, mapped, True)]
+    reversed_pair = _reversed_profiled(path, mapped)
+    if reversed_pair is not None:
+        reversed_path, reversed_mapped = reversed_pair
+        forward_enclosures = nominal_local_enclosure_count(path, mapped, settings)
+        reverse_enclosures = nominal_local_enclosure_count(reversed_path, reversed_mapped, settings)
+        if reverse_enclosures < forward_enclosures:
+            candidates.insert(0, (source, True, reversed_path, reversed_mapped, True))
+    return candidates
+
+
 def sharp_return_traversals(path, mapped, settings):
     """Interleave opposite exact traversals at ranked sharp-return seams.
 
@@ -86,16 +154,11 @@ def sharp_return_traversals(path, mapped, settings):
     """
     options = list(closed_wall_starts(path, mapped,
                                     source_vertices=sharp_return_vertices(path, mapped, settings)))
-    reversible = all(np.isfinite(a).all() and
-                     np.all(np.linalg.norm(np.diff(a, axis=0), axis=1) > PATH_POSITION_EPSILON)
-                     for a in (path.points, mapped.points, mapped.source_points))
     for vertex, proposal, values in options:
         yield vertex, False, proposal, values
-        if reversible:
-            yield vertex, True, replace(proposal, points=proposal.points[::-1].copy()), replace(
-                values, points=values.points[::-1].copy(), normals=values.normals[::-1].copy(),
-                source_points=values.source_points[::-1].copy(), volume_scales=values.volume_scales[::-1].copy(),
-                thickness_scales=values.thickness_scales[::-1].copy())
+        reversed_pair = _reversed_profiled(proposal, values)
+        if reversed_pair is not None:
+            yield vertex, True, *reversed_pair
 
 
 def whole_wall_allowances(settings):
@@ -111,6 +174,38 @@ def whole_wall_allowances(settings):
     strict = min(60., 2*segment, arrival)*.5
     proof = min(2*segment, arrival)
     return strict, proof
+
+
+def whole_wall_hard_allowance(settings, point_count):
+    """Scale the bounded proof envelope with the mapped wall size.
+
+    A fixed 2P hard cap (120 s at default settings) is independent of how
+    many mapped source edges a complete wall contains.  Give each mapped
+    point a bounded progress credit of segment_time_limit/8, while keeping
+    the existing 2P floor and a 12P ceiling.  This changes only the private
+    complete-wall proof allowance; every individual segment keeps its own
+    deadline and parent audit deadlines remain binding.
+    """
+    segment = float(settings.segment_time_limit)
+    _, proof = whole_wall_allowances(settings)
+    floor = 2*proof
+    scaled = max(0, int(point_count)-1) * segment / 8.
+    return max(floor, min(12*proof, scaled))
+
+
+def whole_wall_record_allowance(settings, point_count):
+    """Bound buffered trial records by the scaled complete-wall envelope.
+
+    Rejected candidate searches can emit many sampled-collision records per
+    completed source edge.  Keep the original 50000-record limit for single
+    segment trials.  A complete-wall trial uses the same bounded allowance
+    as its deadline: 256 records per allowed second, with a 300000-record
+    ceiling.  This preserves a finite memory bound while not rejecting an
+    in-budget whole-wall proof merely because earlier candidate searches
+    were verbose.  No acceptance predicate or event content changes.
+    """
+    allowance = whole_wall_hard_allowance(settings, point_count)
+    return max(50000, min(300000, int(np.ceil(allowance*256.))))
 
 
 class WallProofProgress:
@@ -174,7 +269,7 @@ def try_sharp_return_seams(p, chunk, path, mapped, material_area, path_index, *,
     # candidate, not a collision certificate. If strict proposals encounter
     # that predicate, a complete chronological private proof may supersede
     # it. The original source order remains available for this final trial.
-    options=[(*option,False) for option in options]+[(source,False,path,mapped,True)]
+    options=[(*option,False) for option in options]+deferred_complete_wall(path,mapped,p.settings,source)
     local_rejected=False
     strict_timed_out=False
     thickness=path.thickness if path.thickness is not None else p.settings.layer_height
@@ -184,7 +279,7 @@ def try_sharp_return_seams(p, chunk, path, mapped, material_area, path_index, *,
                            (scales[:-1]*.5+scales[1:]*.5))*thickness*p.settings.line_width/material_area)
     if not np.isfinite(expected) or expected<=0:return False
     strict_allowance, proof_allowance = whole_wall_allowances(p.settings)
-    proof_hard_allowance = 2*proof_allowance
+    proof_hard_allowance = whole_wall_hard_allowance(p.settings, len(mapped.points))
     allowance = strict_allowance + proof_hard_allowance
     try:
         with p.audit.optional_search_deadline(allowance):
@@ -212,6 +307,7 @@ def try_sharp_return_seams(p, chunk, path, mapped, material_area, path_index, *,
                 t._in_profiled_seam_trial=True;t._in_edge_recovery=False
                 t._defer_local_access_in_complete_trial=defer_local
                 if defer_local:
+                    t.audit.records_limit=whole_wall_record_allowance(p.settings,len(values.points))
                     t._complete_wall_progress=WallProofProgress(t.audit,hard_deadline,p.settings.segment_time_limit)
                 try:
                     with t.audit.deadline(trial_seconds,operation='sharp_return_seam',source_vertex=vertex,reverse=reverse):
@@ -302,8 +398,9 @@ def try_stationary_local_proof(p, chunk, path, mapped, points, normals, ends,
                            (scales[:-1]*.5+scales[1:]*.5))*thickness*p.settings.line_width/material_area)
     if not np.isfinite(expected) or expected<=0:return False
     _,proof=whole_wall_allowances(p.settings)
+    hard_allowance=whole_wall_hard_allowance(p.settings,len(points))
     try:
-        with p.audit.optional_search_deadline(2*proof):
+        with p.audit.optional_search_deadline(hard_allowance):
             hard=p.audit._deadline
             seconds=min(proof,max(0.,hard-time.monotonic()))
             if seconds<=0:return False
