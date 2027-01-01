@@ -413,6 +413,8 @@ class RotationField:
         # to the normal mesher. Cache is scoped to one immutable source chunk.
         reused = False
         reused_faces = None
+        conditioning_limit = 0.
+        input_vertices = np.asarray(mesh.vertices, dtype=float).copy()
         to_source = np.eye(4) if chart_to_source is None else chart_to_source
         if domain_cache is not None and mesh_permutation in domain_cache:
             source_mesh, source_points, source_cells, nearest_faces = domain_cache[mesh_permutation]
@@ -431,6 +433,9 @@ class RotationField:
                     self.original,self.cells = points,source_cells.copy()
                     reused = True
                     reused_faces = nearest_faces
+                    # A cached domain may already have numerical boundary
+                    # conditioning; keep the same bounded vertex tracking.
+                    conditioning_limit = min(1e-6, settings.chord_tolerance*1e-3)
                     audit.emit('field_domain_reuse','Reused a validated tetrahedral domain in a different rigid chart',
                                data={'cells':len(self.cells),'variant':mesh_permutation,'field_recomputed':True})
         if not reused:
@@ -457,6 +462,8 @@ class RotationField:
                 if weld is not None:
                     audit.emit('field_domain','Conditioned subnanometre boundary edges' if weld['accepted'] else
                                'Retained boundary after declining a numerical weld',data=weld)
+                    if weld['accepted']:
+                        conditioning_limit = max(conditioning_limit, float(weld.get('maximum_surface_change_mm', 0.)))
                 # New numerical conditioning, not a notebook extraction. Retain
                 # source coordinates and topology; remove nanometre-scale facets
                 # before they create effectively flat TetGen cells.
@@ -492,6 +499,7 @@ class RotationField:
                                          'volume_change':change,'conditioning_attempt':attempt+1})
                         mesh = conditioned
                         repaired_slivers = attempt > 0
+                        conditioning_limit = max(conditioning_limit, tolerance)
                     break
             # ADAPTED from main.ipynb cell 2, lines 23-31 (TetGen conversion).
             audit.emit("tetrahedralize", "Creating a volumetric domain for the rotation field")
@@ -516,6 +524,7 @@ class RotationField:
                     raise PlanningError("FIELD_DOMAIN_INTERSECTION", "The chunk boundary cannot be tetrahedralized without exceeding numerical cleanup tolerance", cause=str(exc), tolerance=tolerance) from exc
                 audit.emit("field_domain", "Retrying intersecting numerical boundary edges with bounded simplification", level="WARNING", data={"maximum_surface_change_mm": tolerance, "faces_before": len(mesh.faces), "faces_after": len(conditioned.faces), "volume_change": conditioned.volume-mesh.volume})
                 mesh = conditioned
+                conditioning_limit = max(conditioning_limit, tolerance)
                 try:
                     self.original,self.cells=tetrahedralize_variant(mesh,settings,audit,mesh_permutation,meshing_remaining)
                 except PlanningError:
@@ -558,11 +567,33 @@ class RotationField:
         seed_vertices = np.flatnonzero(self.original[:, 2] <= zmin+max(1e-5, settings.layer_height*0.1))
         if support_points is not None and len(support_points):
             from scipy.spatial import cKDTree
+            contact_vertex_tolerance = 5e-8 if settings.instruction_shortcut_version >= 5 else 2e-6
+            if conditioning_limit > 0. and len(input_vertices):
+                # Numerical boundary cleanup may weld or collapse a vertex that
+                # was an exact attachment point. Track only original boundary
+                # vertices that disappeared, and only to a surviving boundary
+                # vertex inside the certified cleanup displacement bound. This
+                # stays far tighter than the old chord-error snap that fixed
+                # nearby interior vertices.
+                points = np.asarray(support_points, dtype=float)
+                original_distance, _ = cKDTree(input_vertices).query(points)
+                boundary = np.asarray(mesh.vertices, dtype=float)
+                moved, nearest = cKDTree(boundary).query(points)
+                tracked = ((original_distance <= contact_vertex_tolerance)
+                           & (moved > contact_vertex_tolerance)
+                           & (moved <= conditioning_limit+contact_vertex_tolerance))
+                if tracked.any():
+                    points = points.copy()
+                    points[tracked] = boundary[nearest[tracked]]
+                    support_points = points
+                    audit.emit('field_domain', 'Tracked attachment vertices through numerical boundary conditioning',
+                               level='INFO', data={'remapped_vertices': int(tracked.sum()),
+                                   'maximum_displacement_mm': float(moved[tracked].max()),
+                                   'conditioning_limit_mm': conditioning_limit})
             dist, _ = cKDTree(support_points).query(self.original)
             # The chord-error setting is not an attachment tolerance. Using
             # 0.04 mm here fixed nearby interior vertices as if they were on
             # the contact surface, overconstraining the deformation.
-            contact_vertex_tolerance = 5e-8 if settings.instruction_shortcut_version >= 5 else 2e-6
             contact_vertices = np.flatnonzero(dist <= contact_vertex_tolerance)
             if not len(contact_vertices):
                 raise PlanningError("FIELD_SUBSTRATE_UNRESOLVED", "The tetrahedral domain does not resolve the specified attachment vertices",

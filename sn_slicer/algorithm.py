@@ -1,8 +1,9 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2027-01-01.413"
+ALGORITHM_REVISION = "2027-01-01.414"
 ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES.md"
 ALGORITHM_CHANGES = (
+    "track-original-attachment-boundary-vertices-that-disappear-during-certified-numerical-boundary-conditioning-to-surviving-conditioned-boundary-vertices-within-the-cleanup-displacement-bound-so-attachment-seeding-does-not-fail-after-weld-or-sliver-simplification",
     "decline-a-radial-annular-chart-whose-complementary-sector-hits-a-terminal-native-mesher-process-failure-so-checked-attachment-or-preformed-shell-layouts-can-still-be-tried-while-keeping-process-failures-terminal-inside-chart-search",
     "allow-a-terminal-isolated-native-mesher-process-failure-to-try-checked-attachment-layout-pieces-during-geometry-preparation-while-keeping-process-failures-terminal-inside-a-chart-search-and-scheduler",
     "use-the-complete-advisory-field-geometry-error-set-for-initial-chunk-attachment-layout-fallback-so-domain-recovery-conditioning-volume-fold-and-void-witness-failures-can-try-checked-smaller-pieces-instead-of-aborting-before-partitioning",

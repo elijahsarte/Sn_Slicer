@@ -1,3 +1,47 @@
+# 2027-01-01.414 — track attachment vertices through numerical boundary conditioning
+
+## Previous behavior and exact evidence
+
+In the `.412` `stress_15/14.stl` run `20270101T214758-1b0c26b2`, outer
+attachment layout 2 prepared pieces 01-03, but piece `chunk-002-chart-04`
+failed with `FIELD_SUBSTRATE_UNRESOLVED` after the field domain reported
+`Retrying intersecting numerical boundary edges with bounded simplification`.
+The piece support points were exact original boundary vertices.  The certified
+numerical weld/sliver conditioning removed or merged such a vertex, while the
+field code still queried the unchanged support coordinates against tetrahedral
+domain vertices at the `5e-8` contact tolerance.  A correctly cleaned boundary
+therefore looked like an unresolved attachment.
+
+## New behavior
+
+- `RotationField._initialize` records the input boundary vertices before
+  numerical conditioning and tracks how far accepted weld/sliver cleanup is
+  allowed to move a vertex (`maximum_surface_change_mm` for weld, the accepted
+  simplification tolerance otherwise; cached conditioned domains use the same
+  documented settings bound).
+- Before attachment seeding, only support points that were exact input boundary
+  vertices and whose vertex no longer survives within the `5e-8` contact
+  tolerance are remapped to the nearest surviving conditioned boundary vertex
+  inside that cleanup bound.  Other support points keep the original strict
+  failure behavior.  The remap is logged with its count and displacement.
+- No contact vertex is invented from a chord-error radius and no nearby
+  interior vertex is fixed.  All tetrahedral, inverse, volume, support and
+  field checks remain mandatory.
+
+## Files
+
+- `sn_slicer/field.py`: track lost attachment vertices through certified
+  numerical boundary conditioning.
+- `sn_slicer/algorithm.py`: revision `2027-01-01.414` and change identifier.
+- `docs/CORE_ALGORITHM_CHANGES.md`: this section.
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. .venv/bin/python -m pytest
+  -q tests/test_field_charts.py tests/test_field_mesh_variants.py
+  tests/test_field_preparation_v114.py tests/test_field_candidate_gates.py
+  tests/Examples/test_benchy_preparation.py`: 45 passed.
+
 # 2027-01-01.413 — let annular chart decline after a native mesher process failure
 
 ## Previous behavior and exact evidence
