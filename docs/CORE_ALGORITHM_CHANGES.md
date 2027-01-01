@@ -1,3 +1,61 @@
+# 2027-01-01.407 — budget the private arc-subdivision proof from the enclosing segment deadline
+
+## Previous behavior and exact evidence
+
+The `.406` fleet trials failed with the same terminal planner timeout on
+`stress_15/08.stl` (`20270101T201437-686a734a`, layer 17, instruction
+13,363, point 4), `stress_15/15.stl`
+(`20270101T195610-56e8281e`, layer 16, contour 2,049, instruction 15,148)
+and `stress_15/04.stl` (`20270101T195609-e9c6d6dd`, layer 45, contour 496,
+instruction 14,186).  All use the 30 s `segment_time_limit` and 96-work
+source-edge budget.
+
+The `s08` log shows the general failure chain.  The source arc began at
+58.638 s.  After the non-extruding rotary alignment, `try_arc_subdivision`
+started a private whole-arc proof at 58.836 s.  That proof was capped by
+`p.audit.optional_search_deadline(min(3., segment_time_limit * .15))`, so it
+expired at 62.242 s with `SEGMENT_TIME_LIMIT` after validating part of the
+subdivided arc (`buffered_records=812`, including accepted material on the
+left half and work into the right half).  `try_arc_subdivision` discarded
+all private work and returned `False`.  The ordinary source-edge search then
+repeated the same recursive subdivision from depth 0 to depth 3 with the
+extra non-private candidate families and alignment retries, and reached the
+outer 30 s deadline at 89.311 s inside `_bounded_normal_clearance_groups`.
+The `s04` traceback ends in the same `try_arc_subdivision` rejection path
+(`deposition_recovery.py:1269`), and the `s15` traceback ends in the same
+recursive subdivided source-edge search.  Every acceptance check still ran;
+the immediate cause was search-guidance time allocation, not a geometry or
+collision relaxation.
+
+## New behavior
+
+- `sn_slicer/deposition_recovery.py:try_arc_subdivision` now gives the same
+  unchanged private whole-arc proof a bounded share derived from the actual
+  enclosing deadline: up to 10 s and 35% of `segment_time_limit`, capped at
+  half of the remaining enclosing time and at remaining time minus a fallback
+  reserve of `max(0.25 s, 20% of segment_time_limit)`.  If no usable slice
+  remains it returns `False` without extending the enclosing deadline.
+- The proof runs under an explicit `deadline` with
+  `operation='arc_subdivision_probe'`, and all of its source-position,
+  material-volume, future-access, support, collision and endpoint checks are
+  unchanged.  A successful arc proof still commits only after every check
+  passes; an unsuccessful proof still leaves the accepted prefix intact and
+  returns to the ordinary bounded search.
+
+## Files
+
+- `sn_slicer/deposition_recovery.py`: budget the private arc-subdivision
+  proof from the enclosing deadline with a fallback reserve.
+- `sn_slicer/algorithm.py`: revision `2027-01-01.407` and change identifier.
+- `docs/CORE_ALGORITHM_CHANGES.md`: this section.
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. .venv/bin/python -m pytest -q
+  tests/test_journal_deadline_v141.py tests/test_attachment_piece_volume_v406.py`:
+  8 passed.  Fleet verification on `stress_15/08.stl` and other models is
+  recorded in subsequent validation entries as runs complete.
+
 # 2027-01-01.406 — require minimum-volume attachment pieces and bound nested piece layouts
 
 ## Previous behavior and exact evidence

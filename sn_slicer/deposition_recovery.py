@@ -1247,8 +1247,22 @@ def try_arc_subdivision(p, split, point, normal, tangent, rotary, extrusion, bud
     midpoint, middle_normal, middle_tangent, _ = split
     trial = EdgeTrial(p)
     t = trial.planner
+    # Recursive arc subdivision can legitimately need more than the old fixed
+    # 3-second probe.  If the probe expires, its partial work is discarded and
+    # the ordinary search repeats the same tree until the enclosing segment
+    # deadline expires.  Give the private proof up to a third of the segment
+    # allowance, while keeping at least half of the remaining enclosing time
+    # (and a fifth of the configured limit) for the unchanged fallback.
+    limit = float(p.settings.segment_time_limit)
+    remaining = p.audit.remaining_deadline() if hasattr(p.audit, 'remaining_deadline') else None
+    seconds = min(10., limit * .35)
+    if remaining is not None:
+        seconds = min(seconds, max(0., remaining - max(.25, limit * .2)), max(0., remaining * .5))
+    if seconds <= .02:
+        return False
     try:
-        with p.audit.optional_search_deadline(min(3., p.settings.segment_time_limit * .15)):
+        with p.audit.deadline(seconds, point=point, chunk=p._context.get('chunk'),
+                              layer=p._context.get('layer'), operation='arc_subdivision_probe'):
             for target, up, heading in ((midpoint, middle_normal, middle_tangent),
                                         (point, normal, tangent)):
                 start = len(t.plan.instructions)
