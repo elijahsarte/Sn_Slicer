@@ -1,8 +1,9 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2027-01-01.450"
+ALGORITHM_REVISION = "2027-01-01.451"
 ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES.md"
 ALGORITHM_CHANGES = (
+    "reuse-one-exact-closest-point-surface-index-per-fixed-mesh-in-nearest-field-faces-and-parent-contact-probes-avoiding-a-rebuilt-vertex-kdtree-for-every-batch-while-preserving-trimesh-candidate-selection-tie-breaks-and-exact-distances",
     "vectorize-exact-2d-point-to-segment-distance-for-unindexed-planar-tail-batches-of-at-least-4-queries-in-support-contacts-with-1e-11-shapely-borderline-fallback",
     "lower-support-neighbourhood-bulk-threshold-to-4-short-circuit-unrestricted-visible-ids-prefilter-capsule-end-cap-spheres-before-slab-convex-hull-and-add-component-wise-hadamard-and-interval-determinant-infeasibility-bounds-in-untangle-local",
     "default-seam-hiding-tsp-path-ordering-and-optimize-bridge-angle-to-false-to-preserve-exact-pre-444-checkpoint-resume-compatibility",

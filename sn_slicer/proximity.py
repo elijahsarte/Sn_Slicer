@@ -5,12 +5,80 @@ from .performance import timed
 import itertools
 
 import numpy as np
+from scipy.spatial import cKDTree
 from trimesh import bounds as trimesh_bounds
 from trimesh import triangles as trimesh_triangles
+from trimesh import util as trimesh_util
+from trimesh.constants import tol as trimesh_tol
 from trimesh.triangles import closest_point
 
 _PAIR_BATCH = 4096
 _SMALL_MESH = 128
+
+
+class SurfaceIndex:
+    """Reusable exact nearest-point index with Trimesh's closest-point logic.
+
+    `trimesh.proximity.closest_point` rebuilds a cKDTree over every
+    referenced vertex on each call.  A fixed chunk substrate or boundary is
+    queried in many batches, so build that tree, the triangle array and face
+    normals once.  Candidate selection, exact triangle projection, distance
+    ordering and tie-breaking match `trimesh.proximity.closest_point`.
+    The mesh must stay unchanged while this index is reused.
+    """
+
+    def __init__(self, mesh):
+        self.triangles = mesh.triangles.view(np.ndarray)
+        self.tree = mesh.triangles_tree
+        self.vertices = cKDTree(mesh.vertices[mesh.referenced_vertices])
+        self.face_normals = mesh.face_normals
+
+    def closest_point(self, points):
+        points = np.asanyarray(points, dtype=np.float64)
+        if points.ndim != 2 or points.shape[1] != 3:
+            raise ValueError("points must be (n,3)!")
+        count = len(points)
+        if not count:
+            return np.empty((0, 3)), np.empty(0), np.empty(0, dtype=np.int64)
+        distance_vertex = self.vertices.query(points)[0].reshape((-1, 1))
+        distance_vertex += trimesh_tol.merge
+        bounds = np.column_stack((points - distance_vertex, points + distance_vertex))
+        try:
+            hit_ids, hit_counts = self.tree.intersection_v(bounds[:, :3], bounds[:, 3:])
+            candidates = np.array_split(hit_ids, np.cumsum(hit_counts)[:-1])
+        except BaseException:
+            # Same fallback as trimesh.proximity.nearby_faces.
+            candidates = [list(self.tree.intersection(b)) for b in bounds]
+        lengths = list(map(len, candidates))
+        all_candidates = np.concatenate(candidates)
+        tile_idxs = np.repeat(np.arange(count), lengths)
+        query_point = points[tile_idxs, :]
+        query_tri = self.triangles[all_candidates]
+        query_close = closest_point(query_tri, query_point)
+        query_group = np.cumsum(lengths)[:-1]
+        query_vector = query_point - query_close
+        query_distance = trimesh_util.diagonal_dot(query_vector, query_vector)
+        qds = np.array_split(query_distance, query_group)
+        idxs = np.int32([qd.argsort()[:2] if len(qd) > 1 else [0, 0] for qd in qds])
+        idxs[1:] += query_group.reshape(-1, 1)
+        two_points = query_close[idxs]
+        two_dists = query_distance[idxs]
+        two_candidates = all_candidates[idxs]
+        result_close = query_close[idxs[:, 0]]
+        result_tid = two_candidates[:, 0]
+        result_distance = two_dists[:, 0]
+        check_distance = np.ptp(two_dists, axis=1) < trimesh_tol.merge
+        check_magnitude = np.all(np.abs(two_dists) > trimesh_tol.merge, axis=1)
+        c_mask = np.bitwise_and(check_distance, check_magnitude)
+        normals = self.face_normals[two_candidates[c_mask]]
+        vectors = query_vector[idxs[c_mask]] / two_dists[c_mask].reshape(-1, 2, 1) ** 0.5
+        dots = (normals * vectors).sum(axis=2)
+        c_idxs = dots.argmax(axis=1)
+        result_tid[c_mask] = two_candidates[c_mask, c_idxs]
+        result_distance[c_mask] = two_dists[c_mask, c_idxs]
+        result_close[c_mask] = two_points[c_mask, c_idxs]
+        result_distance **= 0.5
+        return result_close, result_distance, result_tid
 
 
 def indexed_parent(parent):

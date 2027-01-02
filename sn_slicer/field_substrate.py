@@ -260,11 +260,16 @@ def parent_witness(candidate, original, cells, jacobians, vertex_normals, substr
     tolerance=min(.03,settings.layer_height*.05)
     slope = np.tan(np.deg2rad(settings.max_overhang))
     tree = inverse = layer_spacing = None
+    from .proximity import SurfaceIndex
+    surface_index = None
 
     def contact(probes):
+        nonlocal surface_index
         points, normals, heights = zip(*probes)
         batch, normals = np.asarray(points), np.asarray(normals)
-        closest, distance, _ = trimesh.proximity.closest_point(substrate, batch)
+        if surface_index is None:
+            surface_index = SurfaceIndex(substrate)
+        closest, distance, _ = surface_index.closest_point(batch)
         delta = closest-batch
         axial = np.einsum("ij,ij->i", delta, normals)
         lateral = np.linalg.norm(delta-axial[:, None]*normals, axis=1)

@@ -1,3 +1,71 @@
+# 2027-01-01.451 — reusable exact closest-point surface index for field probes
+
+## Previous behavior and exact evidence
+
+The live `.442` profiles of the active general-model trials showed repeated
+closest-surface queries rebuilding the same vertex index:
+
+- `s06` (`artifacts/v400/models/s06/runs/20270102T052219-0f6c89c9/performance.json`,
+  wall `11,141.7 s`): `support.parent_contact` `4,370.2 s` across `21,925` calls
+  (addressed by `.443` for future runs) and `support.parent_section` `3,983.0 s`
+  across `8,580` calls.  Inside `field_substrate.parent_witness`, `contact()`
+  called `trimesh.proximity.closest_point(substrate, batch)` for every 64-probe
+  block.  Trimesh's `nearby_faces` rebuilds
+  `cKDTree(mesh.vertices[mesh.referenced_vertices])` on every call, even though
+  the substrate mesh is fixed across all blocks and candidates.
+- `s07` (`artifacts/v400/models/s07/runs/20270102T054005-adcb7b7e/performance.json`,
+  wall `10,076.5 s`): `field.nearest_faces` `1,651.9 s` across `148` calls.
+  `field._nearest_field_faces` already built one vertex `cKDTree` for batch
+  sizing, then called `trimesh.proximity.closest_point(mesh, centers[first:end])`
+  for each 128-center batch, which built another identical `cKDTree` per batch.
+
+## New behavior
+
+- `proximity.SurfaceIndex` precomputes `mesh.triangles`, the cached
+  `mesh.triangles_tree`, one `cKDTree` over `mesh.vertices[mesh.referenced_vertices]`,
+  and `mesh.face_normals` for a fixed mesh.
+- `SurfaceIndex.closest_point(points)` follows
+  `trimesh.proximity.closest_point` exactly: the same nearest-vertex radius
+  `tol.merge`, the same `rtree.intersection_v` candidate boxes with the same
+  scalar `rtree.intersection` fallback, the same exact triangle projection,
+  per-point distance ordering, two-candidate tie-break using face normals, and
+  final square root.  Returned closest points, distances and triangle IDs are
+  equal to Trimesh's outputs in the regression and benchmark checks.
+- `field._nearest_field_faces` builds one `SurfaceIndex` per call, reuses its
+  vertex `cKDTree` for the unchanged 32,768-triangle batch budget, and keeps
+  every existing audit checkpoint.
+- `field_substrate.parent_witness.contact` lazily builds one `SurfaceIndex`
+  for the fixed substrate and uses it for all probe blocks in that witness.
+  No distance threshold, triangle test, support slab, or fallback is changed.
+
+## Files
+
+- `sn_slicer/proximity.py`: `SurfaceIndex` reusable closest-point index.
+- `sn_slicer/field.py`: `_nearest_field_faces` uses one `SurfaceIndex` per call.
+- `sn_slicer/field_substrate.py`: `parent_witness.contact` uses one cached
+  `SurfaceIndex` per substrate.
+- `sn_slicer/algorithm.py`: revision `2027-01-01.451` and change identifier.
+- `tests/test_surface_index_v451.py`: exact Trimesh equivalence for points and
+  for `_nearest_field_faces`.
+- `docs/CORE_ALGORITHM_CHANGES.md`: this section.
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. .venv/bin/python -m pytest -q tests/test_surface_index_v451.py tests/test_ray_membership_v443.py tests/test_parent_samples_v256.py -k 'not inverse_failure'` -> `6 passed, 2 deselected` (`2.11 s`).
+- Matched microbenchmark (`artifacts/v400/investigations/v451_surface_index_bench.py`):
+  - 20,480-face icosphere, 64-point batch: `5.07 ms -> 2.38 ms` (`2.1x`), exact outputs.
+  - 81,920-face icosphere, 64-point batch: `15.34 ms -> 4.65 ms` (`3.3x`), exact outputs.
+  - 4,000-center `_nearest_field_faces` workload: `0.5526 s -> 0.4290 s` (`1.3x`), exact triangle IDs.
+
+## Remaining limitations
+
+- `SurfaceIndex` requires its mesh to stay unchanged while reused; callers
+  create one per fixed substrate or per `_nearest_field_faces` call.
+- Per-batch exact triangle projection still dominates when many centers share
+  one batch; no live-model speedup is claimed until active trials restart on
+  this revision.
+
+
 # 2027-01-01.450 — vectorized 2D point-to-segment distance for planar tail_lines
 
 ## Previous behavior and exact evidence

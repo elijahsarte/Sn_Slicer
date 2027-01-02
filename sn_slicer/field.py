@@ -208,27 +208,30 @@ def _check_source_inverse(edges):
 @timed('field.nearest_faces')
 def _nearest_field_faces(mesh, centers, audit):
     """Amortize Trimesh index setup while limiting point/triangle expansion."""
-    from scipy.spatial import cKDTree
+    from .proximity import SurfaceIndex
 
     near = np.empty(len(centers), dtype=np.int64)
+    if not len(centers):
+        return near
     # Use the same nearest-referenced-vertex distance as Trimesh only to
     # size batches. Never substitute the vertex for a surface query.
     budget = 32768
+    index = SurfaceIndex(mesh)
     vertices = None
     if len(centers) > 16 and len(mesh.faces) * 128 > budget:
         audit.checkpoint()
-        vertices = cKDTree(mesh.vertices[mesh.referenced_vertices])
+        vertices = index.vertices
 
     def query(first, end):
         audit.checkpoint()
-        near[first:end] = trimesh.proximity.closest_point(mesh, centers[first:end])[2]
+        near[first:end] = index.closest_point(centers[first:end])[2]
 
     for start in range(0, len(centers), 128):
         block = centers[start:start+128]
         end = start + len(block)
         first = start
         if vertices is not None and len(block) > 16:
-            tree = mesh.triangles_tree
+            tree = index.tree
             if not callable(getattr(tree, 'count', None)):
                 for i in range(start, end, 16):
                     query(i, min(i+16, end))
