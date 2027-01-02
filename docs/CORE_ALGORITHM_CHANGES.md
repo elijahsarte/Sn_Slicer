@@ -54,10 +54,12 @@ interrupted. Three findings were unrelated to this raster change:
   keyword/API contract; its exact selector passed in 2.73 seconds without
   weakening its layout-order assertion.
 - Both exact-index and native-R-tree contour-177 branch-coherence selectors
-  reproduced two held/rotary switches (3 rotary extrusions among 49). The same
-  witness also fails against the pinned `.442` source, so this is not caused by
-  the raster cap. Its exact position/normal witnesses remain valid; the
-  expected branch behavior is unresolved.
+  reproduced two held/rotary switches (3 rotary extrusions among 49) on the
+  recorded `stress_15/04` witness from run `20261126T175803-86421b43`, revision
+  `2026-11-26.125`, chunk-002/layer-16/contour-177 after a 9843-instruction
+  prefix. The same witness also fails against pinned `.442`, so this is not
+  caused by the raster cap. Its exact position/normal witnesses remain valid;
+  the expected branch behavior is unresolved.
 - The recorded horn scaled-tolerance selector measured a worst per-edge error
   of `0.02308006564910592%`, above its `0.001%` assertion, on edge 453. The
   same metric reproduced on pinned `.442`; its independent FK-based commanded
