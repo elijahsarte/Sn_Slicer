@@ -18,10 +18,12 @@ def main():
             holes=data.get('holes', np.empty((0, 3)))
         # ADAPTED from main.ipynb cell 2, lines 23-31: the same TetGen
         # conversion/invocation, moved into an isolated native worker.
-        unrefined = len(sys.argv)>4 and sys.argv[4]=='unrefined'
-        normalized = unrefined or (len(sys.argv)>4 and sys.argv[4]=='normalized-quality')
-        precise = len(sys.argv)>4 and sys.argv[4]=='precise-quality'
-        centered = normalized or precise
+        arg = sys.argv[4] if len(sys.argv)>4 else 'quality'
+        unrefined = arg in ('unrefined', 'merge-unrefined')
+        merge_unrefined = arg == 'merge-unrefined'
+        normalized = arg in ('unrefined', 'normalized-quality')
+        precise = arg == 'precise-quality'
+        centered = normalized or precise or merge_unrefined
         # Keep the original quality mode unchanged for compatible checkpoints.
         # Center and scale only the normalized/precise fallback modes so
         # TetGen's absolute tolerances do not depend on chunk placement.
@@ -37,7 +39,8 @@ def main():
         # the parent's cell-count check can ever run. Subsequent validity and
         # volume/inverse-map checks remain mandatory for this returned mesh.
         result=mesher.tetrahedralize(order=1,minratio=1.5,quality=not unrefined,
-                                    nobisect=not normalized,quiet=True,steinerleft=steiner_limit,
+                                    nobisect=not (normalized or merge_unrefined),quiet=True,
+                                    steinerleft=steiner_limit,
                                     nomergefacet=normalized,
                                     epsilon=1e-12 if centered else 1e-8)
         nodes,cells=np.asarray(result[0])*scale+origin,np.asarray(result[1])

@@ -1,3 +1,67 @@
+# 2027-01-01.429 — centered unrefined facet-merge TetGen fallback mode
+
+## Previous behavior and exact evidence
+
+In the wave-1 run of `stress_15/14.stl` (`20270102T025223-fef91e0a`, `.426`),
+chunk `chunk-002` exhausted all 7 attachment layouts and failed with
+`FIELD_MESHER_PROCESS` (`exit_code=-6`, `malloc(): invalid size (unsorted)`):
+
+- Layouts 2–5 hit native TetGen crashes (`-11` / `-6`) in `unrefined` mode
+  (`centered=True, quality=False, nobisect=False, nomergefacet=True, epsilon=1e-12`).
+  Disabling `nomergefacet` eliminated the `-11` SIGSEGV on both recorded inputs
+  (`tetgen-failure-0556848258.npz`: 1,122 positive-det cells, volume error
+  `9.38e-7`; `tetgen-failure-425ed78b1d.npz`: 231 positive-det cells, volume
+  error `4.61e-7`), though those two sliver meshes still failed
+  `_check_source_inverse`.
+- Layout 7 (`chunk-002-chart-01`, `tetgen-report-7fe35212d4`) reported
+  `RuntimeError: All vertices are coplanar (Tol = 0.000000).` on a non-coplanar
+  `23.57 × 4.82 × 14.83 mm` (`177.51 mm³`) closed solid. Because
+  `meshing.py` did not retry that message, `field.py` raised
+  `FIELD_TETRAHEDRALIZATION`, aborting the layout.
+
+## New behavior
+
+- `sn_slicer/meshing_worker.py` adds the `merge-unrefined` mode:
+  `centered=True, quality=False, nobisect=False, nomergefacet=False, epsilon=1e-12, steinerleft=steiner_limit`.
+  Existing `quality`, `unrefined`, `normalized-quality`, and `precise-quality`
+  modes and their parameters are unchanged.
+- `sn_slicer/meshing.py` (`tetrahedralize`):
+  - Keeps existing retry ordering (`quality` -> `unrefined` -> ...).
+  - Treats `"All vertices are coplanar"` on a non-coplanar solid
+    (`len(vertices) >= 4` and `np.ptp(vertices, axis=0).min() > 1e-6`) as a
+    recoverable native report alongside `"self-intersection"` and
+    `"Internal TetGen error"`.
+  - After `unrefined` fails with a native crash (`-11`, `-6`, Windows AV codes)
+    or a recoverable message, retries once with `merge-unrefined` before
+    raising. All volume conservation, zero-cell, rank-deficiency, and
+    `_check_source_inverse` checks remain mandatory.
+
+## Files
+
+- `sn_slicer/meshing_worker.py`
+- `sn_slicer/meshing.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+- `tests/test_merge_unrefined_meshing_v429.py`
+- `tests/Examples/test_stress14_merge_unrefined_v429.py`
+- `tests/Examples/fixtures/stress14_7fe35212d4_v429.npz`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_merge_unrefined_meshing_v429.py tests/Examples/test_stress14_merge_unrefined_v429.py tests/test_field_simplify_and_arc_cache_v427.py tests/test_hot_paths_v428.py` -> `9 passed` (`3.51 s`).
+- On `tests/Examples/fixtures/stress14_7fe35212d4_v429.npz`, `merge-unrefined`
+  returns `311` positive-determinant tetrahedra, volume error `2.48e-7 mm³`,
+  and passes `_check_source_inverse`.
+
+## Remaining limitations
+
+- Full `14.stl` completion requires re-running from `.429`; the upstream
+  `1.1e-11 mm²` collinear sliver faces in some partition pieces still cause
+  `_check_source_inverse` rejections even when TetGen succeeds.
+- `tetgen-failure-1ccd6d4236.npz` (52 verts, 100 faces) still aborts or hits
+  `recoversubfaces` across all tested TetGen flags.
+
+
 # 2027-01-01.428 — incremental planar support STRtree, direct repair Jacobian algebra, and bed-frame cache expansion
 
 ## Previous behavior and exact evidence

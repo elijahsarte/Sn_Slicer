@@ -142,11 +142,12 @@ def tetrahedralize_variant(mesh,settings,audit,permutation,remaining, *, boundar
 
 @timed('geometry.tetrahedralize')
 def tetrahedralize(mesh,settings,audit, _unrefined=False, _deadline=None, _normalized_quality=False, _tried=None,
-                   _allowance=None, _reindex=False, _precise_quality=False):
+                   _allowance=None, _reindex=False, _precise_quality=False, _merge_unrefined=False):
     started=time.monotonic()
     if _deadline is None:
         _deadline=started+settings.field_meshing_time_limit
-    mode=('unrefined' if _unrefined else 'normalized-quality' if _normalized_quality
+    mode=('merge-unrefined' if _merge_unrefined else 'unrefined' if _unrefined
+          else 'normalized-quality' if _normalized_quality
           else 'precise-quality' if _precise_quality else 'quality')
     attempt_key = 'unrefined-zyx' if _reindex else mode
     if _tried is None:
@@ -197,7 +198,9 @@ def tetrahedralize(mesh,settings,audit, _unrefined=False, _deadline=None, _norma
         np.savez(folder/'input.npz',vertices=vertices,faces=faces,holes=holes)
         command=[sys.executable,'-B',str(Path(__file__).with_name('meshing_worker.py')),
                  str(folder),str(settings.field_max_cells),str(settings.field_max_steiner_points)]
-        if _unrefined:
+        if _merge_unrefined:
+            command.append('merge-unrefined')
+        elif _unrefined:
             command.append('unrefined')
         elif _normalized_quality:
             command.append('normalized-quality')
@@ -266,17 +269,21 @@ def tetrahedralize(mesh,settings,audit, _unrefined=False, _deadline=None, _norma
             source = destination.with_suffix('.npz')
             shutil.copyfile(folder/'input.npz', source)
             attempt.update(native_diagnostic=str(destination), input_mesh=str(source))
-            if not _unrefined and 'unrefined' not in _tried and process.returncode in (3221225477, -1073741819, -11, -6) and time.monotonic() < _deadline:
+            if not _unrefined and not _merge_unrefined and 'unrefined' not in _tried and process.returncode in (3221225477, -1073741819, -11, -6) and time.monotonic() < _deadline:
                 audit.emit('field_domain', 'Retrying the native mesher without quality refinement on the same boundary',
                            level='WARNING', data={'native_diagnostic': str(destination), 'boundary_changed': False})
                 return tetrahedralize(mesh,settings,audit, _unrefined=True, _deadline=_deadline,_tried=_tried,_allowance=_allowance)
+            if _unrefined and not _reindex and 'merge-unrefined' not in _tried and process.returncode in (3221225477, -1073741819, -11, -6) and time.monotonic() < _deadline:
+                audit.emit('field_domain', 'Retrying the native mesher in centered unrefined facet-merge mode on the same boundary',
+                           level='WARNING', data={'native_diagnostic': str(destination), 'boundary_changed': False})
+                return tetrahedralize(mesh,settings,audit, _merge_unrefined=True, _deadline=_deadline,_tried=_tried,_allowance=_allowance)
             raise PlanningError('FIELD_MESHER_PROCESS','Native tetrahedral mesher exited unexpectedly; the application remains running. Machine printability has not been determined.',
                                 exit_code=process.returncode,native_diagnostic=str(destination),input_mesh=str(source),
                                 phase='geometry_preparation',machine_printability='undetermined')
         result=json.loads(response.read_text(encoding='utf-8'))
         if result['status']=='cell_limit':
             report=audit.directory/('tetgen-cell-limit-'+uuid.uuid4().hex[:10]+'.json')
-            retry = not _unrefined and 'unrefined' not in _tried
+            retry = not _unrefined and not _merge_unrefined and 'unrefined' not in _tried
             evidence = dict(mode=mode, steiner_limit=settings.field_max_steiner_points)
             if _reindex:
                 evidence['vertex_order'] = 'zyx'
@@ -313,18 +320,30 @@ def tetrahedralize(mesh,settings,audit, _unrefined=False, _deadline=None, _norma
                            cause=result['message'])
             audit.emit('native_mesher_report','Retained the rejected native boundary and mesher diagnostics',
                        level='WARNING',data={'diagnostics':str(report),'reason':result['message']})
-            if not _unrefined and 'unrefined' not in _tried and 'self-intersection' in result['message']:
-                # A valid Boolean PLC can contain features below TetGen's
-                # default relative epsilon. Retry the identical boundary in
-                # normalized coordinates before proposing geometric cleanup.
-                audit.emit('field_domain','Retrying the same boundary with normalized tight-tolerance meshing',
-                           level='WARNING',data={'boundary_changed':False,'relative_epsilon':1e-12,
-                                                'quality_refinement':False})
+            spurious_coplanar = ('All vertices are coplanar' in result['message']
+                                 and len(vertices) >= 4
+                                 and float(np.ptp(vertices, axis=0).min()) > 1e-6)
+            recoverable_msg = ('self-intersection' in result['message']
+                               or 'Internal TetGen error' in result['message']
+                               or spurious_coplanar)
+            if not _unrefined and not _merge_unrefined and 'unrefined' not in _tried and recoverable_msg:
+                if 'self-intersection' in result['message']:
+                    audit.emit('field_domain','Retrying the same boundary with normalized tight-tolerance meshing',
+                               level='WARNING',data={'boundary_changed':False,'relative_epsilon':1e-12,
+                                                    'quality_refinement':False})
+                elif spurious_coplanar:
+                    audit.emit('field_domain','Retrying a non-coplanar boundary after a spurious coplanar mesher report',
+                               level='WARNING',data={'boundary_changed':False,'relative_epsilon':1e-12,
+                                                    'span_mm':np.ptp(vertices,axis=0).tolist()})
+                else:
+                    audit.emit('field_domain', 'Retrying facet recovery with bounded boundary subdivision and no quality refinement',
+                               level='WARNING', data={'boundary_changed': False})
                 return tetrahedralize(mesh,settings,audit,_unrefined=True,_deadline=_deadline,_tried=_tried,_allowance=_allowance)
-            if not _unrefined and 'unrefined' not in _tried and 'Internal TetGen error' in result['message']:
-                audit.emit('field_domain', 'Retrying facet recovery with bounded boundary subdivision and no quality refinement',
-                           level='WARNING', data={'boundary_changed': False})
-                return tetrahedralize(mesh,settings,audit, _unrefined=True, _deadline=_deadline,_tried=_tried,_allowance=_allowance)
+            if _unrefined and not _reindex and 'merge-unrefined' not in _tried and recoverable_msg and time.monotonic() < _deadline:
+                audit.emit('field_domain', 'Retrying facet recovery in centered unrefined facet-merge mode on the same boundary',
+                           level='WARNING', data={'boundary_changed': False, 'relative_epsilon': 1e-12,
+                                                 'cause': result['message']})
+                return tetrahedralize(mesh,settings,audit,_merge_unrefined=True,_deadline=_deadline,_tried=_tried,_allowance=_allowance)
             if _reindex:
                 raise PlanningError('FIELD_DOMAIN_RECOVERY', 'Reindexed boundary declined by native mesher',
                                     phase='geometry_preparation', diagnostic=str(report))
