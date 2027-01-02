@@ -1,8 +1,9 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2027-01-01.432"
+ALGORITHM_REVISION = "2027-01-01.433"
 ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES.md"
 ALGORITHM_CHANGES = (
+    "try-bounded-affine-vertical-phase-scales-on-the-best-valid-flat-attachment-field-candidate-whose-only-unsupported-excess-area-lies-within-125x-line-width-squared-preserving-every-fold-stretch-normal-and-support-gate",
     "use-direct-euler-trig-and-single-pose-scalar-path-in-wrist-part-poses-add-exact-ckdtree-vertex-precheck-in-surface-contacts-and-deduplicate-and-batch-parent-section-support-probes-with-closed-bounds-skip",
     "skip-local-untangling-when-an-unmoved-cell-already-exceeds-max-ratio-solve-disconnected-repair-components-smallest-first-skip-redundant-coupled-joint-fallback-after-a-component-fails-and-use-fast-recursive-copy-for-trial-audit-records",
     "skip-provably-impossible-upward-z-scaled-geodesic-candidates-when-fixed-vertices-are-flat-and-either-negative-cells-exceed-the-repair-cap-or-unfolded-stretch-exceeds-maximum-volume-stretch",

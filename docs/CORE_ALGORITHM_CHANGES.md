@@ -1,3 +1,58 @@
+# 2027-01-01.433 — bounded affine vertical phase-scale retry for razor-edge near-miss field candidates
+
+## Previous behavior and exact evidence
+
+Live wave-2 logs (`.430`) showed valid, non-folded, normal-coherent field
+candidates failing `FIELD_CHART_SEARCH` solely on razor-edge unsupported
+excess areas just above `line_width^2 = 0.2025 mm^2`:
+
+- `11.stl` (`chunk-002`): `gradient_local_untangling`, `strength=0.015625`,
+  `ratios=[0.051, 2.244]`, `excess_area_mm2=0.205788` (`+1.62%` above
+  `0.2025`).
+- `13.stl` (`chunk-003`): `volume_weighted_gradient`, `strength=1.25`,
+  `ratios=[0.330, 2.733]`, `excess_area_mm2=0.205277` (`+1.37%` above
+  `0.2025`, `new_disconnected_component=True`).
+
+Previously, `geodesic_retry` tracked only `geodesic_build_coordinate`
+candidates and tried only a single scale factor (`1.95`), so near-miss
+gradient/compatibility/untangled candidates received no phase-shift retry.
+
+## New behavior
+
+- Inside `RotationField.__init__`'s `inspect()`, record the single smallest
+  `excess_area_mm2` valid, non-folded, above-substrate, normal-coherent
+  candidate (excluding `_phase_scale` candidates) whose sole failure is
+  `line_width^2 < excess_area_mm2 <= 1.25 * line_width^2` under
+  `allow_tilt=False` and `instruction_shortcut_version >= 6`.
+- After `tilt_candidates` and `geodesic_retry` (before `affine_height_shear`),
+  when fixed attachment vertices lie on one horizontal plane
+  (`np.ptp(fixed_positions[:, 2]) <= 1e-12`), test affine Z-scales
+  `(0.95, 1.05, 1.15, 1.25, 1.5)` that keep `min_r * scale > 0.05` and
+  `max_r * scale <= MAXIMUM_VOLUME_STRETCH`.
+- Every candidate passes through the unchanged `inspect()` acceptance gates
+  (finiteness, fold, stretch, substrate, normal coherence, parent contact,
+  layer order, and inverse map). No tolerance or `line_width^2` threshold is
+  relaxed.
+
+## Files
+
+- `sn_slicer/field.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+- `tests/test_near_miss_phase_scale_v433.py`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_near_miss_phase_scale_v433.py tests/test_geodesic_scale_bound_v430.py tests/test_field_stretch_and_partition_v311.py tests/test_field_preparation_v114.py` -> `10 passed` (`22.15 s`).
+
+## Remaining limitations
+
+- Non-flat attachments (`ptp(z) > 1e-12`) do not run this affine Z-scale
+  retry because scaling Z displaces fixed curved-contact vertices.
+- Wait for fresh wave-3 runs to verify whether `11.stl` and `13.stl` commit
+  through `chunk-002` / `chunk-003`.
+
+
 # 2027-01-01.432 — direct Euler trig in wrist part_poses, exact cKDTree vertex precheck in surface_contacts, and batched/deduplicated parent_section probes
 
 ## Previous behavior and exact evidence

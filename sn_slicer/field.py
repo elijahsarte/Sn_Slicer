@@ -845,6 +845,7 @@ class RotationField:
         self.shear_chart = None
         layer_domain = None
         tilt_candidates = []
+        near_miss_retry = None
         height_retry = None
         boundary = _TetrahedralBoundary(grid)
         accepted_forward_normals = None
@@ -854,7 +855,7 @@ class RotationField:
 
         @timed('field.inspect_candidate')
         def inspect(candidate, method, fraction, solver=None, *, allow_tilt=False):
-            nonlocal nonfolding, layer_domain, accepted_forward_normals, height_retry, substrate
+            nonlocal nonfolding, layer_domain, accepted_forward_normals, height_retry, near_miss_retry, substrate
             edges = np.transpose(candidate[self.cells[:, 1:]]-candidate[self.cells[:, 0, None]], (0, 2, 1))
             ratios = np.linalg.det(edges)/old_det
             finite = bool(np.isfinite(candidate).all() and np.isfinite(ratios).all())
@@ -919,6 +920,14 @@ class RotationField:
                         record["first_unsupported_height"] = None if transition is None else transition[0]
                         if transition is not None:
                             record["unsupported_section"] = support_diagnostics
+                            excess = support_diagnostics.get('excess_area_mm2')
+                            if (not allow_tilt and not method.endswith('_phase_scale')
+                                    and settings.instruction_shortcut_version >= 6
+                                    and excess is not None
+                                    and settings.line_width**2 < excess <= 1.25*settings.line_width**2
+                                    and (near_miss_retry is None or excess < near_miss_retry[0])):
+                                near_miss_retry = (excess, candidate.copy(), method, fraction, solver,
+                                                   float(ratios.min()), float(ratios.max()))
                             miss = support_diagnostics.get('first_parent_miss')
                             if miss and not allow_tilt and settings.instruction_shortcut_version >= 6:
                                 score = (miss['nearest_surface_distance_mm']/max(miss['height_mm'], 1e-12),
@@ -1144,6 +1153,29 @@ class RotationField:
             audit.checkpoint()
             _, base, statistics = geodesic_retry
             inspect_geodesic(base, statistics, 1.95)
+        if (not accepted and near_miss_retry is not None
+                and len(fixed_positions) > 0
+                and float(np.ptp(fixed_positions[:, 2])) <= 1e-12):
+            # A valid, non-folded candidate can miss support by a tiny margin
+            # solely because of section phase or borderline overhang slope.
+            # On a flat attachment plane, affine Z-scaling keeps every fixed
+            # vertex exact and multiplies every cell ratio by the exact scale.
+            _, nm_base, nm_method, nm_fraction, nm_solver, nm_min_r, nm_max_r = near_miss_retry
+            low_z = float(fixed_positions[:, 2].min())
+            for scale in (0.95, 1.05, 1.15, 1.25, 1.5):
+                if nm_min_r * scale <= 0.05 or nm_max_r * scale > MAXIMUM_VOLUME_STRETCH:
+                    continue
+                audit.checkpoint()
+                scaled = nm_base.copy()
+                scaled[:, 2] = low_z + (scaled[:, 2] - low_z) * scale
+                scaled[fixed] = fixed_positions
+                meta = {**(nm_solver if isinstance(nm_solver, dict) else {'base_solver': nm_solver}),
+                        'base_method': nm_method, 'build_coordinate_scale': scale}
+                accepted, new_edges, ratios, surface_mesh = inspect(
+                    scaled, f"{nm_method}_phase_scale", nm_fraction, meta)
+                if accepted:
+                    warped, fraction, selected_method = scaled, nm_fraction, f"{nm_method}_phase_scale"
+                    break
         if (not accepted and settings.instruction_shortcut_version >= 6
                 and not curved_support and float(np.ptp(fixed_positions[:, 2])) <= settings.chord_tolerance):
             # Original bounded fallback, not extracted from main.ipynb.  An
