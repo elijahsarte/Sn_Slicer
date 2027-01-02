@@ -1538,6 +1538,34 @@ class Planner:
     @timed('deposition.align_clearance')
     def _align_clearance_pose(self,candidate,point,reference_normal=None,limit=None,source_endpoint=None,end_reference=None,support_cache=None):
         """Reach an endpoint's rotations at the current TCP, without material."""
+        arc_excluded = None
+        arc_emitted_key = None
+        if self._curve is not None and source_endpoint is not None:
+            from .circle_path import affine_arc_gap_exceeded
+            # The active cap is an upper bound on the possibly tighter
+            # length-scaled tolerance in the ordinary interpolation check.
+            cap = max(0., self.settings.chord_tolerance - self._curve['fit_error_mm'])
+            if self.settings.segment_position_tolerance_factor:
+                cap = min(cap, self.settings.position_tolerance)
+            endpoint_array = np.asarray(source_endpoint, dtype=float)
+            arc_key = ('_affine_arc_excluded', id(self._curve), self.current_point.tobytes(),
+                       endpoint_array.tobytes(), cap)
+            arc_emitted_key = ('_affine_arc_emitted', *arc_key[1:])
+            if support_cache is not None and arc_key in support_cache:
+                arc_excluded = support_cache[arc_key]
+            else:
+                arc_excluded = affine_arc_gap_exceeded(self._curve, self.current_point, endpoint_array, cap)
+                if support_cache is not None:
+                    support_cache[arc_key] = arc_excluded
+            affine_axes = self.kinematics.generic_ik.affine_translation_axes
+            if arc_excluded and self.kinematics.wrist_sequence and all(i in affine_axes for i in (0, 1, 2)):
+                if support_cache is None or arc_emitted_key not in support_cache:
+                    if support_cache is not None:
+                        support_cache[arc_emitted_key] = True
+                    self.audit.emit('alignment_preflight_rejected',
+                                    'Aligned deposition fails source interpolation before travel',
+                                    level='DEBUG', data={'affine_arc_bound': True})
+                return False
         q=candidate.pose.q.copy()
         bed=candidate.pose.frames[self.machine.bed]
         head=candidate.pose.frames[self.machine.tool]
@@ -1555,19 +1583,15 @@ class Planner:
             else:q = aligned.pose.q
         if np.any(q<self.kinematics.minimum) or np.any(q>self.kinematics.maximum):return False
         if np.allclose(q,self.q,atol=1e-10,rtol=0):return False
-        if self._curve is not None and source_endpoint is not None:
-            from .circle_path import affine_arc_excluded
-            # The active cap is an upper bound on the possibly tighter
-            # length-scaled tolerance in the ordinary interpolation check.
-            cap = max(0., self.settings.chord_tolerance - self._curve['fit_error_mm'])
-            if self.settings.segment_position_tolerance_factor:
-                cap = min(cap, self.settings.position_tolerance)
-            if affine_arc_excluded(self._curve, self.current_point, np.asarray(source_endpoint),
-                                   cap, q, candidate.pose.q,
-                                   self.kinematics.generic_ik.affine_translation_axes):
-                self.audit.emit('alignment_preflight_rejected',
-                                'Aligned deposition fails source interpolation before travel',
-                                level='DEBUG', data={'affine_arc_bound': True})
+        if arc_excluded:
+            affine_axes = self.kinematics.generic_ik.affine_translation_axes
+            if all(i in affine_axes for i in np.flatnonzero(q != candidate.pose.q)):
+                if support_cache is None or arc_emitted_key not in support_cache:
+                    if support_cache is not None:
+                        support_cache[arc_emitted_key] = True
+                    self.audit.emit('alignment_preflight_rejected',
+                                    'Aligned deposition fails source interpolation before travel',
+                                    level='DEBUG', data={'affine_arc_bound': True})
                 return False
         # The proposed aligned joints, sampled FK normals and commanded bead
         # height determine support. The source endpoint, not the possibly

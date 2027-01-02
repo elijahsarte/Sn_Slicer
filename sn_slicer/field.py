@@ -520,9 +520,42 @@ class RotationField:
                 from .solid_boolean import simplify_boundary
                 tolerance = min(1e-6, settings.chord_tolerance*1e-3)
                 conditioned = simplify_boundary(mesh, tolerance)
-                if not conditioned.is_volume or abs(conditioned.volume-mesh.volume) > max(1e-6, mesh.area*tolerance):
-                    raise PlanningError("FIELD_DOMAIN_INTERSECTION", "The chunk boundary cannot be tetrahedralized without exceeding numerical cleanup tolerance", cause=str(exc), tolerance=tolerance) from exc
-                audit.emit("field_domain", "Retrying intersecting numerical boundary edges with bounded simplification", level="WARNING", data={"maximum_surface_change_mm": tolerance, "faces_before": len(mesh.faces), "faces_after": len(conditioned.faces), "volume_change": conditioned.volume-mesh.volume})
+                volume_limit = max(1e-6, mesh.area*tolerance)
+                volume_change = float(conditioned.volume-mesh.volume)
+                euler_before = int(mesh.euler_number)
+                euler_after = int(conditioned.euler_number)
+                components_before = len(mesh.split())
+                components_after = len(conditioned.split())
+                max_surface_displacement = 0.0
+                if (conditioned.is_volume and euler_after == euler_before
+                        and components_after == components_before
+                        and abs(volume_change) <= volume_limit):
+                    from scipy.spatial import cKDTree
+                    from trimesh.proximity import closest_point
+                    orig_v = np.asarray(mesh.vertices, dtype=float)
+                    cond_v = np.asarray(conditioned.vertices, dtype=float)
+                    if len(orig_v) and len(cond_v):
+                        moved_fwd = cKDTree(cond_v).query(orig_v)[0] > tolerance
+                        if moved_fwd.any():
+                            _, sdist, _ = closest_point(conditioned, orig_v[moved_fwd])
+                            max_surface_displacement = max(max_surface_displacement, float(sdist.max()))
+                        if max_surface_displacement <= tolerance + 1e-12:
+                            moved_rev = cKDTree(orig_v).query(cond_v)[0] > tolerance
+                            if moved_rev.any():
+                                _, sdist, _ = closest_point(mesh, cond_v[moved_rev])
+                                max_surface_displacement = max(max_surface_displacement, float(sdist.max()))
+                if (not conditioned.is_volume or euler_after != euler_before
+                        or components_after != components_before
+                        or abs(volume_change) > volume_limit
+                        or max_surface_displacement > tolerance + 1e-12):
+                    raise PlanningError("FIELD_DOMAIN_INTERSECTION",
+                                        "The chunk boundary cannot be tetrahedralized without exceeding numerical cleanup tolerance",
+                                        cause=str(exc), tolerance=tolerance,
+                                        euler_before=euler_before, euler_after=euler_after,
+                                        components_before=components_before, components_after=components_after,
+                                        volume_change=volume_change,
+                                        max_surface_displacement_mm=max_surface_displacement) from exc
+                audit.emit("field_domain", "Retrying intersecting numerical boundary edges with bounded simplification", level="WARNING", data={"maximum_surface_change_mm": tolerance, "max_surface_displacement_mm": max_surface_displacement, "faces_before": len(mesh.faces), "faces_after": len(conditioned.faces), "volume_change": volume_change})
                 mesh = conditioned
                 conditioning_limit = max(conditioning_limit, tolerance)
                 try:
@@ -568,6 +601,8 @@ class RotationField:
         if support_points is not None and len(support_points):
             from scipy.spatial import cKDTree
             contact_vertex_tolerance = 5e-8 if settings.instruction_shortcut_version >= 5 else 2e-6
+            tracked_count = 0
+            lost_count = 0
             if conditioning_limit > 0. and len(input_vertices):
                 # Numerical boundary cleanup may weld or collapse a vertex that
                 # was an exact attachment point. Track only original boundary
@@ -582,16 +617,18 @@ class RotationField:
                 tracked = ((original_distance <= contact_vertex_tolerance)
                            & (moved > contact_vertex_tolerance)
                            & (moved <= conditioning_limit+contact_vertex_tolerance))
+                tracked_count = int(tracked.sum())
                 if tracked.any():
                     points = points.copy()
                     points[tracked] = boundary[nearest[tracked]]
                     support_points = points
                     audit.emit('field_domain', 'Tracked attachment vertices through numerical boundary conditioning',
-                               level='INFO', data={'remapped_vertices': int(tracked.sum()),
+                               level='INFO', data={'remapped_vertices': tracked_count,
                                    'maximum_displacement_mm': float(moved[tracked].max()),
                                    'conditioning_limit_mm': conditioning_limit})
                 lost = ((original_distance <= contact_vertex_tolerance)
                         & (moved > contact_vertex_tolerance) & ~tracked)
+                lost_count = int(lost.sum())
                 if lost.any():
                     # Coplanar simplification can remove a contact vertex while
                     # retaining the same certified surface plane.  Resolve the
@@ -607,7 +644,7 @@ class RotationField:
                         replacement = np.asarray(mesh.vertices,dtype=float)[faces]
                         support_points = np.vstack([points[~lost], replacement])
                         audit.emit('field_domain', 'Resolved conditioned attachment surface vertices',
-                                   level='INFO', data={'lost_attachment_vertices': int(lost.sum()),
+                                   level='INFO', data={'lost_attachment_vertices': lost_count,
                                        'surface_faces': int(len(np.unique(triangle_ids[on_surface]))),
                                        'replacement_vertices': int(len(faces)),
                                        'maximum_surface_distance_mm': float(surface_distance[on_surface].max()),
@@ -620,7 +657,12 @@ class RotationField:
             if not len(contact_vertices):
                 raise PlanningError("FIELD_SUBSTRATE_UNRESOLVED", "The tetrahedral domain does not resolve the specified attachment vertices",
                                     phase="geometry_preparation", kinematics_evaluated=False,
-                                    matching_vertices=len(contact_vertices), contact_tolerance_mm=contact_vertex_tolerance)
+                                    matching_vertices=len(contact_vertices), contact_tolerance_mm=contact_vertex_tolerance,
+                                    minimum_vertex_distance_mm=float(dist.min()) if len(dist) else None,
+                                    conditioning_limit_mm=conditioning_limit,
+                                    tracked_vertices=tracked_count, lost_vertices=lost_count,
+                                    support_point_count=int(len(support_points)),
+                                    domain_vertex_count=int(len(self.original)))
             seed_vertices = contact_vertices
         if fixed_region is not None:
             # Optional domain constraint: an already conventional core need

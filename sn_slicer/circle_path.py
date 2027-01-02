@@ -85,6 +85,16 @@ def circle_length(start,end,curve):
     return float(curve['radius']*angle)
 
 
+def affine_arc_gap_exceeded(curve, start, end, limit):
+    """Necessary midpoint test independent of joint coordinates."""
+    if not np.isfinite(limit) or limit < 0:
+        return False
+    midpoint = circle_fraction(start, end, .5, curve)
+    gap = float(np.linalg.norm(midpoint - .5 * (start + end)))
+    scale = max(1., float(np.max(np.abs(midpoint))), float(curve['radius']))
+    return bool(np.isfinite(gap) and gap > 2 * limit + max(1e-9, 64 * np.finfo(float).eps * scale))
+
+
 def affine_arc_excluded(curve, start, end, limit, start_q, end_q, affine_axes):
     """Necessary midpoint test for an aligned, purely affine translation.
 
@@ -96,10 +106,7 @@ def affine_arc_excluded(curve, start, end, limit, start_q, end_q, affine_axes):
         return False
     if any(i not in affine_axes for i in np.flatnonzero(start_q != end_q)):
         return False
-    midpoint = circle_fraction(start, end, .5, curve)
-    gap = float(np.linalg.norm(midpoint - .5 * (start + end)))
-    scale = max(1., float(np.max(np.abs(midpoint))), float(curve['radius']))
-    return np.isfinite(gap) and gap > 2 * limit + max(1e-9, 64 * np.finfo(float).eps * scale)
+    return affine_arc_gap_exceeded(curve, start, end, limit)
 
 
 def _harmonic_bound(errors):

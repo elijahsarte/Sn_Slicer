@@ -1,3 +1,79 @@
+# 2027-01-01.427 — guard self-intersection boundary cleanup and cache affine arc preflight
+
+## Previous behavior and exact evidence
+
+1. In `sn_slicer/field.py` (`_initialize`), the `"self-intersection"` retry
+   called `simplify_boundary(mesh, tolerance)` and checked only
+   `conditioned.is_volume` and `abs(volume_change) <= max(1e-6, area*tolerance)`.
+   On a real run of `stress_15/14.stl` (`20270102T025223-fef91e0a`, piece
+   `chunk-002-chart-04-chart-02`, frame `13`, retained report
+   `tetgen-report-0cc14c6809`), `Manifold.simplify(1e-6)` changed
+   `euler_number` from `2` to `4` and deleted a razor-thin sheet whose volume
+   was only `1.58e-8` mm³, shifting bounds from `z=-0.011..31.060` to
+   `z=0.830..28.084` (`0.8365`–`3.603` mm surface displacement). That removed
+   the attachment vertices and surfaced as `FIELD_SUBSTRATE_UNRESOLVED` instead
+   of `FIELD_DOMAIN_INTERSECTION`. In addition, `FIELD_SUBSTRATE_UNRESOLVED`
+   was absent from `sn_slicer/field_charts.py:RECOVERABLE`, so a single frame
+   losing attachment vertices ended the chart search before remaining frames
+   were tried, and the error lacked vertex-distance/tracking diagnostics.
+2. In `sn_slicer/planner.py` (`_align_clearance_pose`), curved segments ran
+   `affine_continuation` / `q[:3]` / `transform_points` and recomputed
+   `circle_fraction(..., 0.5)` inside `affine_arc_excluded`, emitting a DEBUG
+   `alignment_preflight_rejected` event on every candidate even though the
+   sagitta bound `gap > 2 * cap + eps` is a constant property of the source
+   arc edge. Concurrent baseline runs emitted `49,534` such rejections on
+   `11.stl`, `19,635` on `15.stl`, and `7,480` on `14.stl`.
+
+## New behavior
+
+- `sn_slicer/field.py` self-intersection `simplify_boundary` retry now
+  requires `conditioned.is_volume`, unchanged `euler_number`, unchanged
+  connected-component count (`len(split())`), `abs(volume_change) <= volume_limit`,
+  and a two-sided surface-displacement bound (`max_surface_displacement <= tolerance + 1e-12`)
+  measured via `closest_point` only on vertices shifted beyond `tolerance`.
+  Violations raise `FIELD_DOMAIN_INTERSECTION` with topology and displacement
+  witnesses.
+- `FIELD_SUBSTRATE_UNRESOLVED` now reports `minimum_vertex_distance_mm`,
+  `conditioning_limit_mm`, `tracked_vertices`, `lost_vertices`,
+  `support_point_count`, and `domain_vertex_count`.
+- `sn_slicer/field_charts.py` adds `FIELD_SUBSTRATE_UNRESOLVED` to
+  `RECOVERABLE` so remaining rigid chart proposals are still tested.
+- `sn_slicer/circle_path.py` factors out the joint-independent midpoint test
+  `affine_arc_gap_exceeded(curve, start, end, limit)` and reuses it in
+  `affine_arc_excluded`.
+- `sn_slicer/planner.py` (`_align_clearance_pose`) caches
+  `affine_arc_gap_exceeded` per edge in `support_cache`. On wrist machines
+  where axes `(0, 1, 2)` are verified in `generic_ik.affine_translation_axes`,
+  an excluded edge returns `False` before computing alignment transforms; on
+  arbitrary non-wrist machines, the cached boolean is reused after solving
+  alignment. Duplicate `alignment_preflight_rejected` DEBUG events for the
+  same excluded arc edge are suppressed once recorded.
+
+## Files
+
+- `sn_slicer/field.py`
+- `sn_slicer/field_charts.py`
+- `sn_slicer/circle_path.py`
+- `sn_slicer/planner.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+- `tests/test_field_simplify_and_arc_cache_v427.py`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_field_simplify_and_arc_cache_v427.py` -> 3 passed (covering topology/surface-displacement rejection on boundary simplification, `FIELD_SUBSTRATE_UNRESOLVED` retryability in `field_charts`, and `affine_arc_gap_exceeded` equivalence plus per-edge caching and DEBUG-event deduplication on both wrist-sequenced and non-wrist machines).
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_field_stretch_and_partition_v311.py tests/test_field_preparation_v114.py tests/test_attachment_partition.py tests/test_bounded_normal_deadline_v408.py` -> 16 passed.
+
+## Remaining limitations
+
+- Guarding `simplify_boundary` prevents silent deletion of thin fins and
+  attachment faces; it does not eliminate the upstream sliver cuts or TetGen
+  `split_subface`/rank-deficiency failures seen in `14.stl`.
+- Live wave-1 baseline runs started on `2027-01-01.426` (`8bba13d`) are still
+  executing separately; re-running on `.427` is required to measure end-to-end
+  speedup and recovery.
+
+
 # 2027-01-01.426 — use the enclosing deadline for private arc proofs
 
 ## Previous behavior and exact evidence
