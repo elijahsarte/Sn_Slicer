@@ -39,8 +39,30 @@ unchanged.
 tests/Examples/test_stress20_gap_raster_v444.py tests/test_adaptive_gap_fill.py`
 passed all 14 tests in 8.40 seconds. This exercised the exact recorded raster
 and verified every generated minimum-width bead footprint remains covered by
-the target geometry. The complete historical example suite and full test suite
-are still running; a full Model 20 retry remains pending.
+the target geometry.
+
+A plugin-enabled `tests/Examples` run was stopped after 71 minutes 24 seconds
+to protect the two still-writing `.442` cohort runs when free disk space fell
+to 751 MB (96% used). Thirty-two tests had completed; four failures were
+reported before the in-progress native source-model attachment test was
+interrupted. Three findings were unrelated to this raster change:
+
+- The recorded layout-dispatch test had a stale mock signature and a missing
+  `substrate` field. The test-only mock now matches the current production
+  keyword/API contract; its exact selector passed in 2.73 seconds without
+  weakening its layout-order assertion.
+- Both exact-index and native-R-tree contour-177 branch-coherence selectors
+  reproduced two held/rotary switches (3 rotary extrusions among 49). The same
+  witness also fails against the pinned `.442` source, so this is not caused by
+  the raster cap. Its exact position/normal witnesses remain valid; the
+  expected branch behavior is unresolved.
+- The recorded horn scaled-tolerance selector measured a worst per-edge error
+  of `0.02308006564910592%`, above its `0.001%` assertion. This is also outside
+  the gap-raster code path.
+
+The full example suite and full pytest suite therefore remain incomplete; the
+interrupted native attachment gate is unverified. A full Model 20 retry also
+remains pending because the active cohort is consuming disk and compute.
 
 ## Remaining limitations
 
