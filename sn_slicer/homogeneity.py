@@ -57,29 +57,36 @@ def homogeneous_regions(mesh, settings, audit, *, leading_only=False):
     tolerance = min(1e-6, settings.chord_tolerance*1e-3,
                     settings.line_width*1e-4)
     levels = np.unique(mesh.vertices[:, 2])
-    triangles = mesh.triangles
-    low, high = triangles[:, :, 2].min(axis=1), triangles[:, :, 2].max(axis=1)
-    xy = triangles[:, :, :2]
-    edges = np.roll(xy, -1, axis=1)-xy
-    lengths = np.linalg.norm(edges, axis=2)
-    longest = lengths.argmax(axis=1)
-    starts = xy[np.arange(len(xy)), longest]
-    ends = np.roll(xy, -1, axis=1)[np.arange(len(xy)), longest]
-    a, b = xy[:, 1]-xy[:, 0], xy[:, 2]-xy[:, 0]
-    lateral = np.abs(a[:, 0]*b[:, 1]-a[:, 1]*b[:, 0])/np.maximum(lengths.max(axis=1), 1e-30)
+    verts = mesh.vertices
+    faces = mesh.faces
+    f0, f1, f2 = faces[:, 0], faces[:, 1], faces[:, 2]
+    z0, z1, z2 = verts[f0, 2], verts[f1, 2], verts[f2, 2]
+    low = np.minimum(np.minimum(z0, z1), z2)
+    high = np.maximum(np.maximum(z0, z1), z2)
+    x0, y0 = verts[f0, 0], verts[f0, 1]
+    x1, y1 = verts[f1, 0], verts[f1, 1]
+    x2, y2 = verts[f2, 0], verts[f2, 1]
+    ax, ay = x1-x0, y1-y0
+    bx, by = x2-x0, y2-y0
+    cx, cy = x2-x1, y2-y1
+    max_sq = np.maximum(np.maximum(ax*ax+ay*ay, bx*bx+by*by), cx*cx+cy*cy)
+    area2 = np.abs(ax*by-ay*bx)
+    # Exact algebraic equivalent of area2 / sqrt(max_sq) > tolerance (and False
+    # when max_sq == 0 since area2 == 0).
+    is_lateral = (area2*area2) > (tolerance*tolerance*max_sq)
     widths = np.diff(levels)
     middle = levels[:-1]+widths/2
     significant = widths > 2*tolerance
 
-    def active_count(faces):
-        starts = np.searchsorted(np.sort(low[faces]), middle, side='left')
-        ends = np.searchsorted(np.sort(high[faces]), middle, side='right')
+    def active_count(mask):
+        starts = np.searchsorted(np.sort(low[mask]), middle, side='left')
+        ends = np.searchsorted(np.sort(high[mask]), middle, side='right')
         return starts-ends
 
     # Strict starts minus inclusive ends implements the original
     # low < z < high predicate, including tied vertex levels.
     spans = high > low
-    eligible = significant & (active_count(spans) > 0) & (active_count(spans & (lateral > tolerance)) == 0)
+    eligible = significant & (active_count(spans) > 0) & (active_count(spans & is_lateral) == 0)
     if leading_only:
         # Inspect only the contiguous first run of eligible vertex slabs.
         significant_ids = np.flatnonzero(significant)
@@ -98,8 +105,23 @@ def homogeneous_regions(mesh, settings, audit, *, leading_only=False):
     # A rejected significant interval breaks a region. Near-coincident vertex
     # planes continue to be skipped without changing region continuity.
     breaks = np.cumsum(significant & ~eligible)
+    h, base = settings.layer_height, mesh.bounds[0, 2]
+    eligible_ids = np.flatnonzero(eligible)
+    if not leading_only and len(eligible_ids):
+        # Any contiguous run between breaks shorter than 4*h cannot produce a
+        # region surviving the minimum-height check below.
+        group_ids = breaks[eligible_ids]
+        boundaries = np.flatnonzero(np.diff(group_ids)) + 1
+        starts_g = np.r_[0, boundaries]
+        ends_g = np.r_[boundaries, len(eligible_ids)]
+        keep = np.zeros(len(eligible_ids), dtype=bool)
+        for s_idx, e_idx in zip(starts_g, ends_g):
+            first_iv, last_iv = eligible_ids[s_idx], eligible_ids[e_idx-1]
+            if levels[last_iv+1] - levels[first_iv] >= 4*h:
+                keep[s_idx:e_idx] = True
+        eligible_ids = eligible_ids[keep]
     prior_breaks = -1
-    for interval in np.flatnonzero(eligible):
+    for interval in eligible_ids:
         audit.checkpoint()
         if pending is not None and breaks[interval] != prior_breaks:
             regions.append(pending)
@@ -128,22 +150,34 @@ def homogeneous_regions(mesh, settings, audit, *, leading_only=False):
     if pending is not None:
         regions.append(pending)
     result = []
-    h, base = settings.layer_height, mesh.bounds[0, 2]
     for region in regions:
         if region.top-region.bottom < 4*h:
             continue
         active = (low < region.top-tolerance) & (high > region.bottom+tolerance)
-        if np.any(lateral[active & (high-low > 2*tolerance)] > tolerance):
+        if np.any(is_lateral[active & (high-low > 2*tolerance)]):
             continue
         # Every side triangle is contained in a narrow strip around its longest
-        # projected edge. Cover the entire edge, not just its vertices.
+        # projected edge. Compute those endpoints lazily only for active faces.
+        active_ids = np.flatnonzero(active)
+        if len(active_ids):
+            af = faces[active_ids]
+            axy = verts[af, :2]
+            ad = np.roll(axy, -1, axis=1) - axy
+            longest = np.einsum('ijk,ijk->ij', ad, ad).argmax(axis=1)
+            row_idx = np.arange(len(active_ids))
+            edge_starts = axy[row_idx, longest]
+            edge_ends = np.roll(axy, -1, axis=1)[row_idx, longest]
+            segments = np.stack((edge_starts, edge_ends), axis=1).tolist()
+        else:
+            segments = []
         outline = region.section.boundary.buffer(3*tolerance)
-        if not outline.covers(MultiLineString(np.stack((starts[active], ends[active]), axis=1).tolist())):
+        if not outline.covers(MultiLineString(segments)):
             continue
         # Horizontal internal faces can introduce a shelf or a hidden cavity.
         horizontal = (high-low <= 2*tolerance) & (low > region.bottom+tolerance) & (high < region.top-tolerance)
         if horizontal.any():
-            if any(not outline.covers(Polygon(triangle)) for triangle in xy[horizontal]):
+            hxy = verts[faces[horizontal], :2]
+            if any(not outline.covers(Polygon(triangle)) for triangle in hxy):
                 continue
         # Include only full layers contained by the region. Entry/exit layers
         # remain ordinary planning boundaries.

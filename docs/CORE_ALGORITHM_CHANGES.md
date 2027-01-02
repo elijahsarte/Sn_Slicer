@@ -1,3 +1,50 @@
+# 2027-01-01.434 — direct scalar face math, short-group skipping, and lazy region edges in homogeneous_regions
+
+## Previous behavior and exact evidence
+
+Live wave-2 `performance.json` on `15.stl` (`.430`) showed
+`contours.homogeneity` (`sn_slicer/homogeneity.py`) as the #1 exclusive-time
+bottleneck at `61.52 s` (23.1%) across `85` calls (`724 ms/call`).
+
+Profiling `homogeneous_regions` on `stress_15/15.stl` (`154,108` vertices,
+`308,540` faces, `117,858` height levels, only `2` eligible intervals) showed:
+
+- `mesh.triangles`: `0.0486 s` (22 MB full-mesh copy).
+- `np.roll` + `np.linalg.norm` + full-mesh `starts`/`ends`: `0.2951 s`, even
+  though only active faces inside surviving regions read `starts`/`ends`.
+- Total `homogeneous_regions`: `1.5033 s`.
+
+## New behavior
+
+- Compute `low`, `high`, and `is_lateral` (`area2^2 > tolerance^2 * max_sq`,
+  exact algebraic equivalent of `area2 / sqrt(max_sq) > tolerance` with zero
+  `sqrt` or divide) directly from `mesh.vertices` and `mesh.faces`. On
+  `15.stl`, that phase dropped from `0.3437 s` to `0.0932 s` (`3.69x`).
+- When `not leading_only`, skip any contiguous eligible run between `breaks`
+  whose total Z span `levels[last+1] - levels[first] < 4 * layer_height`,
+  since no region inside that run can survive the `region.top - region.bottom < 4*h`
+  gate.
+- Compute `edge_starts`/`edge_ends` and horizontal triangle XY slices lazily
+  only for faces inside surviving candidate regions.
+
+## Files
+
+- `sn_slicer/homogeneity.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+- `tests/test_homogeneity_fast_v434.py`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_homogeneity_fast_v434.py tests/test_shortcut_interval_v128.py` -> `11 passed` (`2.25 s`).
+- Matched end-to-end `homogeneous_regions` on `stress_15/15.stl`: `1.5033 s -> 1.3359 s` (`1.13x`, `regions=1`; face-geometry phase `0.3437 s -> 0.0932 s`, `3.69x`; measured with 6 concurrent slicer runs competing for 4 vCPUs).
+
+## Remaining limitations
+
+- `section(mesh, height)` and `outline.covers(...)` remain the dominant cost
+  when eligible intervals exist and survive the `4 * h` span filter.
+
+
 # 2027-01-01.433 — bounded affine vertical phase-scale retry for razor-edge near-miss field candidates
 
 ## Previous behavior and exact evidence
