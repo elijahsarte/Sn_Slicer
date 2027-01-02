@@ -661,15 +661,17 @@ chunk `chunk-002` exhausted all 7 attachment layouts and failed with
 
 ## Previous behavior and exact evidence
 
-The `.441` run of `stress_15/09.stl` (`20270102T035641-f143245d`, chunk-001)
-retried the same closed boundary through `quality`, `unrefined` and
-`merge-unrefined`.  The boundary had multiple bodies, so
-`closed_void_points` ran expensive `closed_membership` checks before each
-mode.  The first call consumed about 56 s before the quality mode failed in
-`recoversubfaces`; the second consumed another 56 s before unrefined failed
-immediately; the merge-unrefined mode then received only 0.043 s of the
-shared 120 s native budget (`seconds=0.0431398`, `elapsed_s=0.0445615`) and
-expired without a fair attempt.
+Correction after direct measurement: the `.441` run of `stress_15/09.stl`
+(`20270102T035641-f143245d`, chunk-001) had one body, so
+`closed_void_points` took 0.0 s on the retained boundary
+(`tetgen-report-6ecfed47a4/input.npz`).  The quality mode itself spent 63.34 s
+in native TetGen before returning an internal `recoversubfaces` error, and
+unrefined spent another 56.61 s before returning the same error; this left
+merge-unrefined only 0.043 s of the shared 120 s native budget
+(`seconds=0.0431398`, `elapsed_s=0.0445615`).  A fresh-allowance probe of
+merge-unrefined on that boundary spent 54.08 s and failed with
+`The input surface mesh contain self-intersections.`  Thus `.442` does not
+change this failure path.
 
 ## New behavior
 
@@ -691,7 +693,7 @@ expired without a fair attempt.
 ## Validation
 
 - `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. .venv/bin/python -m pytest -q tests/test_meshing_process.py tests/test_field_mesh_variants.py tests/test_zero_volume_retry_v280.py tests/test_rank_reindex_v278.py tests/test_merge_unrefined_meshing_v429.py` → 32 passed.
-- The stress-09 trial is restarted on `.442` from a fresh boundary to test whether the merge-unrefined mode now gets its bounded share; no completion is claimed here.
+- Direct probe on the retained `.441` boundary measured `body_count=1` and `closed_void_points` 0.0 s; merge-unrefined with a fresh 120 s allowance failed with self-intersections in 54.08 s.  The `.442` stress-09 restart was stopped after this measurement; no completion is claimed here.
 
 
 # 2027-01-01.428 — incremental planar support STRtree, direct repair Jacobian algebra, and bed-frame cache expansion
