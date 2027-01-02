@@ -1,3 +1,35 @@
+# 2027-01-01.425 — near-segment private arc proof allowance
+
+## Previous behavior and exact evidence
+
+The `.424` stress-15 resume passed the layer-19 point, then verified a later
+layer-21 arc in 24.1 s, and reached contour 3155 instruction 46007 point 2 at
+`(44.167257484905996, -46.90889031466193, 6.6)` mm.  The private arc proof
+used its 27 s allowance and expired at 26.5 s with 1480 buffered records; the
+ordinary fallback repeated the same tree and hit the enclosing deadline.
+
+## New behavior
+
+- `try_arc_subdivision` now caps its private proof at
+  `min(29., segment_time_limit * .97)`.
+- The remaining segment time is still preserved at no less than 3 percent of
+  the remaining deadline and 3 percent of the configured limit.
+- The enclosing deadline, full validation checks, one-shot private commit,
+  and exact ordinary fallback remain unchanged; expired proof work is still
+  discarded.
+
+## Files
+
+- `sn_slicer/deposition_recovery.py`: probe allowance bound.
+- `sn_slicer/algorithm.py`: revision `2027-01-01.425` and change identifier.
+- `docs/CORE_ALGORITHM_CHANGES.md`: this section.
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. .venv/bin/python -m pytest -q tests/Examples/test_stress04_timeout_v216.py tests/Examples/test_recorded_gear_timeout_v142.py tests/test_upright_reframe_v140.py` → 13 passed.
+- The stress-15 resume in progress will show whether the contour-3155 arc proof completes inside the full segment deadline; no completion is claimed here.
+
+
 # 2027-01-01.424 — extend bounded private arc proof allowance
 
 ## Previous behavior and exact evidence
