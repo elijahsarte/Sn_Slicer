@@ -841,6 +841,7 @@ class RotationField:
         selected_method = None
         self.shear_chart = None
         layer_domain = None
+        parent_surface_index = None
         tilt_candidates = []
         near_miss_retry = None
         height_retry = None
@@ -853,6 +854,7 @@ class RotationField:
         @timed('field.inspect_candidate')
         def inspect(candidate, method, fraction, solver=None, *, allow_tilt=False):
             nonlocal nonfolding, layer_domain, accepted_forward_normals, height_retry, near_miss_retry, substrate
+            nonlocal parent_surface_index
             edges = np.transpose(candidate[self.cells[:, 1:]]-candidate[self.cells[:, 0, None]], (0, 2, 1))
             ratios = np.linalg.det(edges)/old_det
             finite = bool(np.isfinite(candidate).all() and np.isfinite(ratios).all())
@@ -899,15 +901,17 @@ class RotationField:
                     if preserve_contact:
                         if layer_domain is None:
                             from .field_spacing import LayerDomain
-                            from .proximity import indexed_parent
+                            from .proximity import SurfaceIndex, indexed_parent
                             substrate = indexed_parent(substrate)
                             layer_domain = LayerDomain(self.original, self.cells)
+                            parent_surface_index = SurfaceIndex(substrate)
                         from .field_substrate import parent_witness
                         extra_support = parent_witness(candidate, self.original, self.cells, jacobians,
                                                        averaged, substrate, settings, audit, support_diagnostics,
                                                        layer_domain=layer_domain, cell_inverse=cell_inverse,
                                                        build_gradient=gradients, allow_tilt=allow_tilt,
-                                                       chart_to_chunk=chart_to_source)
+                                                       chart_to_chunk=chart_to_source,
+                                                       surface_index=parent_surface_index)
                     try:
                         transition = _support_transition(surface_mesh, settings,
                                                          initial_bed=not curved_support and not preserve_contact,

@@ -1,8 +1,10 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2027-01-01.458"
+ALGORITHM_REVISION = "2027-01-01.459"
 ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES.md"
 ALGORITHM_CHANGES = (
+    "reuse-one-surface-index-across-candidate-parent-witnesses-for-a-fixed-field-substrate-avoiding-a-rebuilt-vertex-kdtree-per-candidate-while-preserving-lazy-direct-callers",
+    "cast-rtree-bulk-hit-counts-to-intp-before-numpy-repeat-in-surface-index-filter-sphere-small-batch-path",
     "add-exact-multilinear-vertex-corner-determinant-infeasibility-check-for-1-to-3-movable-vertex-cells-in-untangle-local",
     "skip-unused-bed-inverse-in-align-clearance-and-replace-remaining-hot-bed-frame-np-linalg-inv-calls-with-rigid-inverse-and-rigid-inverse-point",
     "use-rigid-inverse-point-and-scalar-part-point-interpolation-inside-deposition-segment-search",

@@ -47,6 +47,7 @@ class SurfaceIndex:
         bounds = np.column_stack((points - distance_vertex, points + distance_vertex))
         try:
             hit_ids, hit_counts = self.tree.intersection_v(bounds[:, :3], bounds[:, 3:])
+            hit_counts = np.asarray(hit_counts, dtype=np.intp)
             candidates = np.array_split(hit_ids, np.cumsum(hit_counts)[:-1]) if not filter_sphere else None
         except BaseException:
             # Same fallback as trimesh.proximity.nearby_faces.

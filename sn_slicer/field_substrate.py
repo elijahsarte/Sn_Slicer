@@ -254,14 +254,13 @@ def _parent_miss_coordinates(point, normal, chart_to_chunk):
 
 def parent_witness(candidate, original, cells, jacobians, vertex_normals, substrate, settings, audit,
                    diagnostics=None, *, layer_domain=None, cell_inverse=None, build_gradient=None,
-                   allow_tilt=False, chart_to_chunk=None):
+                   allow_tilt=False, chart_to_chunk=None, surface_index=None):
     triangles = candidate[cells]
     spacing=min(settings.line_width,settings.layer_height)/2
     tolerance=min(.03,settings.layer_height*.05)
     slope = np.tan(np.deg2rad(settings.max_overhang))
     tree = inverse = layer_spacing = None
     from .proximity import SurfaceIndex
-    surface_index = None
 
     def contact(probes):
         nonlocal surface_index

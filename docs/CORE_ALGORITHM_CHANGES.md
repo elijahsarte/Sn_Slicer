@@ -1,3 +1,49 @@
+# 2027-01-01.459 — reuse one SurfaceIndex across parent-witness candidates
+
+## Previous behavior and exact evidence
+
+`.451` introduced `proximity.SurfaceIndex` and used one per `parent_witness`
+call, so a candidate's 64-probe blocks shared one index.  `field.RotationField`
+reuses one fixed, indexed `substrate` across every candidate proposal, yet each
+new `parent_witness` closure still built a fresh `SurfaceIndex` (including a
+new vertex `cKDTree`) on its first contact query.  The live `.443` profile of
+`s08` (`artifacts/v400/models/s08/runs/20270102T160955-dc2f4980/performance.json`,
+wall `1,233.3 s`) recorded `support.parent_section` `205.0 s` across `1,950`
+calls (`105.1 ms` mean), and `s06`/`s05` candidate loops call the same witness
+repeatedly for one substrate.
+
+## New behavior
+
+- `field_substrate.parent_witness` accepts an optional keyword `surface_index`.
+  When supplied, `contact()` uses it directly; direct callers that omit it keep
+  the existing lazy `SurfaceIndex(substrate)` construction on first contact.
+- `field.RotationField.inspect` builds one `SurfaceIndex` after the fixed
+  `substrate = indexed_parent(substrate)` and `LayerDomain` initialization, and
+  passes it to every `parent_witness` call for that field.  All probe distance,
+  support-slab, membership and tilted-witness predicates are unchanged.
+- `SurfaceIndex.closest_point` casts R-tree `intersection_v` hit counts to
+  `intp` before `np.repeat`/`cumsum`.  `.453`'s new `filter_sphere` small-batch
+  branch passed `uint64` counts directly and NumPy 2 refused the safe cast;
+  casting preserves the same counts and fixes that path.
+
+## Files
+
+- `sn_slicer/field_substrate.py`: optional shared `surface_index` parameter.
+- `sn_slicer/field.py`: one substrate index per field candidate loop.
+- `sn_slicer/algorithm.py`: revision `2027-01-01.459` and change identifier.
+- `tests/test_surface_index_reuse_v459.py`: supplied-index call accounting and
+  identical positive/floating witness outcomes.
+- `docs/CORE_ALGORITHM_CHANGES.md`: this section.
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. .venv/bin/python -m pytest -q tests/test_surface_index_reuse_v459.py tests/test_surface_index_v451.py tests/test_v36_chart_and_local_motion.py tests/test_parent_samples_v256.py -k 'not inverse_failure'` -> `16 passed, 2 deselected` (including `.453` filter-sphere regression coverage).
+- Matched `SurfaceIndex` construction on an 81,920-face / 40,962-vertex sphere
+  (R-tree already built): `13.71 ms` per fresh index; sharing one index across
+  candidate witnesses removes that per-candidate vertex-tree rebuild.
+- No live-model speedup is claimed until active trials restart on this revision.
+
+
 # 2027-01-01.458 — exact multilinear corner determinant feasibility check in untangle_local
 
 ## Previous behavior and exact evidence
