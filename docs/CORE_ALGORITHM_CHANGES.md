@@ -1,3 +1,36 @@
+# 2027-01-01.426 — use the enclosing deadline for private arc proofs
+
+## Previous behavior and exact evidence
+
+The `.425` stress-15 resume reached the same contour-3155 instruction-46007
+point-2 arc at `(44.167257484905996, -46.90889031466193, 6.6)` mm.  The
+private proof used its 29.1 s allowance and expired at 29.0 s with 1515
+buffered records; the enclosing segment deadline then fired 0.8 s later.
+The discarded proof repeated the fallback tree and could not commit any work
+except by giving the proof the enclosing deadline itself.
+
+## New behavior
+
+- `try_arc_subdivision` gives its private proof
+  `min(segment_time_limit, remaining_enclosing_deadline)` instead of an
+  artificial fraction of that deadline.
+- The enclosing deadline is never extended; if the proof expires exactly at
+  that deadline, the checkpoint raises the enclosing segment timeout.  If the
+  proof rejects early, its unused allowance returns and the ordinary fallback
+  and all validation checks run unchanged.
+
+## Files
+
+- `sn_slicer/deposition_recovery.py`: probe deadline.
+- `sn_slicer/algorithm.py`: revision `2027-01-01.426` and change identifier.
+- `docs/CORE_ALGORITHM_CHANGES.md`: this section.
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. .venv/bin/python -m pytest -q tests/Examples/test_stress04_timeout_v216.py tests/Examples/test_recorded_gear_timeout_v142.py tests/test_upright_reframe_v140.py` → 13 passed.
+- The stress-15 resume in progress will show whether the full enclosing deadline lets the contour-3155 arc proof commit; no completion is claimed here.
+
+
 # 2027-01-01.425 — near-segment private arc proof allowance
 
 ## Previous behavior and exact evidence

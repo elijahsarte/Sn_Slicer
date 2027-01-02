@@ -1,8 +1,9 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2027-01-01.425"
+ALGORITHM_REVISION = "2027-01-01.426"
 ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES.md"
 ALGORITHM_CHANGES = (
+    "let-the-private-recursive-arc-proof-use-the-full-enclosing-bounded-segment-deadline-without-an-artificial-share-because-an-expired-proof-is-discarded-and-repeats-the-same-tree",
     "allow-the-private-recursive-arc-proof-up-to-97-percent-of-the-bounded-segment-allowance-while-retaining-at-least-3-percent-of-remaining-time-and-configured-limit-for-the-ordinary-fallback",
     "allow-the-private-recursive-arc-proof-up-to-nine-tenths-of-the-bounded-segment-allowance-while-retaining-at-least-a-tenth-of-remaining-time-and-a-tenth-configured-limit-for-the-ordinary-fallback",
     "allow-the-private-recursive-arc-proof-up-to-three-quarters-of-the-bounded-segment-allowance-while-retaining-at-least-a-quarter-of-remaining-time-and-a-fifth-configured-limit-for-the-ordinary-fallback",

@@ -1250,18 +1250,15 @@ def try_arc_subdivision(p, split, point, normal, tangent, rotary, extrusion, bud
     # Recursive arc subdivision can legitimately need more than a fixed
     # 3-second probe.  If the probe expires, its partial work is discarded and
     # the ordinary search repeats the same tree until the enclosing segment
-    # deadline expires.  Give the private proof up to 97 percent of the
-    # segment allowance, while still keeping at least 3 percent of the
-    # remaining enclosing time (and 3 percent of the configured limit) for the
-    # unchanged fallback.  The private proof repeats the exact same checked
-    # search tree when it expires, so starving it repeats that tree until the
-    # enclosing segment timeout; this bound lets the proof finish when its only
-    # failure was the earlier limit cap.
+    # deadline expires.  Let the private proof use the full enclosing segment
+    # deadline (never more than the configured segment limit).  The private
+    # proof repeats the exact same checked search tree when it expires, so an
+    # artificial share only discards progress and repeats that tree until the
+    # enclosing timeout.  If the proof fails early, its unused allowance is
+    # returned and the ordinary fallback keeps the same enclosing deadline.
     limit = float(p.settings.segment_time_limit)
     remaining = p.audit.remaining_deadline() if hasattr(p.audit, 'remaining_deadline') else None
-    seconds = min(29., limit * .97)
-    if remaining is not None:
-        seconds = min(seconds, max(0., remaining - max(.25, limit * .03)), max(0., remaining * .97))
+    seconds = limit if remaining is None else min(limit, remaining)
     if seconds <= .02:
         return False
     try:
