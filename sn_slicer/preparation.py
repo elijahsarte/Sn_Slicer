@@ -275,68 +275,85 @@ def _chunk_paths(chunk, settings, audit, control, *, allow_partition=True, prefo
         try:
             deformation=prepare_field_chart(chunk,settings,audit)
         except PlanningError as error:
-            if not partition_geometry or error.code not in PARTITION_GEOMETRY_ERRORS:
-                if staged_decline is not None:
-                    error.details['earlier_layout_decline'] = staged_decline
-                raise
-            if error.code == 'FIELD_SEARCH_TIME_LIMIT':
-                # Only the initial chart scope expired. Respect cancellation
-                # and any enclosing deadline before independent layout work.
-                audit.checkpoint()
-                audit.emit('field_partition_after_timeout',
-                           'Initial chart search expired. Checking alternative attachment layouts',
-                           level='WARNING', data={'chunk':chunk.id, **error.details})
-            if settings.hollow:
-                if not preformed_shell:
-                    from .hollow import sampled_shell_is_solid
-                    try:
-                        contains_no_cavity = sampled_shell_is_solid(chunk.mesh, settings, audit)
-                    except PlanningError as shell_error:
-                        if isinstance(shell_error, Cancelled):
-                            raise
-                        error.details['partition_shell'] = {'code': shell_error.code, 'message': str(shell_error)}
-                        raise error from shell_error
-                    if not contains_no_cavity:
-                        from .hollow_solid import prepare_hollow_solid
+            deformation = None
+            if (error.code == 'FIELD_MESHER_PROCESS' and settings.allow_planar_fallback
+                    and settings.instruction_shortcut_version >= 6
+                    and chunk.substrate is not None and len(chunk.support_points) >= 3):
+                from .field_charts import attachment_frames, chart_frames, planar_chart
+                proposals = chart_frames(chunk)
+                planar = planar_chart(chunk, settings, audit, proposals)
+                if planar is None:
+                    extra = attachment_frames(chunk, settings, audit, proposals)
+                    if extra:
+                        planar = planar_chart(chunk, settings, audit, extra, start_number=len(proposals))
+                if planar is not None:
+                    audit.emit('field_planar_after_mesher_crash',
+                               'Selected a checked undeformed planar chart after a native mesher exit',
+                               level='WARNING', data={'chunk': chunk.id, 'exit_code': error.details.get('exit_code')})
+                    deformation = planar
+            if deformation is None:
+                if not partition_geometry or error.code not in PARTITION_GEOMETRY_ERRORS:
+                    if staged_decline is not None:
+                        error.details['earlier_layout_decline'] = staged_decline
+                    raise
+                if error.code == 'FIELD_SEARCH_TIME_LIMIT':
+                    # Only the initial chart scope expired. Respect cancellation
+                    # and any enclosing deadline before independent layout work.
+                    audit.checkpoint()
+                    audit.emit('field_partition_after_timeout',
+                               'Initial chart search expired. Checking alternative attachment layouts',
+                               level='WARNING', data={'chunk':chunk.id, **error.details})
+                if settings.hollow:
+                    if not preformed_shell:
+                        from .hollow import sampled_shell_is_solid
                         try:
-                            shell = timed('geometry.partition_shell')(prepare_hollow_solid)
-                            chunk = replace(chunk, mesh=shell(chunk.mesh, settings, audit))
+                            contains_no_cavity = sampled_shell_is_solid(chunk.mesh, settings, audit)
                         except PlanningError as shell_error:
                             if isinstance(shell_error, Cancelled):
                                 raise
-                            error.details['partition_shell'] = {'code': shell_error.code, 'message': str(shell_error),
-                                                                'details': shell_error.details}
+                            error.details['partition_shell'] = {'code': shell_error.code, 'message': str(shell_error)}
                             raise error from shell_error
-                    else:
-                        audit.emit('field_partition_shell', 'The unsplit reference shell fills its source volume at every sampled layer',
-                                   data={'chunk':chunk.id, 'wall_thickness_mm':settings.hollow_wall_thickness,
-                                         'cap_thickness_mm':settings.hollow_cap_thickness})
-                previous_level = getattr(audit, '_partition_level', None)
-                audit._partition_level = partition_level
-                try:
-                    yield from _partitioned_chunk_paths(chunk, settings, audit, error, preformed_shell=True)
-                finally:
-                    if previous_level is None:
-                        if hasattr(audit, '_partition_level'):
-                            del audit._partition_level
-                    else:
-                        audit._partition_level = previous_level
-            else:
-                previous_level = getattr(audit, '_partition_level', None)
-                audit._partition_level = partition_level
-                try:
-                    if staged_decline is None:
-                        yield from _partitioned_chunk_paths(chunk, settings, audit, error)
-                    else:
-                        yield from _partitioned_chunk_paths(chunk, settings, audit, error,
-                                                             staged_decline=staged_decline)
-                finally:
-                    if previous_level is None:
-                        if hasattr(audit, '_partition_level'):
-                            del audit._partition_level
-                    else:
-                        audit._partition_level = previous_level
-            return
+                        if not contains_no_cavity:
+                            from .hollow_solid import prepare_hollow_solid
+                            try:
+                                shell = timed('geometry.partition_shell')(prepare_hollow_solid)
+                                chunk = replace(chunk, mesh=shell(chunk.mesh, settings, audit))
+                            except PlanningError as shell_error:
+                                if isinstance(shell_error, Cancelled):
+                                    raise
+                                error.details['partition_shell'] = {'code': shell_error.code, 'message': str(shell_error),
+                                                                    'details': shell_error.details}
+                                raise error from shell_error
+                        else:
+                            audit.emit('field_partition_shell', 'The unsplit reference shell fills its source volume at every sampled layer',
+                                       data={'chunk':chunk.id, 'wall_thickness_mm':settings.hollow_wall_thickness,
+                                             'cap_thickness_mm':settings.hollow_cap_thickness})
+                    previous_level = getattr(audit, '_partition_level', None)
+                    audit._partition_level = partition_level
+                    try:
+                        yield from _partitioned_chunk_paths(chunk, settings, audit, error, preformed_shell=True)
+                    finally:
+                        if previous_level is None:
+                            if hasattr(audit, '_partition_level'):
+                                del audit._partition_level
+                        else:
+                            audit._partition_level = previous_level
+                else:
+                    previous_level = getattr(audit, '_partition_level', None)
+                    audit._partition_level = partition_level
+                    try:
+                        if staged_decline is None:
+                            yield from _partitioned_chunk_paths(chunk, settings, audit, error)
+                        else:
+                            yield from _partitioned_chunk_paths(chunk, settings, audit, error,
+                                                                 staged_decline=staged_decline)
+                    finally:
+                        if previous_level is None:
+                            if hasattr(audit, '_partition_level'):
+                                del audit._partition_level
+                        else:
+                            audit._partition_level = previous_level
+                return
     else:deformation=IdentityField(chunk.mesh)
     audit.emit("strategy", f"{chunk.id}: {'rotation-field domain' if deformation.active else 'conventional domain'}",
                data={**classification,'actual_field':bool(deformation.active),

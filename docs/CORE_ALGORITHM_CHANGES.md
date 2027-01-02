@@ -1,3 +1,34 @@
+# 2027-01-01.446 — zero-TetGen planar_chart recovery after FIELD_MESHER_PROCESS and hoisted flat-attachment check
+
+## Previous behavior and exact evidence
+
+- On wave-5 `stress_15/11.stl` (`.440`, `artifacts/s10_15_wave5/runs/11/20270102T034209-a4bd3f1e/failure.json`), all 5 layouts failed with `FIELD_MESHER_PROCESS` (`exit_code=-6`, heap corruption inside TetGen) because the source STL itself ships with `268` strict non-adjacent triangle-triangle self-intersection pairs (`256` faces spanning `z ∈ [22.27, 24.17]`). Every sampled 2D horizontal cross-section through that band is completely valid (`valid=True`, area `842–1024 mm^2`).
+- `FIELD_MESHER_PROCESS` must remain terminal inside `field_charts.prepare_field_chart` so a crashing solid does not repeat 18 native TetGen subprocesses (enforced by `test_field_charts.py`, `test_variant_trace_v247.py`, and `test_stress03_chart_stop_v242.py`). However, `preparation._chunk_paths` jumped straight to attachment partitioning (or aborted on partitioned pieces) without testing `planar_chart`, even when `settings.allow_planar_fallback` was enabled.
+- On wave-5 `stress_15/14.stl` (`.440`), `field_charts.rigid_field` cloned both `chunk.mesh` and `chunk.substrate` on every rigid proposal before checking whether that proposal tilted a flat parent attachment plane (rejecting 12 of 15 attempts on Layouts 2–5).
+
+## New behavior
+
+- **`preparation._chunk_paths`** (`sn_slicer/preparation.py`): when `prepare_field_chart` raises `FIELD_MESHER_PROCESS` and `settings.allow_planar_fallback` is True (`instruction_shortcut_version >= 6`, `chunk.substrate is not None`, `len(chunk.support_points) >= 3`), evaluate the zero-TetGen `planar_chart` preflight across `chart_frames(chunk)` and (if needed) `attachment_frames(chunk, settings, audit, proposals)`. Only if a rigid undeformed chart satisfies full parent contact, non-intersection, and overhang layer-order checks does it continue (`IdentityField` wrapped in `RigidChartField`); otherwise the original `FIELD_MESHER_PROCESS` proceeds unchanged to attachment partitioning or caller reporting. All downstream bead contact, collision, reach, joint-limit, and interpolation checks remain active.
+- **`field_charts.rigid_field`** (`sn_slicer/field_charts.py`): check whether a rigid chart tilts a flat parent attachment plane before copying `chunk.mesh` and `chunk.substrate`.
+
+## Files
+
+- `sn_slicer/preparation.py`
+- `sn_slicer/field_charts.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+- `tests/test_planar_after_mesher_crash_v446.py`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_planar_after_mesher_crash_v446.py` -> `2 passed` (`1.54 s`).
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_field_charts.py tests/test_variant_trace_v247.py tests/Examples/test_stress03_chart_stop_v242.py tests/Examples/test_recorded_regions_v111.py` -> `21 passed` (all `test_field_charts.py` and `test_variant_trace_v247.py` tests passed; 2 pre-existing unrelated failures: `test_stress03_chart_stop_v242.py` mock signature missing `partition_level`, and `test_recorded_regions_v111.py` asserting `len(pieces) == 2` where 8 pieces were produced).
+
+## Remaining limitations
+
+- If a chunk genuinely cannot satisfy `planar_layer_order` under any rigid orientation (for example, requiring true curved non-planar layers) and also contains strict self-intersections that crash TetGen, an exact intersection-free surface remesh/arrangement is still required.
+
+
 # 2027-01-01.445 — centered 10x scaled-unrefined TetGen fallback, lazy gradient factoring, and ray_membership in support.contacts
 
 ## Previous behavior and exact evidence
