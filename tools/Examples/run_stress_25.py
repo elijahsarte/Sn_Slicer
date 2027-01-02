@@ -122,7 +122,7 @@ def _run_one(number: int, algorithm_revision: str, source_revision: str, paralle
         if has_recovery:
             command = [
                 sys.executable, "-m", "sn_slicer", "--headless", "--resume-latest",
-                "--settings", str(settings_path),
+                "--settings", str(settings_path), "--output", str(job_path),
             ]
         else:
             command = [
