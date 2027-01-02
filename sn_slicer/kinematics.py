@@ -26,6 +26,38 @@ class _GeometricConvergence(Exception):
         self.joints = joints
 
 
+def _rotate_vec_axis(axis, c, s, vx, vy, vz):
+    if axis == 'X':
+        return vx, c*vy - s*vz, s*vy + c*vz
+    if axis == 'Y':
+        return c*vx + s*vz, vy, -s*vx + c*vz
+    return c*vx - s*vy, s*vx + c*vy, vz
+
+
+def _make_euler_pair_applier(sequence, inverse=False):
+    """Build a direct trig applier for any 3-axis scipy Euler sequence.
+
+    Uppercase sequences follow scipy's intrinsic convention (R = R0 R1 R2);
+    lowercase sequences follow its extrinsic convention (R = R2 R1 R0).
+    """
+    intrinsic = sequence.isupper()
+    axes = sequence.upper()
+    order = (0, 1, 2) if intrinsic else (2, 1, 0)
+    seq_idx = order if inverse else tuple(reversed(order))
+    steps = tuple((axes[i], i) for i in seq_idx)
+    sign = -1.0 if inverse else 1.0
+
+    def apply_pair(cs, ss, ax, ay, az, bx, by, bz):
+        for axis, idx in steps:
+            c = cs[idx]
+            s = ss[idx] * sign
+            ax, ay, az = _rotate_vec_axis(axis, c, s, ax, ay, az)
+            bx, by, bz = _rotate_vec_axis(axis, c, s, bx, by, bz)
+        return ax, ay, az, bx, by, bz
+
+    return apply_pair
+
+
 @dataclass
 class Pose:
     q: np.ndarray
@@ -163,6 +195,15 @@ class Kinematics:
         self._stock_tcp_up = np.array([0.,0.,1.]);self._stock_tcp_up.flags.writeable=False
         from .wrist import detect_wrist
         self.wrist_sequence=detect_wrist(machine)
+        self._head_euler_apply = None
+        self._bed_inv_euler_apply = None
+        self._wrist_head_tilts = ()
+        self._tcp_tuple = (float(self._tcp[0]), float(self._tcp[1]), float(self._tcp[2]))
+        if self.wrist_sequence and len(self.wrist_sequence) == 3:
+            self._head_euler_apply = _make_euler_pair_applier(self.wrist_sequence, inverse=False)
+            self._bed_inv_euler_apply = _make_euler_pair_applier('XYZ', inverse=True)
+            self._wrist_head_tilts = tuple(6+i for i, axis in enumerate(self.wrist_sequence) if axis.upper() != "Z")
+            self._wrist_upright_cols = (3, 4, *self._wrist_head_tilts)
         # General-purpose acceleration is available for *every* component
         # hierarchy / transform-expression topology, including arrangements
         # for which no exact analytic inverse was proved.
@@ -260,8 +301,56 @@ class Kinematics:
         if joints.ndim != 2 or joints.shape[1] != len(self.home) or not np.isfinite(joints).all():
             raise ValueError("Invalid joint vectors")
         if getattr(self,'wrist_sequence',None):
+            if getattr(self, '_head_euler_apply', None) is not None:
+                head_apply = self._head_euler_apply
+                bed_inv_apply = self._bed_inv_euler_apply
+                tx0, ty0, tz0 = self._tcp_tuple
+                if joints.shape[0] == 1:
+                    q0, q1, q2, q3, q4, q5, q6, q7, q8 = joints[0].tolist()
+                    d2r = math.pi / 180.0
+                    h0, h1, h2 = q6*d2r, q7*d2r, q8*d2r
+                    b0, b1, b2 = q3*d2r, q4*d2r, q5*d2r
+                    tx, ty, tz, ux, uy, uz = head_apply(
+                        (math.cos(h0), math.cos(h1), math.cos(h2)),
+                        (math.sin(h0), math.sin(h1), math.sin(h2)),
+                        tx0, ty0, tz0, 0., 0., 1.)
+                    tx += q0; ty += q1; tz += q2
+                    px, py, pz, nx, ny, nz = bed_inv_apply(
+                        (math.cos(b0), math.cos(b1), math.cos(b2)),
+                        (math.sin(b0), math.sin(b1), math.sin(b2)),
+                        tx, ty, tz, ux, uy, uz)
+                    q_row = (q0, q1, q2, q3, q4, q5, q6, q7, q8)
+                    if all(q_row[col] == 0. for col in self._wrist_upright_cols):
+                        pz = q2 + tz0
+                        nx = ny = 0.; nz = 1.
+                    return np.array([[px, py, pz]], dtype=float), np.array([[nx, ny, nz]], dtype=float)
+                n_rows = joints.shape[0]
+                hr = np.deg2rad(joints[:, 6:9])
+                br = np.deg2rad(joints[:, 3:6])
+                hc, hs = np.cos(hr), np.sin(hr)
+                bc, bs = np.cos(br), np.sin(br)
+                tx, ty, tz, ux, uy, uz = head_apply(
+                    (hc[:, 0], hc[:, 1], hc[:, 2]),
+                    (hs[:, 0], hs[:, 1], hs[:, 2]),
+                    tx0, ty0, tz0, 0., 0., 1.)
+                tx = joints[:, 0] + tx; ty = joints[:, 1] + ty; tz = joints[:, 2] + tz
+                px, py, pz, nx, ny, nz = bed_inv_apply(
+                    (bc[:, 0], bc[:, 1], bc[:, 2]),
+                    (bs[:, 0], bs[:, 1], bs[:, 2]),
+                    tx, ty, tz, ux, uy, uz)
+                if np.ndim(nx) == 0:
+                    nx = np.full(n_rows, nx)
+                    ny = np.full(n_rows, ny)
+                    nz = np.full(n_rows, nz)
+                points = np.column_stack((px, py, pz))
+                normals = np.column_stack((nx, ny, nz))
+                upright = np.all(joints[:, self._wrist_upright_cols] == 0, axis=1)
+                if upright.any():
+                    points[upright, 2] = joints[upright, 2] + tz0
+                    normals[upright] = (0., 0., 1.)
+                return points, normals
             head=Rotation.from_euler(self.wrist_sequence,joints[:,6:9],degrees=True)
-            tips=joints[:,:3]+head.apply(np.asarray(self.machine.tcp,dtype=float))
+            tips=joints[:,:3]+head.apply(self._tcp)
             ups=head.apply(np.array([0.,0.,1.]))
             bed=Rotation.from_euler('XYZ',joints[:,3:6],degrees=True).inv()
             points, normals = bed.apply(tips), bed.apply(ups)
@@ -269,7 +358,7 @@ class Kinematics:
             # not turn a flat bead into a microscopically tilted one.
             head_tilts = [6+i for i, axis in enumerate(self.wrist_sequence) if axis != "Z"]
             upright = np.all(joints[:, [3, 4, *head_tilts]] == 0, axis=1)
-            points[upright, 2] = joints[upright, 2]+self.machine.tcp[2]
+            points[upright, 2] = joints[upright, 2]+self._tcp[2]
             normals[upright] = [0., 0., 1.]
             return points, normals
         if not self.analytic_cartesian:

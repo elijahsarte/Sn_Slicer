@@ -62,6 +62,21 @@ def surface_contacts(mesh, points, tolerance, checkpoint=lambda: None, inclusive
             rows,faces=np.nonzero(mask)
             if len(rows):_record_contacts(result,points,triangles,ids[rows],faces,threshold,inclusive)
         return result
+    if len(eligible) >= 256:
+        from scipy.spatial import cKDTree
+        vtree = cKDTree(mesh.vertices)
+        dist, vidx = vtree.query(points[eligible], distance_upper_bound=np.nextafter(tolerance, np.inf))
+        found = np.isfinite(dist)
+        if found.any():
+            cand_rows = eligible[found]
+            delta = mesh.vertices[vidx[found]] - points[cand_rows]
+            sq = np.einsum('ij,ij->i', delta, delta)
+            hits = sq <= threshold if inclusive else sq < threshold
+            if hits.any():
+                result[cand_rows[hits]] = True
+                eligible = eligible[~result[eligible]]
+                if not len(eligible):
+                    return result
     tree=mesh.triangles_tree
     point_ids=np.empty(_PAIR_BATCH,dtype=np.intp)
     face_ids=np.empty(_PAIR_BATCH,dtype=np.intp)

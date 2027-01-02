@@ -1,3 +1,69 @@
+# 2027-01-01.432 — direct Euler trig in wrist part_poses, exact cKDTree vertex precheck in surface_contacts, and batched/deduplicated parent_section probes
+
+## Previous behavior and exact evidence
+
+Live wave-2 `performance.json` snapshots (`.430`) identified three major
+exclusive-time bottlenecks across the running models:
+
+- `kinematics.part_poses` (`sn_slicer/kinematics.py`) constructed two
+  `scipy.spatial.transform.Rotation.from_euler` objects, four `.apply()` calls,
+  and one `.inv()` per call on wrist topologies (`201.94 s` / 18.3% on wave-1
+  `11.stl`, `149.41 s` / 13.8% on wave-1 `15.stl`, `27.77 s` / 11.5% in the
+  first `240.6 s` of wave-2 `12.stl`).
+- `collision.surface_contacts` (`sn_slicer/proximity.py`) accounted for
+  `54.17 s` (20.3%) in `308` calls (`176 ms/call`) on wave-2 `15.stl`, querying
+  `mesh.triangles_tree` one point at a time even for exact shared vertices.
+- `support.parent_section` (`sn_slicer/field_substrate.py`) accounted for
+  `62.55 s` (23.1%) and `support.parent_contact` `20.74 s` (7.6%) on wave-2
+  `13.stl`, running `_parent_inverse_rows` before deduplicating ring endpoints,
+  passing out-of-bounds probes to `_parent_contains`, and batching only `16`
+  probes per `closest_point` / `contains` call.
+
+## New behavior
+
+- `sn_slicer/kinematics.py` dynamically compiles `_make_euler_pair_applier`
+  for any 3-axis `wrist_sequence` (intrinsic uppercase or extrinsic lowercase,
+  never hardcoded to one machine) and `'XYZ'` bed inverse. `part_poses` uses
+  single-pass `math.cos`/`math.sin` for `N == 1` and single-pass vectorized
+  `np.cos`/`np.sin` for `N > 1`, preserving exact pure-yaw upright snaps and
+  falling back to `scipy` otherwise.
+  - Matched microbenchmark (`10,000` / `5,000` / `1,000` reps):
+    - `N = 1`: `1.3724 s -> 0.1669 s` (`8.22x`, max error `7.11e-15`).
+    - `N = 10`: `0.8795 s -> 0.3131 s` (`2.81x`, max error `1.42e-14`).
+    - `N = 100`: `0.7303 s -> 0.2023 s` (`3.61x`, max error `1.42e-14`).
+- `sn_slicer/proximity.py` (`surface_contacts`) runs a `cKDTree(mesh.vertices)`
+  precheck when `len(triangles) > 128` and `len(eligible) >= 256`, verifying
+  exact squared Euclidean distance (`<=` if `inclusive` else `<`) before
+  marking guaranteed surface hits and passing only unresolved points to the
+  `rtree` loop. On a `154,108`-vertex, `308,540`-face mesh (`stress_15/15.stl`),
+  exact vertex queries fell from `13.9124 s` to `0.1762 s` (`78.9x`).
+- `sn_slicer/field_substrate.py` (`parent_witness`) skips `_parent_contains`
+  for probes outside `substrate.bounds`, deduplicates `(x, y)` sample points
+  before `_parent_inverse_rows` when `not allow_tilt`, and increases the probe
+  batch size from `16` to `64`.
+
+## Files
+
+- `sn_slicer/kinematics.py`
+- `sn_slicer/proximity.py`
+- `sn_slicer/field_substrate.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+- `tests/test_kinematics_proximity_v432.py`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_kinematics_proximity_v432.py tests/test_kinematics_v98.py tests/test_hot_paths_v428.py tests/test_field_stretch_and_partition_v311.py tests/test_attachment_partition.py` -> `86 passed` (after fixing `Machine` import in the new test; initial run had `85 passed, 1 import error` in `24.64 s`).
+
+## Remaining limitations
+
+- `surface_contacts` still falls back to per-point `rtree.intersection` for
+  off-vertex face contacts and misses.
+- `logging.audit_event` (`22.45 s` / 9.3% on wave-2 `12.stl`) and
+  `contours.homogeneity` (`61.52 s` / 23.1% on wave-2 `15.stl`) remain open
+  optimization targets.
+
+
 # 2027-01-01.431 — exact unmoved-cell stretch pruning, smallest-first disconnected repair, no redundant joint fallback, and fast TrialAudit copy
 
 ## Previous behavior and exact evidence

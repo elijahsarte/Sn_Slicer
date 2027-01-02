@@ -1,8 +1,9 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2027-01-01.431"
+ALGORITHM_REVISION = "2027-01-01.432"
 ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES.md"
 ALGORITHM_CHANGES = (
+    "use-direct-euler-trig-and-single-pose-scalar-path-in-wrist-part-poses-add-exact-ckdtree-vertex-precheck-in-surface-contacts-and-deduplicate-and-batch-parent-section-support-probes-with-closed-bounds-skip",
     "skip-local-untangling-when-an-unmoved-cell-already-exceeds-max-ratio-solve-disconnected-repair-components-smallest-first-skip-redundant-coupled-joint-fallback-after-a-component-fails-and-use-fast-recursive-copy-for-trial-audit-records",
     "skip-provably-impossible-upward-z-scaled-geodesic-candidates-when-fixed-vertices-are-flat-and-either-negative-cells-exceed-the-repair-cap-or-unfolded-stretch-exceeds-maximum-volume-stretch",
     "add-centered-unrefined-facet-merge-tetgen-fallback-mode-after-unrefined-crash-self-intersection-internal-error-or-spurious-coplanar-report-on-non-coplanar-solids-with-all-volume-and-source-inverse-gates-preserved",

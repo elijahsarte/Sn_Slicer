@@ -276,7 +276,12 @@ def parent_witness(candidate, original, cells, jacobians, vertex_normals, substr
         if not missing.any():
             return True
         remaining = np.flatnonzero(missing)
-        outside = remaining[~_parent_contains(substrate, batch[remaining], audit)]
+        sub_lo, sub_hi = substrate.bounds
+        in_box = np.all((batch[remaining] >= sub_lo) & (batch[remaining] <= sub_hi), axis=1)
+        inside = np.zeros(len(remaining), dtype=bool)
+        if in_box.any():
+            inside[in_box] = _parent_contains(substrate, batch[remaining[in_box]], audit)
+        outside = remaining[~inside]
         triangles, tree = substrate.triangles, substrate.triangles_tree
         for i in outside:
             audit.checkpoint()
@@ -329,22 +334,25 @@ def parent_witness(candidate, original, cells, jacobians, vertex_normals, substr
             layer_spacing = LayerSpacing(original, candidate, cells, jacobians,
                                          gap_allowance=settings.chord_tolerance, domain=layer_domain,
                                          build_gradient=build_gradient)
-        # Adjacent edges share endpoints. Keep the inverse batches and
-        # their rejection order intact. Tilted retries count each witness.
+        # Adjacent edges share endpoints. Deduplicate before inverse lookup
+        # while preserving sample order; tilted retries count each witness.
         seen = set()
-        for start in range(0, len(samples), 16):
-            block = samples[start:start+16]
+        if not allow_tilt:
+            unique_samples = []
+            for s in samples:
+                key = (float(s[0]), float(s[1]))
+                if key not in seen:
+                    seen.add(key)
+                    unique_samples.append(s)
+            samples = unique_samples
+        for start in range(0, len(samples), 64):
+            block = samples[start:start+64]
             points = np.column_stack((block, np.full(len(block), z)))
             probes = []
             for source, match in zip(points, _parent_inverse_rows(tree, inverse, triangles[:, 0], points)):
                 audit.checkpoint()
                 if match is None:
                     return False
-                if not allow_tilt:
-                    key = source.tobytes()
-                    if key in seen:
-                        continue
-                    seen.add(key)
                 cell, weights = match
                 point = weights @ original[cells[cell]]
                 blend = weights @ vertex_normals[cells[cell]]
