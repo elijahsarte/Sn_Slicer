@@ -1,3 +1,41 @@
+# 2027-01-01.450 — vectorized 2D point-to-segment distance for planar tail_lines
+
+## Previous behavior and exact evidence
+
+On wave-5 `stress_15/15.stl` (`4,546.3 s`), `support.contacts` reached
+`565.0 s` (`27,483` calls, `20.6 ms/call`). Inside `contacts`, unindexed
+planar layer tails (up to `512` segments between `STRtree` rebuilds) called
+Shapely `geometry_distance(rem_queries[:, None], tail_lines[None, :])`. In a
+matched `128 x 512` microbenchmark, extracting segment coordinates via
+`shapely.get_coordinates` and computing exact NumPy 2D point-to-segment
+distances ran in `3.77 ms` vs `27.33 ms` (`7.2x` faster, exact match).
+
+## New behavior
+
+- For `len(rem) >= 4` against `tail_lines` in `MaterialSupport.contacts`
+  (`sn_slicer/support.py`), compute exact 2D point-to-segment distances in
+  NumPy, accepting points clearly within `lim - 1e-11`, rejecting points
+  clearly beyond `lim + 1e-11`, and delegating only borderline queries
+  (`|d - lim| <= 1e-11`) to Shapely `geometry_distance`.
+- Zero changes to `planar_layers` dictionary schema, keeping
+  `deposition_recovery.py` and `speculative_cycle.py` snapshots untouched.
+
+## Files
+
+- `sn_slicer/support.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_support_interval_v449.py tests/test_deposition_support.py tests/test_hot_paths_v428.py` -> `36 passed` (`20.34 s`).
+
+## Remaining limitations
+
+- Single-point (`len(rem) < 4`) queries still use Shapely `geometry_distance`
+  because `get_coordinates` overhead makes NumPy only `1.3x` faster at `1 x 512`.
+
+
 # 2027-01-01.449 — support.contacts bulk/end-cap pruning and interval-determinant SLSQP precheck
 
 ## Previous behavior and exact evidence

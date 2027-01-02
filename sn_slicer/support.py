@@ -428,7 +428,30 @@ class MaterialSupport:
                                 supported[batch[matches[0,valid]]]=True
                         if tail_lines is not None:
                             rem = np.flatnonzero(~supported[batch])
-                            if len(rem):
+                            if len(rem) >= 4:
+                                from shapely import get_coordinates
+                                coords = get_coordinates(tail_lines).reshape(-1, 2, 2)
+                                sa, sb = coords[:, 0, :], coords[:, 1, :]
+                                ab = sb - sa
+                                len2 = np.sum(ab * ab, axis=1)
+                                rem_xy = probes[batch[rem], :2]
+                                apx = rem_xy[:, 0:1] - sa[None, :, 0]
+                                apy = rem_xy[:, 1:2] - sa[None, :, 1]
+                                dot = apx * ab[None, :, 0] + apy * ab[None, :, 1]
+                                u = np.clip(np.divide(dot, len2[None, :], out=np.zeros_like(dot), where=len2[None, :] > 0.), 0., 1.)
+                                dx = apx - u * ab[None, :, 0]
+                                dy = apy - u * ab[None, :, 1]
+                                d = np.sqrt(dx * dx + dy * dy)
+                                lim = radii[rem, None] + tail_radii[None, :]
+                                sure = np.any(d <= lim - 1e-11, axis=1)
+                                maybe = (~sure) & np.any(d <= lim + 1e-11, axis=1)
+                                if sure.any():
+                                    supported[batch[rem[sure]]] = True
+                                if maybe.any():
+                                    m_rem = rem[maybe]
+                                    md = geometry_distance(queries[m_rem, None], tail_lines[None, :])
+                                    supported[batch[m_rem]] |= np.any(md <= radii[m_rem, None] + tail_radii[None, :], axis=1)
+                            elif len(rem):
                                 rem_queries = queries[rem]
                                 rem_radii = radii[rem]
                                 distances = geometry_distance(rem_queries[:, None], tail_lines[None, :])

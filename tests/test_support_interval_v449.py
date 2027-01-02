@@ -66,3 +66,24 @@ def test_interval_determinant_rejects_inverted_flat_sliver():
     assert repaired is None
     assert stats["attempted"] is False
     assert stats["reason"] == "hadamard_infeasible_within_movement_limit"
+
+
+def test_planar_tail_vectorized_distance_matches_shapely():
+    from shapely import distance as sp_dist, points as sp_points
+    from sn_slicer.config import Settings
+    from sn_slicer.support import MaterialSupport
+
+    s = MaterialSupport(Settings(record_state=False), None)
+    rng = np.random.default_rng(99)
+    for i in range(60):
+        x = float(rng.uniform(-5.0, 5.0))
+        y = float(rng.uniform(-5.0, 5.0))
+        s.add(np.array([x, y, 0.3]), np.array([x + 1.2, y + 0.3, 0.3]), np.array([0., 0., 1.]), 0.3, width=0.45)
+    probes = np.column_stack([rng.uniform(-6.0, 7.0, 40), rng.uniform(-6.0, 6.0, 40), np.full(40, 0.6)])
+    normals = np.tile([0., 0., 1.], (40, 1))
+    got = s.contacts(probes, normals, 0.3)
+    # Compare against un-layered exact Shapely distances on the exact same beads.
+    layer = s.planar_layers[(0.3, 0.3)]
+    tol = s.tolerance + 0.3 * np.tan(np.deg2rad(s.settings.max_overhang))
+    expected = np.any(sp_dist(sp_points(probes[:, :2])[:, None], np.asarray(layer["centerlines"], dtype=object)[None, :]) <= tol + np.asarray(layer["radii"])[None, :], axis=1)
+    assert np.array_equal(got, expected)
