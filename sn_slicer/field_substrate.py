@@ -237,9 +237,8 @@ def _parent_contains(mesh, points, audit):
     Called only for probes already farther than the contact tolerance from
     the surface. A numerically unresolved winding supplies no inside proof.
     """
-    from .proximity import closed_membership
-    inside, _ = closed_membership(mesh, points, audit)
-    return inside
+    from .proximity import ray_membership
+    return ray_membership(mesh, points, audit)
 
 
 def _parent_miss_coordinates(point, normal, chart_to_chunk):

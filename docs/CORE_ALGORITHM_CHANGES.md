@@ -1,3 +1,58 @@
+# 2027-01-01.443 — thin near-axis rays for parent-contact membership
+
+## Previous behavior and exact evidence
+
+The live `.442` profile of `stress_15/06.stl`
+(`artifacts/v400/models/s06/runs/20270102T052219-0f6c89c9/performance.json`)
+first recorded `support.parent_contact` at 6,132 calls and 565.038 s
+exclusive time (46.6% of the 1,211.7 s profiling wall), and later in the same
+run at 6,885 calls and 602.986 s.  `_parent_contains` called
+`proximity.closed_membership`, whose native Trimesh step casts rays along a
+diagonal default direction.  On the 26,404-face `06.stl` solid, 64 box probes
+averaged 3,073 candidate triangles per ray (393,399 candidates total) and
+native `mesh.contains` took 0.3751 s.  A near-axis ray along the longest mesh
+extent averages 1.7–2.2 candidate triangles.  A matched warm benchmark with the
+same inside/outside decisions took 0.4149 s with the old check and 0.0144 s
+with the new helper (28.8x faster).
+
+## New behavior
+
+- `proximity.ray_membership` casts forward and backward rays nearly along each
+  mesh's longest bounding-box axis (sorted by descending extent, with a
+  `1e-4` transverse tilt to avoid exact-axis degeneracies).
+- Parity agrees between forward and backward rays: use it.  A single free-space
+  direction gives outside, matching Trimesh's native predicate.  Hits within
+  `1e-8` barycentric distance of a triangle edge or with nonfinite locations
+  are unresolved for that axis.
+- Unresolved probes retry the remaining near-axis directions in order.  Any
+  probes still unresolved defer to the unchanged `closed_membership` native ray
+  query and signed-winding fallback.  Every direction calls
+  `audit.checkpoint()` and the enclosing planning deadlines remain active.
+- `field_substrate._parent_contains` uses `ray_membership`.  This changes only
+  the acceleration of closed-solid membership; every slab, triangle, volume and
+  support check remains in place.
+
+## Files
+
+- `sn_slicer/proximity.py`: near-axis ray membership with exact fallback.
+- `sn_slicer/field_substrate.py`: parent-contact membership uses the helper.
+- `sn_slicer/algorithm.py`: revision `2027-01-01.443` and identifier.
+- `tests/test_ray_membership_v443.py`: native and forced-winding equivalence.
+- `docs/CORE_ALGORITHM_CHANGES.md`: this section.
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. .venv/bin/python -m pytest -q tests/test_ray_membership_v443.py tests/test_winding_batches_v239.py tests/test_cavity_owner_v237.py tests/Examples/test_stress04_probes_v239.py tests/test_v36_chart_and_local_motion.py tests/test_parent_samples_v256.py -k 'not inverse_failure'` -> `19 passed, 2 deselected` (`3.36 s`).  The two deselected `inverse_failure` cases assert a pre-existing 16-sample block count where the current 25-sample box construction reaches `_parent_inverse_rows` before membership is called; they are unrelated to `.443`.
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. .venv/bin/python -m pytest -q tests/Examples/test_stress03_outer_overlap_v283.py` -> `2 passed` (`2.64 s`).
+- Warm 64-probe benchmark on the 26,404-face `06.stl` solid: old `closed_membership` 0.4149 s, new `ray_membership` 0.0144 s (`28.8x`), identical inside flags (`27` inside).
+
+## Remaining limitations
+
+- Probes that hit triangle edges or fail both ray directions still use the
+  original `closed_membership` path, so adversarial edge-heavy batches keep the
+  old cost.
+
+
 # 2027-01-01.441 — vectorized rtree intersection_v bulk queries in surface_contacts
 
 ## Previous behavior and exact evidence

@@ -5,6 +5,8 @@ from .performance import timed
 import itertools
 
 import numpy as np
+from trimesh import bounds as trimesh_bounds
+from trimesh import triangles as trimesh_triangles
 from trimesh.triangles import closest_point
 
 _PAIR_BATCH = 4096
@@ -188,3 +190,67 @@ def closed_membership(mesh, points, audit):
             inside[i] = abs(winding - 1.) <= 1e-8
             resolved[i] = inside[i] or abs(winding) <= 1e-8
     return inside, resolved
+
+
+def ray_membership(mesh, points, audit):
+    """Closed-mesh membership with thin near-axis rays and exact fallback.
+
+    Trimesh's default diagonal ray has a wide AABB and intersects many
+    unrelated triangles.  A ray nearly along the longest mesh axis has a
+    narrow AABB.  Hits near triangle edges or nonfinite locations retry the
+    remaining axes and then defer to closed_membership, which retains the
+    native ray and signed-winding fallback.
+    """
+    points = np.asarray(points, dtype=float)
+    if not len(points):
+        return np.zeros(0, dtype=bool)
+    if points.ndim != 2 or points.shape[1] != 3 or not np.isfinite(points).all() or not mesh.is_volume:
+        return closed_membership(mesh, points, audit)[0]
+    try:
+        inside = np.zeros(len(points), dtype=bool)
+        pending = np.flatnonzero(trimesh_bounds.contains(mesh.bounds, points))
+        extent = np.asarray(mesh.bounds[1], dtype=float) - np.asarray(mesh.bounds[0], dtype=float)
+        triangles = mesh.triangles
+        for axis in np.argsort(-extent, kind='stable'):
+            if not len(pending):
+                break
+            audit.checkpoint()
+            direction = np.full(3, 1e-4)
+            direction[int(axis)] = 1.
+            direction /= np.linalg.norm(direction)
+            block = points[pending]
+            count = len(block)
+            origins = np.vstack((block, block))
+            directions = np.vstack((np.broadcast_to(direction, (count, 3)),
+                                    np.broadcast_to(-direction, (count, 3))))
+            locations, ray_ids, triangle_ids = mesh.ray.intersects_location(
+                origins, directions, multiple_hits=True)
+            bad = np.zeros(count, dtype=bool)
+            if len(ray_ids):
+                finite = np.isfinite(locations).all(axis=1)
+                if not finite.all():
+                    bad[np.unique(ray_ids[~finite] % count)] = True
+                    locations, ray_ids, triangle_ids = locations[finite], ray_ids[finite], triangle_ids[finite]
+            if len(ray_ids):
+                barycentric = trimesh_triangles.points_to_barycentric(triangles[triangle_ids], locations)
+                near_edge = (~np.isfinite(barycentric).all(axis=1)
+                             | np.any((barycentric < 1e-8) | (barycentric > 1-1e-8), axis=1))
+                if near_edge.any():
+                    bad[np.unique(ray_ids[near_edge] % count)] = True
+                ray_ids = ray_ids[~bad[ray_ids % count]]
+            hits = np.bincount(ray_ids, minlength=2*count).reshape(2, count)
+            parity = (hits % 2) == 1
+            agree = parity[0] == parity[1]
+            one_free = (hits == 0).any(axis=0)
+            decided = (~bad) & (agree | one_free)
+            values = np.zeros(count, dtype=bool)
+            values[agree] = parity[0][agree]
+            inside[pending[decided]] = values[decided]
+            pending = pending[~decided]
+        if len(pending):
+            inside[pending] = closed_membership(mesh, points[pending], audit)[0]
+        return inside
+    except PlanningError:
+        raise
+    except Exception:
+        return closed_membership(mesh, points, audit)[0]
