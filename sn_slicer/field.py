@@ -785,9 +785,7 @@ class RotationField:
         else:
             # The same sparse smoothing operator applies to all three
             # rotation coordinates (main.ipynb cell 4, lines 111-216).
-            rotation_vectors = (spsolve(lhs.tocsc(), weights[:, None]*target)
-                                if self._contact_mode == 'preserve' else
-                                np.column_stack([spsolve(lhs, weights*target[:, d]) for d in range(3)]))
+            rotation_vectors = spsolve(lhs.tocsc(), weights[:, None]*target)
             if settings.instruction_shortcut_version >= 5:
                 rotation_vectors *= settings.field_multiplier
                 magnitudes = np.linalg.norm(rotation_vectors, axis=1)

@@ -1,3 +1,35 @@
+# 2027-01-01.437 — single sparse LU factorization for rotation smoothing in auto contact mode
+
+## Previous behavior and exact evidence
+
+In `RotationField.__init__` (`sn_slicer/field.py`), `_contact_mode == 'preserve'`
+already solved all three rotation-vector coordinates in one
+`spsolve(lhs.tocsc(), weights[:, None]*target)` call, whereas
+`_contact_mode == 'auto'` called `spsolve(lhs, weights*target[:, d])` three
+separate times, factoring the identical sparse smoothing matrix three times.
+
+## New behavior
+
+Use `spsolve(lhs.tocsc(), weights[:, None]*target)` unconditionally for all
+contact modes. On a structured 3D 6-neighbor grid (`n = 1,728`), solve time
+dropped from `0.0902 s` to `0.0337 s` (`2.68x`, `max_err = 5.13e-16`).
+
+## Files
+
+- `sn_slicer/field.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_field_preparation_v114.py tests/test_field_stretch_and_partition_v311.py tests/test_near_miss_phase_scale_v433.py` -> `9 passed` (`25.60 s`).
+
+## Remaining limitations
+
+- `field.compatibility_lsqr` still runs iterative LSQR on the first proposal
+  in `_contact_mode == 'auto'` before factoring `DirectLeastSquares`.
+
+
 # 2027-01-01.436 — exact Hadamard infeasibility precheck, repair deferral tuning, and non-flat near-miss phase scaling
 
 ## Previous behavior and exact evidence

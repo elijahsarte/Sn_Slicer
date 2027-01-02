@@ -1,8 +1,9 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2027-01-01.436"
+ALGORITHM_REVISION = "2027-01-01.437"
 ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES.md"
 ALGORITHM_CHANGES = (
+    "factor-the-sparse-rotation-smoothing-system-once-for-all-three-coordinates-in-auto-contact-mode-matching-preserve-mode",
     "add-exact-hadamard-determinant-infeasibility-precheck-and-lower-large-repair-deferral-threshold-to-45000-in-untangle-local-and-extend-near-miss-phase-scale-retry-to-non-flat-attachments-above-max-fixed-z",
     "use-exact-rigid-se3-inverse-and-reuse-local-from-part-in-collision-check-pose-and-direct-interpolation-hoist-samples-and-imports-and-reject-direct-interpolation-endpoints-before-midpoint-part-poses",
     "avoid-full-mesh-triangles-roll-norm-and-edge-allocations-in-homogeneous-regions-by-using-direct-scalar-face-vertex-math-skipping-eligible-groups-shorter-than-four-layers-and-computing-edge-segments-lazily-per-surviving-region",
