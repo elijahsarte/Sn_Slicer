@@ -79,6 +79,21 @@ def surface_contacts(mesh, points, tolerance, checkpoint=lambda: None, inclusive
                 if not len(eligible):
                     return result
     tree=mesh.triangles_tree
+    bulk = getattr(tree, 'intersection_v', None)
+    if bulk is not None and len(eligible) >= 64:
+        for start in range(0, len(eligible), 2048):
+            checkpoint()
+            block_ids = eligible[start:start+2048]
+            block_pts = points[block_ids]
+            face_hits, counts = bulk(block_pts - tolerance, block_pts + tolerance)
+            if len(face_hits):
+                pt_idx = np.repeat(block_ids, counts.astype(np.intp))
+                for pstart in range(0, len(face_hits), _PAIR_BATCH):
+                    pend = pstart + _PAIR_BATCH
+                    _record_contacts(result, points, triangles, pt_idx[pstart:pend],
+                                     face_hits[pstart:pend], threshold, inclusive)
+                    checkpoint()
+        return result
     point_ids=np.empty(_PAIR_BATCH,dtype=np.intp)
     face_ids=np.empty(_PAIR_BATCH,dtype=np.intp)
     used=0

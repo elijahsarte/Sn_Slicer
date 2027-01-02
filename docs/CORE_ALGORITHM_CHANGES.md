@@ -1,3 +1,42 @@
+# 2027-01-01.441 — vectorized rtree intersection_v bulk queries in surface_contacts
+
+## Previous behavior and exact evidence
+
+Even after `.432` (`cKDTree` vertex precheck) and `.438` (vertex-first
+`_attachment_mask`), wave-5 `15.stl` (`.440`, `83.7 s`) still spent `22.1 s`
+(26.4%) in `collision.surface_contacts` on misses and face-interior probes
+where the `cKDTree` vertex precheck returned no hit, falling through to the
+per-point Python `tree.intersection(tuple(...) + tuple(...))` loop.
+
+## New behavior
+
+When `tree.intersection_v` is available and `len(eligible) >= 64`,
+`surface_contacts` (`sn_slicer/proximity.py`) executes vectorized C-level
+box-intersection queries in bounded blocks of `2,048` points, evaluating exact
+squared Euclidean triangle distances via `_record_contacts` in `_PAIR_BATCH`
+(`4,096`) slices with unchanged strict/inclusive semantics and checkpoints.
+Duck-typed adapters lacking `intersection_v` retain the existing loop.
+
+- Matched microbenchmark (`5,120`-face icosphere, `20,000` random query
+  points): `0.6584 s -> 0.0468 s` (`14.06x`, exact match).
+
+## Files
+
+- `sn_slicer/proximity.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_hotspot_performance_v94.py tests/test_kinematics_proximity_v432.py tests/test_attachment_mask_order_v438.py tests/test_attachment_partition.py` -> `57 passed` (`10.80 s`).
+
+## Remaining limitations
+
+- `surface_contacts` checks all candidate face pairs returned by each block
+  instead of short-circuiting a point on its first matching face (which rarely
+  matters on sparse tolerance queries).
+
+
 # 2027-01-01.440 — local refinement around best razor-edge non-flat phase scale
 
 ## Previous behavior and exact evidence

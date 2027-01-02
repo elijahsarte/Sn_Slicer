@@ -1,8 +1,9 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2027-01-01.440"
+ALGORITHM_REVISION = "2027-01-01.441"
 ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES.md"
 ALGORITHM_CHANGES = (
+    "use-rtree-intersection-v-bulk-queries-in-bounded-blocks-inside-surface-contacts-for-large-eligible-batches-with-exact-distance-predicate-and-fallback-preserved",
     "refine-non-flat-near-miss-phase-scale-locally-by-plus-or-minus-002-and-004-around-the-best-scale-within-11x-line-width-squared",
     "restore-rtree-bulk-intersection-v-in-parent-inverse-rows-for-batches-of-any-size-lazily-factor-direct-least-squares-on-second-gradient-deformation-solve-and-stop-non-flat-phase-scale-ramp-on-folded-cells",
     "filter-attachment-mask-by-vertex-contacts-and-positive-area-before-querying-triangle-centers-and-extend-non-flat-near-miss-phase-scales-to-145-with-overstretch-stop",
