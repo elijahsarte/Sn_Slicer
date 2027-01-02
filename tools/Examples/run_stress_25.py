@@ -122,13 +122,13 @@ def _run_one(number: int, algorithm_revision: str, source_revision: str, paralle
         if has_recovery:
             command = [
                 sys.executable, "-m", "sn_slicer", "--headless", "--resume-latest",
-                "--settings", str(settings_path), "--no-parallel",
+                "--settings", str(settings_path),
             ]
         else:
             command = [
                 sys.executable, "-m", "sn_slicer", str(model_path), "--headless",
                 "--machine", str(machine_path), "--settings", str(settings_path),
-                "--output", str(job_path), "--no-parallel",
+                "--output", str(job_path),
             ]
         with log_path.open("a", encoding="utf-8") as log:
             log.write("\n$ " + " ".join(command) + "\n")
