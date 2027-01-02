@@ -180,20 +180,25 @@ def _partition_cut(local, footprint, split_height, cut_tolerance):
 
 
 def _attachment_mask(core, branch, settings, audit):
-    centers = branch.triangles_center
     tolerance = (min(1e-6, settings.chord_tolerance*1e-3)
                  if settings.instruction_shortcut_version >= 5 else
                  max(1e-4, settings.chord_tolerance*.1))
-    mask = surface_contacts(core, centers, tolerance, audit.checkpoint)
-    mask &= np.all(surface_contacts(core, branch.vertices, tolerance,
-                                    audit.checkpoint)[branch.faces], axis=1)
+    vertex_hits = surface_contacts(core, branch.vertices, tolerance, audit.checkpoint)
+    mask = np.all(vertex_hits[branch.faces], axis=1)
     mask &= np.isfinite(branch.area_faces) & (branch.area_faces > 0)
+    ids = np.flatnonzero(mask)
+    if not len(ids):
+        return mask
+    centers = branch.triangles_center[ids]
+    center_hits = surface_contacts(core, centers, tolerance, audit.checkpoint)
+    mask[ids] &= center_hits
     if settings.instruction_shortcut_version >= 5:
         ids = np.flatnonzero(mask)
+        matched_centers = branch.triangles_center[ids]
         for start in range(0, len(ids), 16):
             audit.checkpoint()
             faces = ids[start:start+16]
-            _, _, nearest = trimesh.proximity.closest_point(core, centers[faces])
+            _, _, nearest = trimesh.proximity.closest_point(core, matched_centers[start:start+16])
             mask[faces] &= np.einsum('ij,ij->i', branch.face_normals[faces],
                                      core.face_normals[nearest]) < -.99999
     return mask

@@ -1,3 +1,48 @@
+# 2027-01-01.438 — vertex-first _attachment_mask filtering and extended non-flat phase scales
+
+## Previous behavior and exact evidence
+
+- Live wave-4 `performance.json` on `15.stl` (`.436`, `66.7 s`) showed
+  `collision.surface_contacts` consuming `23.3 s` (35% of total run time).
+  `_attachment_mask` (`sn_slicer/chunks.py`) called `surface_contacts` on all
+  `branch.triangles_center` (interior points that never hit the `.432`
+  `cKDTree` vertex precheck) **before** filtering by `branch.vertices`
+  contact and positive finite face area.
+- Live wave-4 `13.stl` (`.436`) triggered non-flat `near_miss_retry`
+  (`volume_weighted_gradient_phase_scale`), monotonically driving
+  `excess_area_mm2` downward with zero folds and zero overstretch:
+  `scale=1.05 -> 2.673 (r_max=2.855)`, `1.15 -> 1.310 (r_max=3.127)`,
+  `1.25 -> 0.536 (r_max=3.399)`.
+
+## New behavior
+
+- `_attachment_mask` (`sn_slicer/chunks.py`) now evaluates `vertex_hits`
+  first (benefiting from the `.432` `cKDTree` precheck), masks to
+  positive-area faces whose three vertices all touch `core`, and queries
+  `surface_contacts` only on those surviving triangle centers. Decisions are
+  mathematically identical.
+- Extended non-flat `near_miss_retry` scales in `sn_slicer/field.py` to
+  `(1.05, 1.15, 1.25, 1.35, 1.45)`, stopping immediately if
+  `overstretched_cells > 0`.
+
+## Files
+
+- `sn_slicer/chunks.py`
+- `sn_slicer/field.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+- `tests/test_attachment_mask_order_v438.py`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_attachment_mask_order_v438.py tests/test_attachment_partition.py tests/test_near_miss_phase_scale_v433.py tests/test_hotspot_performance_v94.py` -> `50 passed` (`11.12 s`).
+
+## Remaining limitations
+
+- Non-flat upward phase scaling still remains bounded at `1.45` and
+  `MAXIMUM_VOLUME_STRETCH = 4.0`.
+
+
 # 2027-01-01.437 — single sparse LU factorization for rotation smoothing in auto contact mode
 
 ## Previous behavior and exact evidence

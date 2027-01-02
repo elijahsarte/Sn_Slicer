@@ -1180,7 +1180,7 @@ class RotationField:
                 z_top = float(fixed_positions[:, 2].max())
                 if float(nm_base[:, 2].max()) > z_top + 2.0 * settings.layer_height:
                     above_top = nm_base[:, 2] > z_top
-                    for scale in (1.05, 1.15, 1.25):
+                    for scale in (1.05, 1.15, 1.25, 1.35, 1.45):
                         audit.checkpoint()
                         scaled = nm_base.copy()
                         scaled[above_top, 2] = z_top + (scaled[above_top, 2] - z_top) * scale
@@ -1191,6 +1191,8 @@ class RotationField:
                             scaled, f"{nm_method}_phase_scale", nm_fraction, meta)
                         if accepted:
                             warped, fraction, selected_method = scaled, nm_fraction, f"{nm_method}_phase_scale"
+                            break
+                        if attempts[-1].get('overstretched_cells', 0) > 0:
                             break
         if (not accepted and settings.instruction_shortcut_version >= 6
                 and not curved_support and float(np.ptp(fixed_positions[:, 2])) <= settings.chord_tolerance):
