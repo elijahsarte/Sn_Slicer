@@ -657,6 +657,43 @@ chunk `chunk-002` exhausted all 7 attachment layouts and failed with
   `recoversubfaces` across all tested TetGen flags.
 
 
+# 2027-01-01.442 — cache closed-cavity witnesses across mesher retries
+
+## Previous behavior and exact evidence
+
+The `.441` run of `stress_15/09.stl` (`20270102T035641-f143245d`, chunk-001)
+retried the same closed boundary through `quality`, `unrefined` and
+`merge-unrefined`.  The boundary had multiple bodies, so
+`closed_void_points` ran expensive `closed_membership` checks before each
+mode.  The first call consumed about 56 s before the quality mode failed in
+`recoversubfaces`; the second consumed another 56 s before unrefined failed
+immediately; the merge-unrefined mode then received only 0.043 s of the
+shared 120 s native budget (`seconds=0.0431398`, `elapsed_s=0.0445615`) and
+expired without a fair attempt.
+
+## New behavior
+
+- `tetrahedralize` accepts optional `_holes` witness points.
+- It computes `closed_void_points` once for the unchanged boundary mesh and
+  passes the same array to all recursive retries (`quality` to `unrefined` to
+  `merge-unrefined`, cell-limit, process-crash, volume and normalized-quality
+  retries, and spatial reindexing).
+- The shared meshing allowance, native deadline, boundary, coordinate
+  permutations and all mesher validation checks are unchanged.  Only a
+  repeated pure witness computation on the identical mesh is removed.
+
+## Files
+
+- `sn_slicer/meshing.py`: cache closed-cavity witnesses across retries.
+- `sn_slicer/algorithm.py`: revision `2027-01-01.442` and change identifier.
+- `docs/CORE_ALGORITHM_CHANGES.md`: this section.
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. .venv/bin/python -m pytest -q tests/test_meshing_process.py tests/test_field_mesh_variants.py tests/test_zero_volume_retry_v280.py tests/test_rank_reindex_v278.py tests/test_merge_unrefined_meshing_v429.py` → 32 passed.
+- The stress-09 trial is restarted on `.442` from a fresh boundary to test whether the merge-unrefined mode now gets its bounded share; no completion is claimed here.
+
+
 # 2027-01-01.428 — incremental planar support STRtree, direct repair Jacobian algebra, and bed-frame cache expansion
 
 ## Previous behavior and exact evidence

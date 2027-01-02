@@ -142,7 +142,7 @@ def tetrahedralize_variant(mesh,settings,audit,permutation,remaining, *, boundar
 
 @timed('geometry.tetrahedralize')
 def tetrahedralize(mesh,settings,audit, _unrefined=False, _deadline=None, _normalized_quality=False, _tried=None,
-                   _allowance=None, _reindex=False, _precise_quality=False, _merge_unrefined=False):
+                   _allowance=None, _reindex=False, _precise_quality=False, _merge_unrefined=False, _holes=None):
     started=time.monotonic()
     if _deadline is None:
         _deadline=started+settings.field_meshing_time_limit
@@ -169,7 +169,8 @@ def tetrahedralize(mesh,settings,audit, _unrefined=False, _deadline=None, _norma
                    level='WARNING', data=dict(evidence, vertex_order='zyx'))
         try:
             proposal = tetrahedralize(mesh,settings,audit,_unrefined=True,_reindex=True,
-                                      _deadline=deadline,_tried=_tried,_allowance=_allowance)
+                                      _deadline=deadline,_tried=_tried,_allowance=_allowance,
+                                      _holes=holes)
             from .field import _check_source_inverse
             nodes, indices = proposal
             _check_source_inverse(nodes[indices[:,1:]]-nodes[indices[:,0,None]])
@@ -187,7 +188,10 @@ def tetrahedralize(mesh,settings,audit, _unrefined=False, _deadline=None, _norma
     # workers can themselves be daemonic, and still need native crash isolation.
     with tempfile.TemporaryDirectory(prefix='tetgen-',dir=audit.directory) as temp:
         folder=Path(temp)
-        holes = closed_void_points(mesh, audit)
+        # Every retry in this call chain uses the identical mesh boundary.
+        # Recomputing closed-cavity witnesses inside each mesher mode can
+        # consume the entire shared native deadline before a later mode runs.
+        holes = closed_void_points(mesh, audit) if _holes is None else _holes
         vertices = np.asarray(mesh.vertices)
         faces = np.asarray(mesh.faces, dtype=np.int32)
         if _reindex:
@@ -272,11 +276,13 @@ def tetrahedralize(mesh,settings,audit, _unrefined=False, _deadline=None, _norma
             if not _unrefined and not _merge_unrefined and 'unrefined' not in _tried and process.returncode in (3221225477, -1073741819, -11, -6) and time.monotonic() < _deadline:
                 audit.emit('field_domain', 'Retrying the native mesher without quality refinement on the same boundary',
                            level='WARNING', data={'native_diagnostic': str(destination), 'boundary_changed': False})
-                return tetrahedralize(mesh,settings,audit, _unrefined=True, _deadline=_deadline,_tried=_tried,_allowance=_allowance)
+                return tetrahedralize(mesh,settings,audit, _unrefined=True, _deadline=_deadline,_tried=_tried,_allowance=_allowance,
+                                      _holes=holes)
             if _unrefined and not _reindex and 'merge-unrefined' not in _tried and process.returncode in (3221225477, -1073741819, -11, -6) and time.monotonic() < _deadline:
                 audit.emit('field_domain', 'Retrying the native mesher in centered unrefined facet-merge mode on the same boundary',
                            level='WARNING', data={'native_diagnostic': str(destination), 'boundary_changed': False})
-                return tetrahedralize(mesh,settings,audit, _merge_unrefined=True, _deadline=_deadline,_tried=_tried,_allowance=_allowance)
+                return tetrahedralize(mesh,settings,audit, _merge_unrefined=True, _deadline=_deadline,_tried=_tried,_allowance=_allowance,
+                                      _holes=holes)
             raise PlanningError('FIELD_MESHER_PROCESS','Native tetrahedral mesher exited unexpectedly; the application remains running. Machine printability has not been determined.',
                                 exit_code=process.returncode,native_diagnostic=str(destination),input_mesh=str(source),
                                 phase='geometry_preparation',machine_printability='undetermined')
@@ -306,7 +312,8 @@ def tetrahedralize(mesh,settings,audit, _unrefined=False, _deadline=None, _norma
                 audit.emit('field_domain','Retrying the same boundary without optional quality refinement after exceeding the cell limit',
                            level='WARNING',data={'boundary_changed':False,'preserve_input_facets':True,
                                                  'count':result['count'],'limit':result['limit'],'diagnostic':str(report)})
-                return tetrahedralize(mesh,settings,audit,_unrefined=True,_deadline=_deadline,_tried=_tried,_allowance=_allowance)
+                return tetrahedralize(mesh,settings,audit,_unrefined=True,_deadline=_deadline,_tried=_tried,_allowance=_allowance,
+                                      _holes=holes)
             raise PlanningError('FIELD_CELL_LIMIT','Tetrahedral domain exceeds the configured cell limit after boundary-preserving recovery',
                                 count=result['count'],limit=result['limit'],phase='geometry_preparation',
                                 machine_printability='undetermined',kinematics_evaluated=False,diagnostic=str(report),
@@ -338,12 +345,14 @@ def tetrahedralize(mesh,settings,audit, _unrefined=False, _deadline=None, _norma
                 else:
                     audit.emit('field_domain', 'Retrying facet recovery with bounded boundary subdivision and no quality refinement',
                                level='WARNING', data={'boundary_changed': False})
-                return tetrahedralize(mesh,settings,audit,_unrefined=True,_deadline=_deadline,_tried=_tried,_allowance=_allowance)
+                return tetrahedralize(mesh,settings,audit,_unrefined=True,_deadline=_deadline,_tried=_tried,_allowance=_allowance,
+                                      _holes=holes)
             if _unrefined and not _reindex and 'merge-unrefined' not in _tried and recoverable_msg and time.monotonic() < _deadline:
                 audit.emit('field_domain', 'Retrying facet recovery in centered unrefined facet-merge mode on the same boundary',
                            level='WARNING', data={'boundary_changed': False, 'relative_epsilon': 1e-12,
                                                  'cause': result['message']})
-                return tetrahedralize(mesh,settings,audit,_merge_unrefined=True,_deadline=_deadline,_tried=_tried,_allowance=_allowance)
+                return tetrahedralize(mesh,settings,audit,_merge_unrefined=True,_deadline=_deadline,_tried=_tried,_allowance=_allowance,
+                                      _holes=holes)
             if _reindex:
                 raise PlanningError('FIELD_DOMAIN_RECOVERY', 'Reindexed boundary declined by native mesher',
                                     phase='geometry_preparation', diagnostic=str(report))
@@ -372,7 +381,8 @@ def tetrahedralize(mesh,settings,audit, _unrefined=False, _deadline=None, _norma
             if not _unrefined and 'unrefined' not in _tried:
                 audit.emit('field_domain','Retrying a rejected tetrahedral domain with normalized coordinates and preserved input facets',
                            level='WARNING',data={'boundary_changed':False,'preserve_input_facets':True,'diagnostic':str(report)})
-                return tetrahedralize(mesh,settings,audit,_unrefined=True,_deadline=_deadline,_tried=_tried,_allowance=_allowance)
+                return tetrahedralize(mesh,settings,audit,_unrefined=True,_deadline=_deadline,_tried=_tried,_allowance=_allowance,
+                                      _holes=holes)
             # A zero determinant can coexist with an otherwise conserved
             # domain. Reject it, then try an independent tessellation within
             # half this slot before falling back to the original quality mode.
@@ -429,6 +439,7 @@ def tetrahedralize(mesh,settings,audit, _unrefined=False, _deadline=None, _norma
             refinement_start = time.monotonic()
             try:
                 return tetrahedralize(mesh,settings,audit,_normalized_quality=True,_deadline=end,
+                                      _holes=holes,
                                       _tried=_tried,_allowance=_allowance)
             except PlanningError as error:
                 if scoped and error.code == 'FIELD_MESHER_TIME_LIMIT' and time.monotonic() < _deadline:
