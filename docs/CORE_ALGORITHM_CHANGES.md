@@ -1,3 +1,41 @@
+# 2027-01-01.448 — opt-in defaults for seam_hiding, tsp_path_ordering, and optimize_bridge_angle
+
+## Previous behavior and exact evidence
+
+Resuming pre-`.444` checkpoints in Wave 6 immediately raised
+`RESUME_GEOMETRY_MISMATCH`:
+
+- `stress_15/11.stl` (`artifacts/s10_15_wave6/runs/11/20270102T161320-ab6bbf4a/failure.json`): `"The saved homogeneous section interval changed"` at `chunk-001` layer 15, contour 675.
+- `stress_15/14.stl` (`artifacts/s10_15_wave6/runs/14/20270102T161326-29ffb1dc/failure.json`): `"Regenerated paths differ from the saved recovery boundary"` at `chunk-001` contour 2154 (`111,602` saved commands).
+
+Legacy `settings_*.json` files did not specify `.444`'s new `seam_hiding`,
+`tsp_path_ordering`, or `optimize_bridge_angle` fields, so defaulting them to
+`True` altered regenerated seam start vertices, infill ordering, and bridge
+raster parity on resume.
+
+## New behavior
+
+- Default `seam_hiding=False`, `tsp_path_ordering=False`, and
+  `optimize_bridge_angle=False` in `Settings` (`sn_slicer/config.py`), matching
+  `max_volumetric_flow_mm3_s=0.0` and `min_layer_time_s=0.0` so existing
+  checkpoints replay identically and new runs may opt in explicitly.
+
+## Files
+
+- `sn_slicer/config.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_modern_slicer_algorithms_v442.py tests/test_contour_kinematics_v99.py tests/test_shortcut_interval_v128.py` -> `75 passed` (`3.58 s`).
+
+## Remaining limitations
+
+- Callers wanting seam hiding, TSP 2-opt ordering, or shortest-span bridge
+  angles on fresh runs must pass those flags explicitly.
+
+
 # 2027-01-01.447 — direct trig Euler matrices, vectorized cover balls, and N=1 midpoint direct-interpolation rejection
 
 ## Previous behavior and exact evidence

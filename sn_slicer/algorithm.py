@@ -1,8 +1,9 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2027-01-01.447"
+ALGORITHM_REVISION = "2027-01-01.448"
 ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES.md"
 ALGORITHM_CHANGES = (
+    "default-seam-hiding-tsp-path-ordering-and-optimize-bridge-angle-to-false-to-preserve-exact-pre-444-checkpoint-resume-compatibility",
     "use-direct-trig-euler-matrix-and-byte-slices-with-1024-entry-forward-cache-in-kinematics-vectorized-shape-nearby-cover-and-hoisted-tool-vectors-in-collision-check-pose-and-n1-midpoint-early-exit-in-direct-interpolation",
     "try-zero-tetgen-planar-chart-fallback-in-preparation-after-field-mesher-process-when-allow-planar-fallback-is-enabled-and-check-flat-attachment-tilt-before-copying-meshes-in-rigid-field",
     "add-centered-10x-scaled-unrefined-tetgen-fallback-defer-gradient-solver-direct-factoring-to-lazy-second-solve-and-reuse-thin-near-axis-ray-membership-in-support-contacts-substrate-check",

@@ -230,9 +230,9 @@ class Settings(Model):
     instruction_math: bool = False
     max_volumetric_flow_mm3_s: float = Field(default=0.0, ge=0.0, le=500.0)
     min_layer_time_s: float = Field(default=0.0, ge=0.0, le=600.0)
-    seam_hiding: bool = True
-    tsp_path_ordering: bool = True
-    optimize_bridge_angle: bool = True
+    seam_hiding: bool = False
+    tsp_path_ordering: bool = False
+    optimize_bridge_angle: bool = False
     log_solver_iterations: bool = False
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
