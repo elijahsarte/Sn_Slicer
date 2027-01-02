@@ -1,8 +1,9 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2027-01-01.423"
+ALGORITHM_REVISION = "2027-01-01.424"
 ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES.md"
 ALGORITHM_CHANGES = (
+    "allow-the-private-recursive-arc-proof-up-to-nine-tenths-of-the-bounded-segment-allowance-while-retaining-at-least-a-tenth-of-remaining-time-and-a-tenth-configured-limit-for-the-ordinary-fallback",
     "allow-the-private-recursive-arc-proof-up-to-three-quarters-of-the-bounded-segment-allowance-while-retaining-at-least-a-quarter-of-remaining-time-and-a-fifth-configured-limit-for-the-ordinary-fallback",
     "append-one-bounded-alternative-preferred-axis-balanced-attachment-layout-pass-after-the-existing-layouts-for-the-finer-fraction-so-a-continuation-wall-facing-a-later-adjacent-branch-can-get-a-different-cut-tree-without-reordering-the-existing-layouts",
     "treat-each-completed-earlier-attachment-piece-solid-as-a-certified-support-substrate-during-the-prepared-path-support-preflight-so-a-rotated-dependent-continuation-first-layer-is-not-rejected-when-its-parent-cut-surface-is-present-and-its-piece-planner-used-that-solid-substrate",
