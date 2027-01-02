@@ -282,8 +282,6 @@ def _search_field_chart(chunk,settings,audit):
         if isinstance(audit, _ChartAudit):
             audit.active_frame = number
         audit.checkpoint();inverse=np.linalg.inv(matrix)
-        mesh=chunk.mesh.copy();mesh.apply_transform(inverse)
-        bed=chunk.substrate.copy();bed.apply_transform(inverse)
         support=transform_points(inverse,chunk.support_points)
         original_support = np.asarray(chunk.support_points)
         if (len(original_support) > 1
@@ -295,6 +293,8 @@ def _search_field_chart(chunk,settings,audit):
                 kinematics_evaluated=False, rigid_chart_proposal=number,
                 attachment_z_span_mm=float(np.ptp(original_support[:, 2])),
                 transformed_z_span_mm=float(np.ptp(support[:, 2])))
+        mesh=chunk.mesh.copy();mesh.apply_transform(inverse)
+        bed=chunk.substrate.copy();bed.apply_transform(inverse)
         audit.emit('field_chart_proposal','Testing a rigid slicing chart with the real curved attachment retained',
                    data={'chunk':chunk.id,'proposal':number,'chart_to_chunk':matrix,
                          'source_extent_below_attachment_mm':under,'boundary_changed':False,

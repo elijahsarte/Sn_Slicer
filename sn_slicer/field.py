@@ -1030,8 +1030,6 @@ class RotationField:
                 direct_compatibility = DirectLeastSquares(free_operator)
                 if direct_compatibility.factor is not None:
                     direct_chart = True
-                    if gradient_solver is not None:
-                        gradient_solver.direct = DirectLeastSquares(gradient_solver.operator)
                     audit.emit("field_compatibility", "Reusing sparse factors after the first chart proposal failed",
                                level="DEBUG", data={"free_vertices": len(free)})
             scaled_rotations = rotation_vectors*fraction

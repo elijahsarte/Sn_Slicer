@@ -97,34 +97,98 @@ def polygons(geometry):
     return [p for g in getattr(geometry, "geoms", []) for p in polygons(g)]
 
 
+def _rings_from_cross_section(cs):
+    """Convert a manifold3d.CrossSection (Clipper2) into valid Shapely polygons."""
+    polys = cs.to_polygons()
+    if not polys:
+        return Polygon()
+    result = Polygon()
+    for ring in polys:
+        if len(ring) < 3:
+            continue
+        p = Polygon(ring)
+        if not p.is_valid:
+            p = make_valid(p)
+        for child in polygons(p):
+            if child.area > 0:
+                result = result.symmetric_difference(child)
+    return result
+
+
+def clipper_boolean(a, b, op="difference"):
+    """Clipper2-backed (manifold3d.CrossSection) 2D boolean fallback for messy inputs."""
+    import manifold3d as m3d
+
+    def to_cs(geom):
+        contours = []
+        for p in polygons(geom):
+            contours.append(np.asarray(p.exterior.coords, dtype=np.float64)[:-1])
+            for interior in p.interiors:
+                contours.append(np.asarray(interior.coords, dtype=np.float64)[:-1])
+        return m3d.CrossSection(contours, m3d.FillRule.EvenOdd) if contours else m3d.CrossSection()
+
+    cs_a, cs_b = to_cs(a), to_cs(b)
+    if op == "union":
+        out = cs_a + cs_b
+    elif op == "intersection":
+        out = cs_a ^ cs_b
+    elif op == "difference":
+        out = cs_a - cs_b
+    elif op == "symmetric_difference":
+        out = (cs_a - cs_b) + (cs_b - cs_a)
+    else:
+        raise ValueError(f"Unknown 2D boolean operation: {op}")
+    return _rings_from_cross_section(out)
+
+
 def area_region(geometry):
     """Regular closed 2-D material only: discard isolated zero-area linework.
 
     make_valid may return a mixed Polygon/LineString collection for a closed
     ring with a retraced edge. Such lines have no cross-sectional material;
     carrying them into an area overlay can crash GEOS (even against EMPTY).
+    Falls back to Clipper2 (manifold3d.CrossSection) on GEOSException.
     Do not buffer or snap: preserve all positive-area polygons and holes.
     """
+    from shapely.errors import GEOSException
+    import manifold3d as m3d
+
     if geometry.is_empty:
         return Polygon()
     if geometry.geom_type in ('Polygon', 'MultiPolygon') and geometry.is_valid:
         return geometry
-    parts = polygons(make_valid(geometry) if not geometry.is_valid else geometry)
-    return unary_union(parts) if parts else Polygon()
+    try:
+        parts = polygons(make_valid(geometry) if not geometry.is_valid else geometry)
+        return unary_union(parts) if parts else Polygon()
+    except GEOSException:
+        contours = []
+        for p in polygons(geometry):
+            if len(p.exterior.coords) >= 4:
+                contours.append(np.asarray(p.exterior.coords, dtype=np.float64)[:-1])
+            for interior in p.interiors:
+                if len(interior.coords) >= 4:
+                    contours.append(np.asarray(interior.coords, dtype=np.float64)[:-1])
+        if not contours:
+            return Polygon()
+        return _rings_from_cross_section(m3d.CrossSection(contours, m3d.FillRule.EvenOdd))
 
 
 class HorizontalSections:
-    """Reuse triangle heights while sampling one immutable mesh."""
+    """Sorted sweep-line interval index over triangle heights for one immutable mesh."""
 
     def __init__(self, mesh):
         self.mesh = mesh
         self.depths = None
-        # The native scan wins on smaller meshes, where path assembly is a
-        # greater share of the work. Keep that path below the measured range.
-        if len(mesh.faces) >= 16_384 and np.isfinite(mesh.vertices).all():
+        if len(mesh.faces) >= 1024 and np.isfinite(mesh.vertices).all():
             z = np.asarray(mesh.vertices[:, 2])
             corners = z[mesh.faces]
-            self.depths = z, corners.min(axis=1), corners.max(axis=1)
+            minimum = corners.min(axis=1)
+            maximum = corners.max(axis=1)
+            order = np.argsort(minimum, kind="mergesort")
+            s_min = minimum[order]
+            s_max = maximum[order]
+            prefix_max = np.maximum.accumulate(s_max)
+            self.depths = (z, order, s_min, s_max, prefix_max)
 
     def __call__(self, height):
         return section(self.mesh, height, _depths=self.depths)
@@ -210,11 +274,19 @@ def section(mesh, height, *, _depths=None):
     if _depths is not None and np.isfinite(height):
         from trimesh.constants import tol
 
-        z, minimum, maximum = _depths
-        # Use the same signed distances and merge tolerance as mesh_plane.
-        # Keep ascending face IDs and all potentially coplanar edge cases.
-        active = (minimum-height <= tol.merge) & (maximum-height >= -tol.merge)
-        options = {'local_faces': np.flatnonzero(active), 'cached_dots': z-height}
+        if len(_depths) == 5:
+            z, order, s_min, s_max, prefix_max = _depths
+            # Exact O(log N) sweep-line window matching (min - h <= tol) & (max - h >= -tol).
+            right = int(np.searchsorted(s_min, height + tol.merge, side='right'))
+            left = int(np.searchsorted(prefix_max[:right], height - tol.merge, side='left'))
+            local = order[left:right][s_max[left:right] >= height - tol.merge]
+            if len(local) > 1:
+                local = np.sort(local)
+            options = {'local_faces': local, 'cached_dots': z - height}
+        else:
+            z, minimum, maximum = _depths
+            active = (minimum-height <= tol.merge) & (maximum-height >= -tol.merge)
+            options = {'local_faces': np.flatnonzero(active), 'cached_dots': z-height}
     path = mesh.section(plane_origin=(0, 0, height), plane_normal=(0, 0, 1), **options)
     if path is None:
         return Polygon()

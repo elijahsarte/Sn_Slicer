@@ -46,13 +46,158 @@ def _lines(g):
     return [line for child in getattr(g, "geoms", []) for line in _lines(child)]
 
 
+def hide_seam(ring_xy, reference=None):
+    """Rotate a closed 2D ring's start vertex to the sharpest interior concave corner.
+
+    Preserves every vertex coordinate, edge order, and winding orientation.
+    Ties break by distance to `reference` (when supplied), reducing travel moves
+    and keeping seams tucked inside internal corners.
+    """
+    pts = np.asarray(ring_xy, dtype=float)
+    if pts.ndim != 2 or pts.shape[1] != 2 or len(pts) < 5:
+        return pts
+    if np.linalg.norm(pts[0] - pts[-1]) > 1e-8:
+        return pts
+    v = pts[:-1]
+    n = len(v)
+    prev_v = np.roll(v, 1, axis=0)
+    next_v = np.roll(v, -1, axis=0)
+    e_in = v - prev_v
+    e_out = next_v - v
+    len_in = np.linalg.norm(e_in, axis=1)
+    len_out = np.linalg.norm(e_out, axis=1)
+    valid = (len_in > 1e-9) & (len_out > 1e-9)
+    if not valid.any():
+        return pts
+    u_in = np.zeros_like(e_in)
+    u_out = np.zeros_like(e_out)
+    u_in[valid] = e_in[valid] / len_in[valid, None]
+    u_out[valid] = e_out[valid] / len_out[valid, None]
+    # Signed area > 0 means CCW outer ring (concave = right turn, cross < 0).
+    # Signed area < 0 means CW hole ring (concave = left turn, cross > 0).
+    signed_area = 0.5 * float(np.sum(v[:, 0] * next_v[:, 1] - next_v[:, 0] * v[:, 1]))
+    orient = 1.0 if signed_area >= 0.0 else -1.0
+    cross = (u_in[:, 0] * u_out[:, 1] - u_in[:, 1] * u_out[:, 0]) * orient
+    dot = np.einsum("ij,ij->i", u_in, u_out)
+    concave = valid & (cross < -1e-6)
+    # Prefer concave corners (tier 0) with smallest dot (sharpest reversal);
+    # otherwise prefer sharpest convex corner (tier 1) or closest to reference.
+    if reference is not None:
+        ref = np.asarray(reference[:2], dtype=float)
+        dists = np.linalg.norm(v - ref, axis=1)
+    else:
+        dists = np.zeros(n, dtype=float)
+    best = min(
+        range(n),
+        key=lambda i: (
+            0 if concave[i] else 1,
+            round(float(dot[i]), 6) if valid[i] else 2.0,
+            float(dists[i]),
+            i,
+        ),
+    )
+    if best == 0:
+        return pts
+    rotated = np.empty_like(pts)
+    rotated[:-1] = np.roll(v, -best, axis=0)
+    rotated[-1] = rotated[0]
+    return rotated
+
+
+def bridge_span_direction(roof_geometry):
+    """Estimate shortest-span unit direction across an overhang roof region.
+
+    Uses the minimum-area rotated bounding rectangle so bridge rasters can run
+    directly between opposing anchor walls instead of blindly using 0/90 deg.
+    """
+    if roof_geometry is None or roof_geometry.is_empty:
+        return None
+    polys = polygons(roof_geometry)
+    if not polys:
+        return None
+    target = max(polys, key=lambda p: p.area)
+    if target.area <= PATH_POSITION_EPSILON ** 2:
+        return None
+    rect = target.minimum_rotated_rectangle
+    if rect.geom_type != "Polygon":
+        return None
+    coords = np.asarray(rect.exterior.coords, dtype=float)
+    if len(coords) < 5:
+        return None
+    e0 = coords[1] - coords[0]
+    e1 = coords[2] - coords[1]
+    l0 = float(np.linalg.norm(e0))
+    l1 = float(np.linalg.norm(e1))
+    if min(l0, l1) <= PATH_POSITION_EPSILON:
+        return None
+    vec = e0 / l0 if l0 <= l1 else e1 / l1
+    return (float(vec[0]), float(vec[1]))
+
+
+def _optimize_tier_tsp(group, previous):
+    """Open-endpoint reversal + bounded 2-opt within one immutable ordering tier.
+
+    Only reverses open infill/solid segments with front=None so directed closing
+    bridges and wall loops keep their exact orientation. Never crosses tier
+    boundaries (walls, deferred_walls, closing_order remain strictly intact).
+    """
+    n = len(group)
+    if n <= 1:
+        return group
+    ordered = list(group)
+    reversible = [p.role in ("infill", "solid") and p.front is None and len(p.points) >= 2 for p in ordered]
+    # Greedy pass with optional endpoint reversal when entering from previous.
+    cur = previous
+    for i in range(n):
+        if cur is not None and reversible[i]:
+            p = ordered[i]
+            d_fwd = float(np.linalg.norm(p.points[0] - cur))
+            d_rev = float(np.linalg.norm(p.points[-1] - cur))
+            if d_rev + 1e-9 < d_fwd:
+                ordered[i] = replace(p, points=p.points[::-1].copy(),
+                                     widths=None if p.widths is None else p.widths[::-1].copy())
+        cur = ordered[i].points[-1]
+    # Bounded 2-opt for open non-directed fill tiers (no reversal of fixed loops).
+    if 3 <= n <= 256 and all(reversible):
+        for _ in range(3):
+            improved = False
+            for i in range(n - 2):
+                p_prev = previous if i == 0 else ordered[i - 1].points[-1]
+                for j in range(i + 1, n - 1):
+                    a_start = ordered[i].points[0]
+                    b_end = ordered[j].points[-1]
+                    c_start = ordered[j + 1].points[0]
+                    if p_prev is None:
+                        old_cost = float(np.linalg.norm(c_start - b_end))
+                        new_cost = float(np.linalg.norm(c_start - a_start))
+                    else:
+                        old_cost = (float(np.linalg.norm(a_start - p_prev))
+                                    + float(np.linalg.norm(c_start - b_end)))
+                        new_cost = (float(np.linalg.norm(b_end - p_prev))
+                                    + float(np.linalg.norm(c_start - a_start)))
+                    if new_cost + 1e-6 < old_cost:
+                        seg = [replace(p, points=p.points[::-1].copy(),
+                                       widths=None if p.widths is None else p.widths[::-1].copy())
+                               for p in reversed(ordered[i:j + 1])]
+                        ordered[i:j + 1] = seg
+                        improved = True
+                        break
+                if improved:
+                    break
+            if not improved:
+                break
+    return ordered
+
+
 @timed("contours.path_order")
-def _ordered_paths(paths, previous, deferred_walls, closing_order, advancing, front_axis):
+def _ordered_paths(paths, previous, deferred_walls, closing_order, advancing, front_axis, *, allow_tsp=False):
     """Stable nearest-start selection inside immutable lexicographic tiers.
 
     The first two ordering keys never depend on the previous endpoint. Sort
     them once, then search only the active tier using packed start coordinates.
     Keep the original scalar norm for near ties, preserving the old tie rule.
+    When `allow_tsp=True`, reverses open non-directed fill segments and runs
+    bounded 2-opt inside each tier without crossing wall/support boundaries.
     """
     tiers = {}
     for path in paths:
@@ -62,6 +207,36 @@ def _ordered_paths(paths, previous, deferred_walls, closing_order, advancing, fr
         tiers.setdefault(key, []).append(path)
     for key in sorted(tiers):
         group = tiers[key]
+        if allow_tsp:
+            tier_start_prev = previous
+            tier_out = []
+            starts = np.asarray([path.points[0] for path in group])
+            ends = np.asarray([path.points[-1] for path in group])
+            can_rev = np.asarray([path.role in ("infill", "solid") and path.front is None and len(path.points) >= 2
+                                  for path in group], dtype=bool)
+            active = np.arange(len(group))
+            while len(active):
+                if previous is None or len(active) == 1:
+                    index = 0
+                else:
+                    d0 = np.linalg.norm(starts[active] - previous, axis=1)
+                    d1 = np.where(can_rev[active], np.linalg.norm(ends[active] - previous, axis=1), np.inf)
+                    distances = np.minimum(d0, d1)
+                    index = int(np.argmin(distances))
+                chosen_idx = int(active[index])
+                path = group[chosen_idx]
+                if previous is not None and can_rev[chosen_idx]:
+                    if float(np.linalg.norm(path.points[-1] - previous)) + 1e-9 < float(np.linalg.norm(path.points[0] - previous)):
+                        path = replace(path, points=path.points[::-1].copy(),
+                                       widths=None if path.widths is None else path.widths[::-1].copy())
+                active = np.delete(active, index)
+                previous = path.points[-1]
+                tier_out.append(path)
+            tier_out = _optimize_tier_tsp(tier_out, tier_start_prev)
+            for path in tier_out:
+                previous = path.points[-1]
+                yield path
+            continue
         starts = np.asarray([path.points[0] for path in group])
         active = np.arange(len(group))
         while len(active):
@@ -212,7 +387,8 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
         from .section_interpolation import SectionInterpolator
         section_source = SectionInterpolator(mesh, audit)
     else:
-        section_source = lambda z: section(mesh, z)
+        from .geometry import HorizontalSections
+        section_source = HorizontalSections(mesh)
     section_at = lru_cache(maxsize=cache_layers)(section_source)
     context_at = (lru_cache(maxsize=cache_layers)(lambda z: section(skin_context,z))
                   if skin_context is not None else None)
@@ -358,6 +534,7 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
         if not reused:
             through_solid = None
             paths = []
+            roof_front_axis = None
             raster_rows_count = raster_spans_count = 0
             for poly in polygons(geometry):
                 poly_start=len(paths)
@@ -366,7 +543,10 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
                     inset = poly.buffer(-width*(wall+0.5), join_style="mitre")
                     for p in polygons(inset):
                         for ring in [p.exterior, *p.interiors]:
-                            points = np.column_stack((np.asarray(ring.coords), np.full(len(ring.coords), z)))
+                            ring_xy = np.asarray(ring.coords)
+                            if getattr(settings, 'seam_hiding', False) and not homogeneous:
+                                ring_xy = hide_seam(ring_xy, previous)
+                            points = np.column_stack((ring_xy, np.full(len(ring_xy), z)))
                             paths.append(PathSegment(resample(points, settings.segment_length), layer, "wall", z))
                 # Let infill bond to the inner perimeter. The old positive inset
                 # deliberately left an air seam even for a fully dense layer.
@@ -396,6 +576,15 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
                     xmin, ymin, xmax, ymax = region.bounds
                     spacing = width/fill
                     horizontal = parity == 0
+                    if (fill == 1.0 and not roof.is_empty and roof.area > PATH_POSITION_EPSILON**2
+                            and getattr(settings, 'optimize_bridge_angle', False)):
+                        span_dir = bridge_span_direction(roof)
+                        if span_dir is not None:
+                            horizontal = abs(span_dir[0]) >= abs(span_dir[1])
+                            roof_front_axis = 1 if horizontal else 0
+                            audit.emit("bridge_angle", "Aligned closing bridge rows to shortest overhang span",
+                                       level="DEBUG", data={"layer": layer, "span_dir": list(span_dir),
+                                                            "horizontal": horizontal})
                     start, stop = (ymin, ymax) if horizontal else (xmin, xmax)
                     if modern_fill and fill == 1:
                         rows = max(1, int(np.ceil((stop-start)/width)))
@@ -433,7 +622,7 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
                 audit.emit('shortcut_raster_interpolation', 'Interpolated closed-domain fill rows without crossing holes',
                            level='DEBUG', data={'layer':layer,'rows':raster_rows_count,'intervals':raster_spans_count,
                                                'holes':sum(len(p.interiors) for p in polygons(geometry))})
-            if key is not None and sum(len(path.points) for path in paths) <= 100_000:
+            if key is not None and roof_front_axis is None and sum(len(path.points) for path in paths) <= 100_000:
                 neighbor_wkb = tuple(neighbor.wkb for neighbor in neighbors or ())
                 if len(key[2])+sum(map(len, neighbor_wkb)) <= 1_000_000:
                     templates[parity] = (key, layer, z, neighbor_wkb, list(_layer_copy(paths, layer, z)))
@@ -444,12 +633,26 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
         # nearby fill interrupted walls, making partial layers look shell-less.
         # Advance from the rim across a newly closing opening. A nearest-end
         # choice can jump over intervening rows, removing their side support.
-        front_axis = 1 if parity == 0 else 0
+        front_axis = (roof_front_axis if (not reused and roof_front_axis is not None)
+                      else (1 if parity == 0 else 0))
         advancing = roof.area > PATH_POSITION_EPSILON**2
         deferred_walls = {}
         closing_order = {}
         if advancing:
             front = (0., 1.) if front_axis == 1 else (1., 0.)
+            if getattr(settings, 'optimize_bridge_angle', False):
+                span_dir = bridge_span_direction(roof)
+                if span_dir is not None:
+                    # Pick the orthogonal raster axis closest to the shortest
+                    # bridge span (minimizing unsupported overhang length without
+                    # requiring tool tilt away from 0 deg).
+                    chosen_axis = 0 if abs(span_dir[0]) >= abs(span_dir[1]) else 1
+                    if chosen_axis != front_axis:
+                        front_axis = chosen_axis
+                        front = (0., 1.) if front_axis == 1 else (1., 0.)
+                        audit.emit("bridge_angle", "Aligned closing bridge front to shortest overhang span",
+                                   level="DEBUG", data={"layer": layer, "span_dir": list(span_dir),
+                                                        "front_axis": front_axis})
             reach = thickness*np.tan(np.deg2rad(settings.max_overhang))
             beyond_rim = cavity.buffer(-reach)
             for path in paths:
@@ -465,7 +668,9 @@ def conventional_paths(mesh, settings, audit, centered_sections=False, homogeneo
             if deferred_walls:
                 closing_order = _closing_row_order(paths, front_axis, prior_shell.buffer(reach), width, audit,
                                                    settings.max_bridge_span)
-        for path in _ordered_paths(paths, previous, deferred_walls, closing_order, advancing, front_axis):
+        allow_tsp = bool(getattr(settings, 'tsp_path_ordering', False) and not homogeneous and not advancing)
+        for path in _ordered_paths(paths, previous, deferred_walls, closing_order, advancing, front_axis,
+                                   allow_tsp=allow_tsp):
             if control is not None and control.next_layer > layer:
                 break
             path.thickness = thickness

@@ -58,6 +58,46 @@ def _make_euler_pair_applier(sequence, inverse=False):
     return apply_pair
 
 
+def _make_euler_matrix_fn(sequence):
+    """Build a direct trig 3x3 rotation matrix builder for any 3-axis scipy Euler sequence."""
+    intrinsic = sequence.isupper()
+    axes = tuple(ord(c) - ord('x') for c in sequence.lower())
+    deg2rad = math.pi / 180.0
+
+    def rot_mat(a, b, c):
+        out = None
+        for ax, ang in zip(axes, (a, b, c)):
+            r = ang * deg2rad
+            co, si = math.cos(r), math.sin(r)
+            if ax == 0:
+                m00, m01, m02, m10, m11, m12, m20, m21, m22 = 1., 0., 0., 0., co, -si, 0., si, co
+            elif ax == 1:
+                m00, m01, m02, m10, m11, m12, m20, m21, m22 = co, 0., si, 0., 1., 0., -si, 0., co
+            else:
+                m00, m01, m02, m10, m11, m12, m20, m21, m22 = co, -si, 0., si, co, 0., 0., 0., 1.
+            if out is None:
+                out = (m00, m01, m02, m10, m11, m12, m20, m21, m22)
+            elif intrinsic:
+                a00, a01, a02, a10, a11, a12, a20, a21, a22 = out
+                out = (
+                    a00*m00+a01*m10+a02*m20, a00*m01+a01*m11+a02*m21, a00*m02+a01*m12+a02*m22,
+                    a10*m00+a11*m10+a12*m20, a10*m01+a11*m11+a12*m21, a10*m02+a11*m12+a12*m22,
+                    a20*m00+a21*m10+a22*m20, a20*m01+a21*m11+a22*m21, a20*m02+a21*m12+a22*m22,
+                )
+            else:
+                b00, b01, b02, b10, b11, b12, b20, b21, b22 = out
+                out = (
+                    m00*b00+m01*b10+m02*b20, m00*b01+m01*b11+m02*b21, m00*b02+m01*b12+m02*b22,
+                    m10*b00+m11*b10+m12*b20, m10*b01+m11*b11+m12*b21, m10*b02+m11*b12+m12*b22,
+                    m20*b00+m21*b10+m22*b20, m20*b01+m21*b11+m22*b21, m20*b02+m21*b12+m22*b22,
+                )
+        arr = np.array(((out[0], out[1], out[2]), (out[3], out[4], out[5]), (out[6], out[7], out[8])), dtype=float)
+        arr.flags.writeable = False
+        return arr
+
+    return rot_mat
+
+
 @dataclass
 class Pose:
     q: np.ndarray
@@ -196,11 +236,13 @@ class Kinematics:
         from .wrist import detect_wrist
         self.wrist_sequence=detect_wrist(machine)
         self._head_euler_apply = None
+        self._head_euler_matrix = None
         self._bed_inv_euler_apply = None
         self._wrist_head_tilts = ()
         self._tcp_tuple = (float(self._tcp[0]), float(self._tcp[1]), float(self._tcp[2]))
         if self.wrist_sequence and len(self.wrist_sequence) == 3:
             self._head_euler_apply = _make_euler_pair_applier(self.wrist_sequence, inverse=False)
+            self._head_euler_matrix = _make_euler_matrix_fn(self.wrist_sequence)
             self._bed_inv_euler_apply = _make_euler_pair_applier('XYZ', inverse=True)
             self._wrist_head_tilts = tuple(6+i for i, axis in enumerate(self.wrist_sequence) if axis.upper() != "Z")
             self._wrist_upright_cols = (3, 4, *self._wrist_head_tilts)
@@ -393,7 +435,7 @@ class Kinematics:
         if getattr(self,'analytic_cartesian',False) or getattr(self,'wrist_sequence',None):
             # This topology was proven by _is_cartesian_bed(). Evaluate its
             # rigid transforms directly, including additional static children.
-            bed=self._cached_bed_frame(q[3:6].tobytes())
+            bed=self._cached_bed_frame(key[24:48])
             x,y,z=q[:3]
             cx=self._world.copy();cx[0,3]=x
             cy=cx.copy();cy[1,3]=y
@@ -401,7 +443,7 @@ class Kinematics:
             frames={'world':self._world,'bed':bed,'carriage_x':cx,
                     'carriage_y':cy,'carriage_z':cz,'nozzle':cz}
             if getattr(self,'wrist_sequence',None):
-                head=cz.copy();head[:3,:3]=self._cached_head_rotation(q[6:9].tobytes())
+                head=cz.copy();head[:3,:3]=self._cached_head_rotation(key[48:72])
                 frames['arm']=head;frames['nozzle']=head
             extras=self._stock_extra_frames
             # Stock Cartesian machines may also have a static component named arm.
@@ -416,7 +458,7 @@ class Kinematics:
             pose=Pose(q.copy(),frames,tip,up)
             for array in [pose.q,pose.tip,pose.up,*frames.values()]:array.flags.writeable=False
             self._forward_cache[key]=pose
-            if len(self._forward_cache)>128:self._forward_cache.popitem(last=False)
+            if len(self._forward_cache)>1024:self._forward_cache.popitem(last=False)
             return pose
         frames = {"world": self._world}
         for name,parent,origin,axes,zero_origin in self._frame_plan:
@@ -443,7 +485,7 @@ class Kinematics:
         # between IK, interpolation and sweeps instead of recomputing frames.
         for array in [pose.q, pose.tip, pose.up, *frames.values()]: array.flags.writeable = False
         self._forward_cache[key] = pose
-        if len(self._forward_cache) > 128: self._forward_cache.popitem(last=False)
+        if len(self._forward_cache) > 1024: self._forward_cache.popitem(last=False)
         return pose
 
     def _bed_frame(self, bits):
@@ -458,7 +500,11 @@ class Kinematics:
         return bed
 
     def _head_rotation(self,bits):
-        result=Rotation.from_euler(self.wrist_sequence,unpack('=3d',bits),degrees=True).as_matrix()
+        angles=unpack('=3d',bits)
+        fn=getattr(self,'_head_euler_matrix',None)
+        if fn is not None:
+            return fn(angles[0],angles[1],angles[2])
+        result=Rotation.from_euler(self.wrist_sequence,angles,degrees=True).as_matrix()
         result.flags.writeable=False
         return result
 

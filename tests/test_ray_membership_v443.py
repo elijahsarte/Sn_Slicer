@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 import trimesh
 
-from sn_slicer.proximity import closed_membership, ray_membership
+from sn_slicer.proximity import closed_membership, ray_membership, surface_contacts
 
 
 def test_ray_membership_matches_closed_membership_on_large_batch(monkeypatch):
@@ -17,9 +17,12 @@ def test_ray_membership_matches_closed_membership_on_large_batch(monkeypatch):
         inside /= np.linalg.norm(inside, axis=1)[:, None]
         inside *= 0.25
         outside = rng.uniform(lo - 1., hi + 1., size=(12, 3))
-        probes = np.vstack((inside, outside, mesh.vertices[0], inside[:4]))
+        # Surface points use exact contact, not ambiguous volume membership.
+        probes = np.vstack((inside, outside, inside[:4]))
         expected = closed_membership(mesh, probes, audit)[0]
         np.testing.assert_array_equal(ray_membership(mesh, probes, audit), expected)
+        assert surface_contacts(mesh, mesh.vertices[[0]], 0., audit.checkpoint,
+                                inclusive=True)[0]
 
         original = mesh.contains
         monkeypatch.setattr(mesh, 'contains',

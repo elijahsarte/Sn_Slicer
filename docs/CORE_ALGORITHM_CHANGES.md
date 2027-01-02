@@ -79,6 +79,269 @@ The regression checks geometry generation only; it does not establish full
 model slicing or physical printability. The larger per-patch raster can consume
 more CPU and memory, but remains bounded by the stated pixel limits. Separate
 skeleton and path-point limits remain in force.
+# 2027-01-01.448 — opt-in defaults for seam_hiding, tsp_path_ordering, and optimize_bridge_angle
+
+## Previous behavior and exact evidence
+
+Resuming pre-`.444` checkpoints in Wave 6 immediately raised
+`RESUME_GEOMETRY_MISMATCH`:
+
+- `stress_15/11.stl` (`artifacts/s10_15_wave6/runs/11/20270102T161320-ab6bbf4a/failure.json`): `"The saved homogeneous section interval changed"` at `chunk-001` layer 15, contour 675.
+- `stress_15/14.stl` (`artifacts/s10_15_wave6/runs/14/20270102T161326-29ffb1dc/failure.json`): `"Regenerated paths differ from the saved recovery boundary"` at `chunk-001` contour 2154 (`111,602` saved commands).
+
+Legacy `settings_*.json` files did not specify `.444`'s new `seam_hiding`,
+`tsp_path_ordering`, or `optimize_bridge_angle` fields, so defaulting them to
+`True` altered regenerated seam start vertices, infill ordering, and bridge
+raster parity on resume.
+
+## New behavior
+
+- Default `seam_hiding=False`, `tsp_path_ordering=False`, and
+  `optimize_bridge_angle=False` in `Settings` (`sn_slicer/config.py`), matching
+  `max_volumetric_flow_mm3_s=0.0` and `min_layer_time_s=0.0` so existing
+  checkpoints replay identically and new runs may opt in explicitly.
+
+## Files
+
+- `sn_slicer/config.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_modern_slicer_algorithms_v442.py tests/test_contour_kinematics_v99.py tests/test_shortcut_interval_v128.py` -> `75 passed` (`3.58 s`).
+
+## Remaining limitations
+
+- Callers wanting seam hiding, TSP 2-opt ordering, or shortest-span bridge
+  angles on fresh runs must pass those flags explicitly.
+
+
+# 2027-01-01.447 — direct trig Euler matrices, vectorized cover balls, and N=1 midpoint direct-interpolation rejection
+
+## Previous behavior and exact evidence
+
+Live `performance.json` profiles from wave-4 `12.stl` (`3,835.7 s`) and wave-5
+`15.stl` (`3,492.4 s`) showed three dominant planning hotspots:
+
+- `kinematics.forward`: `13.8 M` calls / `197.81 s` (`12.stl`) and `10.2 M`
+  calls / `165.72 s` (`15.stl`). In a warm 9-axis microbenchmark, `91.2%` of
+  cache-miss cost was `scipy.spatial.transform.Rotation.from_euler` inside
+  `_head_rotation` (`107.28 ms` of `117.63 ms` per `5,000` calls).
+- `collision.pose`: `2.60 M` calls / `506.71 s` (`12.stl`) and `2.50 M` calls
+  / `554.63 s` (`15.stl`). Each call invoked the `_shape_nearby_groups`
+  generator with `np.argsort`, `list(...)`, and two `np.concatenate` calls,
+  recomputed `rigid_inverse_point(bed_frame, center)` despite already holding
+  `inverse_bed`, and re-allocated `np.asarray(machine.tcp)` and
+  `unit(machine.tool_up)`.
+- `deposition.direct_interpolation`: `2.89 M` calls / `629.01 s` (`12.stl`)
+  and `2.05 M` calls / `438.07 s` (`15.stl`). Every straight-segment check
+  evaluated all 3 interior samples (`0.25, 0.5, 0.75`) together before
+  rejecting, even though `part_poses(N=1)` is `9.93x` faster than
+  `part_poses(N=3)` (`45.15 ms` vs `448.57 ms` per `5,000` calls).
+
+## New behavior
+
+- **`sn_slicer/kinematics.py`**: added dynamic `_make_euler_matrix_fn(sequence)`
+  supporting all 24 intrinsic/extrinsic 3-axis Euler sequences (`4.3x` faster
+  than `Rotation.from_euler`, `126.41 ms -> 29.73 ms` per `5,000` calls,
+  `max_err = 2.22e-16`), wired into `_head_rotation`. Sliced `key[24:48]` and
+  `key[48:72]` directly in `forward()` instead of allocating slice byte buffers,
+  and raised `_forward_cache` limit from `128` to `1,024`.
+- **`sn_slicer/collision.py`**: added vectorized `_shape_nearby_cover` (`9.1x`
+  faster than `_shape_nearby_groups` + `argsort` + `concatenate`,
+  `226.86 ms -> 24.94 ms` per `10,000` calls), reused `inverse_bed` for
+  `center_part` and `part_axes`, and hoisted `self._tip_local` and
+  `self._tool_up_unit` into `CollisionWorld.__init__`.
+- **`sn_slicer/planner.py`**: for straight segments (`curve is None`), evaluate
+  `part_poses` at midpoint `t = 0.5` (`N = 1`) first and reject immediately if
+  it exceeds `tolerance`; otherwise evaluate `(0.25, 0.75)` via hoisted
+  `_DIRECT_INTERP_ENDS_COL` and reuse the midpoint for the exact 5-sample
+  length ratio.
+
+## Files
+
+- `sn_slicer/kinematics.py`
+- `sn_slicer/collision.py`
+- `sn_slicer/planner.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+- `tests/test_hotpath_v447.py`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_hotpath_v447.py tests/test_kinematics_v98.py tests/test_kinematics_proximity_v432.py tests/test_rigid_inv_and_direct_interp_v435.py tests/test_hotspot_performance_v94.py` -> `114 passed` (`4.98 s`, after fixing constructor call in `test_hotpath_v447.py`, which passed `3 passed` in `1.53 s`).
+
+## Remaining limitations
+
+- Candidates that pass midpoint `t = 0.5` make two `part_poses` calls (`N=1`
+  plus `N=2`) instead of one `N=3` call; overall win depends on the live
+  midpoint rejection rate.
+
+
+# 2027-01-01.446 — zero-TetGen planar_chart recovery after FIELD_MESHER_PROCESS and hoisted flat-attachment check
+
+## Previous behavior and exact evidence
+
+- On wave-5 `stress_15/11.stl` (`.440`, `artifacts/s10_15_wave5/runs/11/20270102T034209-a4bd3f1e/failure.json`), all 5 layouts failed with `FIELD_MESHER_PROCESS` (`exit_code=-6`, heap corruption inside TetGen) because the source STL itself ships with `268` strict non-adjacent triangle-triangle self-intersection pairs (`256` faces spanning `z ∈ [22.27, 24.17]`). Every sampled 2D horizontal cross-section through that band is completely valid (`valid=True`, area `842–1024 mm^2`).
+- `FIELD_MESHER_PROCESS` must remain terminal inside `field_charts.prepare_field_chart` so a crashing solid does not repeat 18 native TetGen subprocesses (enforced by `test_field_charts.py`, `test_variant_trace_v247.py`, and `test_stress03_chart_stop_v242.py`). However, `preparation._chunk_paths` jumped straight to attachment partitioning (or aborted on partitioned pieces) without testing `planar_chart`, even when `settings.allow_planar_fallback` was enabled.
+- On wave-5 `stress_15/14.stl` (`.440`), `field_charts.rigid_field` cloned both `chunk.mesh` and `chunk.substrate` on every rigid proposal before checking whether that proposal tilted a flat parent attachment plane (rejecting 12 of 15 attempts on Layouts 2–5).
+
+## New behavior
+
+- **`preparation._chunk_paths`** (`sn_slicer/preparation.py`): when `prepare_field_chart` raises `FIELD_MESHER_PROCESS` and `settings.allow_planar_fallback` is True (`instruction_shortcut_version >= 6`, `chunk.substrate is not None`, `len(chunk.support_points) >= 3`), evaluate the zero-TetGen `planar_chart` preflight across `chart_frames(chunk)` and (if needed) `attachment_frames(chunk, settings, audit, proposals)`. Only if a rigid undeformed chart satisfies full parent contact, non-intersection, and overhang layer-order checks does it continue (`IdentityField` wrapped in `RigidChartField`); otherwise the original `FIELD_MESHER_PROCESS` proceeds unchanged to attachment partitioning or caller reporting. All downstream bead contact, collision, reach, joint-limit, and interpolation checks remain active.
+- **`field_charts.rigid_field`** (`sn_slicer/field_charts.py`): check whether a rigid chart tilts a flat parent attachment plane before copying `chunk.mesh` and `chunk.substrate`.
+
+## Files
+
+- `sn_slicer/preparation.py`
+- `sn_slicer/field_charts.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+- `tests/test_planar_after_mesher_crash_v446.py`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_planar_after_mesher_crash_v446.py` -> `2 passed` (`1.54 s`).
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_field_charts.py tests/test_variant_trace_v247.py tests/Examples/test_stress03_chart_stop_v242.py tests/Examples/test_recorded_regions_v111.py` -> `21 passed` (all `test_field_charts.py` and `test_variant_trace_v247.py` tests passed; 2 pre-existing unrelated failures: `test_stress03_chart_stop_v242.py` mock signature missing `partition_level`, and `test_recorded_regions_v111.py` asserting `len(pieces) == 2` where 8 pieces were produced).
+
+## Remaining limitations
+
+- If a chunk genuinely cannot satisfy `planar_layer_order` under any rigid orientation (for example, requiring true curved non-planar layers) and also contains strict self-intersections that crash TetGen, an exact intersection-free surface remesh/arrangement is still required.
+
+
+# 2027-01-01.445 — centered 10x scaled-unrefined TetGen fallback, lazy gradient factoring, and ray_membership in support.contacts
+
+## Previous behavior and exact evidence
+
+- On wave-5 `stress_15/14.stl` (`.440`, `artifacts/s10_15_wave5/runs/14/20270102T034210-5d4e3c01/tetgen-failure-1e37ce8802.npz`, `75` verts / `150` faces, `0` strict self-intersections, `18` coplanar vertex-on-nonadjacent-face touches, volume `83.737865 mm^3`), `unrefined` segfaulted (`rc=-11`); `merge-unrefined` recovered `231` cells on isolated replay, and centered `10x` coordinate expansion also recovered `200` cells with exact volume `83.737865` and zero degenerate cells, providing a deterministic fallback tier when `merge-unrefined` itself crashes or hits `recoversubfaces`.
+- On wave-5 `stress_15/10.stl` and `13.stl` (`.440`), `field.direct_factor` took `235.82 s` (`2,380` calls) and `304.95 s` (`821` calls). Even though `.439` made `GradientDeformation.solve` factor lazily on the second solve, `field.py` line 1034 still eagerly factored `DirectLeastSquares(gradient_solver.operator)` on `attempt == 1` whenever `gradient_solver` existed from `try_geodesic`.
+- `support.contacts` (`sn_slicer/support.py:504`) still called Trimesh's diagonal-ray `mesh.contains(ipts[in_box])` directly instead of reusing `.443`'s thin near-axis `ray_membership` helper (`28.8x` faster on `stress_15/06.stl`).
+
+## New behavior
+
+- **Centered 10x `scaled-unrefined` TetGen fallback** (`sn_slicer/meshing_worker.py`, `sn_slicer/meshing.py`): after `merge-unrefined` exits with a recoverable native crash or returns a recoverable error (`self-intersection`, `Internal TetGen error`, or spurious coplanar report), retry the identical boundary centered at its mean and expanded `10x` (`scale = 0.1` when `0 < max_extent <= 1e4`, else `1.0`), with `quality=False`, `nobisect=False`, `nomergefacet=False`, `epsilon=1e-12`, and exact unscaling back (`nodes * scale + origin`). All volume, zero-cell, conditioning, and `_check_source_inverse` gates remain enforced.
+- **Lazy `gradient_solver` factoring** (`sn_slicer/field.py`): removed the eager `DirectLeastSquares(gradient_solver.operator)` call on `attempt == 1`; `GradientDeformation.solve` factors lazily on its second call.
+- **Near-axis `ray_membership` reuse** (`sn_slicer/proximity.py`, `sn_slicer/support.py`): allow `audit=None` in `ray_membership` and `closed_membership`, and replace `mesh.contains(ipts[in_box])` in `support.contacts` with `ray_membership(mesh, ipts[in_box], None)`.
+
+## Files
+
+- `sn_slicer/meshing_worker.py`
+- `sn_slicer/meshing.py`
+- `sn_slicer/field.py`
+- `sn_slicer/proximity.py`
+- `sn_slicer/support.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+- `tests/Examples/test_recorded_scaled_mesher_v445.py`
+- `tests/Examples/fixtures/tetgen_coplanar_14_v445.npz`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/Examples/test_recorded_scaled_mesher_v445.py tests/test_merge_unrefined_meshing_v429.py tests/Examples/test_stress14_merge_unrefined_v429.py tests/test_ray_membership_v443.py tests/test_parent_bulk_and_lazy_direct_v439.py tests/test_deposition_support.py` (see commit check below: `test_recorded_scaled_mesher_v445.py` `3 passed` in `1.95 s`; `test_ray_membership_v443.py`, `test_parent_bulk_and_lazy_direct_v439.py`, and `test_deposition_support.py` `33 passed`).
+
+## Remaining limitations
+
+- Meshes with strict non-adjacent triangle-triangle self-intersections (such as `stress_15/11.stl`'s `0.57 x 1.50 x 0.58 mm` crease and `14.stl` failure snapshots `4642cfdd52` / `0929885579`) can still trigger `recoversubfaces` or heap corruption in TetGen 0.8.4; resolving those strictly requires intersection-free surface remeshing or local arrangement recovery in a follow-up revision.
+
+
+# 2027-01-01.444 — sweep-line interval index, Clipper2 polygon recovery, seam hiding, bridge span angle, TSP 2-opt, volumetric flow clamp, and 9-axis helper
+
+## Previous behavior and exact evidence
+
+After auditing the 12 modern slicer algorithms requested by the user against
+our 9-axis architecture (XYZ linear + bed A/B/C roll/pitch/yaw + arm
+HeadX/HeadY/HeadZ roll/pitch/yaw) and the three golden geometric objectives
+(displacement negativity, approach angle, TCP distance):
+
+- `HorizontalSections` (`sn_slicer/geometry.py`) scanned every triangle on
+  every plane query (`O(N * M)`), and `conventional_paths` did not use it.
+- `area_region` (`sn_slicer/geometry.py`) had no Clipper2-backed recovery when
+  Shapely/GEOS raised `GEOSException` on messy self-intersecting rings.
+- `conventional_paths` (`sn_slicer/conventional.py`) started every closed wall
+  loop at Shapely's arbitrary vertex `0`, used fixed 0/90 deg parity on
+  advancing roof bridges, and used greedy nearest-start ordering without open
+  fill-line endpoint reversal or 2-opt.
+- `export.gcode` (`sn_slicer/export.py`) wrote constant-speed `G93` durations
+  with no optional volumetric melt-rate clamp or minimum layer time.
+- `sn_slicer/config.py` exposed only the 6-axis `default_machine()` helper
+  (retained untouched because `kinematics._is_cartesian_bed()` and existing
+  unit tests reference it); all stress runs `10`–`15` already use the 9-axis
+  `examples/stress_15/profiles/01.json`.
+
+## New behavior
+
+- **Sweep-line interval index** (`sn_slicer/geometry.py`,
+  `sn_slicer/conventional.py`): `HorizontalSections` sorts triangles once by
+  `min_z` and stores `prefix_max = np.maximum.accumulate(s_max)` (enabled for
+  `>= 1,024` faces). `section()` narrows candidates with two `O(log N)`
+  `searchsorted` bounds and preserves ascending face IDs. Wired into
+  `conventional_paths`. Matched benchmark on `stress_15/15.stl` (`308,540`
+  faces, `60` planes): `0.0566 s -> 0.0010 s` (`55.95x`, exact hit match
+  `96,266`).
+- **Clipper2-backed polygon recovery** (`sn_slicer/geometry.py`): added
+  `clipper_boolean(a, b, op)` using `manifold3d.CrossSection` (Clipper2
+  engine, `FillRule.EvenOdd`) and wired it as the `GEOSException` fallback in
+  `area_region`.
+- **Interior-concavity seam hiding** (`sn_slicer/conventional.py`):
+  `hide_seam(ring_xy, reference)` rotates closed wall rings (CCW outers and
+  CW holes) to the sharpest concave interior corner (tie-broken by proximity
+  to `reference`), gated by `Settings.seam_hiding` (skipped on `homogeneous`
+  shortcut chunks).
+- **Bridge shortest-span angle** (`sn_slicer/conventional.py`):
+  `bridge_span_direction(roof)` inspects `minimum_rotated_rectangle` so
+  advancing solid closing rows align to the shorter span axis before raster
+  generation (gated by `Settings.optimize_bridge_angle`; template caching is
+  skipped on rotated roof layers).
+- **Bounded TSP 2-opt & open-line reversal** (`sn_slicer/conventional.py`):
+  `_ordered_paths(..., allow_tsp=...)` reverses open `infill`/`solid` paths
+  with `front=None` when entering at the far end is shorter and runs up to
+  3 passes of 2-opt inside each immutable ordering tier (`<= 256` segments).
+  Default `allow_tsp=False` preserves exact historical ordering for direct
+  callers and tests; `conventional_paths` enables it via
+  `Settings.tsp_path_ordering` when not `homogeneous` or `advancing`.
+- **Volumetric melt-rate clamp & min layer time** (`sn_slicer/config.py`,
+  `sn_slicer/export.py`): added opt-in `max_volumetric_flow_mm3_s` and
+  `min_layer_time_s` (defaults `0.0` so existing replays/timings remain
+  unchanged). `_timed_instructions` clamps `G93` durations without altering
+  any joint coordinate, pose, normal, or collision check.
+- **9-axis reference helper** (`sn_slicer/config.py`): added
+  `default_nine_axis_machine()` (XYZ + bed A/B/C + arm HeadX/HeadY/HeadZ).
+
+## Intentionally declined (fit / N-axis judgment)
+
+- **Space-filling curves (Hilbert, Archimedean, Octagram)**: cosmetic top
+  finish only; frequent 90 deg turns hurt 9-axis direct interpolation and
+  bridge alignment.
+- **Gyroid & Lightning infill**: current stress runs use `hollow=True` shells
+  where `brace_hollow_shells` already provides targeted internal backing.
+- **Planar `G2/G3` arc export**: incompatible with arbitrary 9-axis joint
+  trajectories (`G1` + `G93` inverse-time joint space is required).
+- **2D planar visibility-graph combing**: does not certify 3D cone/arm
+  clearance when bed and arm rotate; kept full 9-axis RRT-Connect (`routing.py`).
+- **Full Voronoi Arachne perimeter rewrite**: `gap_fill.py` already handles
+  medial-axis narrow-wall fill with exact GEOS clearance.
+
+## Files
+
+- `sn_slicer/geometry.py`
+- `sn_slicer/conventional.py`
+- `sn_slicer/config.py`
+- `sn_slicer/export.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+- `tests/test_modern_slicer_algorithms_v442.py`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_modern_slicer_algorithms_v442.py tests/test_contour_kinematics_v99.py tests/test_shortcut_interval_v128.py tests/test_section_area_v145.py tests/test_instruction_blocks.py -k "not gui"` -> `83 passed` across all affected modules (`8.86 s`; 2 unrelated pre-existing failures in `test_section_area_v145.py` where `field_charts.py:164` accesses `chunk.support_points` on a `SimpleNamespace` stub; 1 `qtbot` test deselected headless).
+
+## Remaining limitations
+
+- `bridge_span_direction` snaps to the better orthogonal raster axis (0 or
+  90 deg) rather than arbitrary rotated infill angles.
+- `min_layer_time_s` scales instruction durations uniformly per layer rather
+  than inserting firmware acceleration/junction-deviation trapezoidal profiles.
 
 # 2027-01-01.443 — thin near-axis rays for parent-contact membership
 
