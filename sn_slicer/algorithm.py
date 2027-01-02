@@ -1,8 +1,9 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2027-01-01.438"
+ALGORITHM_REVISION = "2027-01-01.439"
 ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES.md"
 ALGORITHM_CHANGES = (
+    "restore-rtree-bulk-intersection-v-in-parent-inverse-rows-for-batches-of-any-size-lazily-factor-direct-least-squares-on-second-gradient-deformation-solve-and-stop-non-flat-phase-scale-ramp-on-folded-cells",
     "filter-attachment-mask-by-vertex-contacts-and-positive-area-before-querying-triangle-centers-and-extend-non-flat-near-miss-phase-scales-to-145-with-overstretch-stop",
     "factor-the-sparse-rotation-smoothing-system-once-for-all-three-coordinates-in-auto-contact-mode-matching-preserve-mode",
     "add-exact-hadamard-determinant-infeasibility-precheck-and-lower-large-repair-deferral-threshold-to-45000-in-untangle-local-and-extend-near-miss-phase-scale-retry-to-non-flat-attachments-above-max-fixed-z",

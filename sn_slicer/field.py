@@ -1192,7 +1192,8 @@ class RotationField:
                         if accepted:
                             warped, fraction, selected_method = scaled, nm_fraction, f"{nm_method}_phase_scale"
                             break
-                        if attempts[-1].get('overstretched_cells', 0) > 0:
+                        if (attempts[-1].get('overstretched_cells', 0) > 0
+                                or attempts[-1].get('folded_or_collapsed_cells', 0) > 0):
                             break
         if (not accepted and settings.instruction_shortcut_version >= 6
                 and not curved_support and float(np.ptp(fixed_positions[:, 2])) <= settings.chord_tolerance):

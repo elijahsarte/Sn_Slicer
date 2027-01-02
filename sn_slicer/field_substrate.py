@@ -193,7 +193,7 @@ def _parent_inverse_rows(tree, inverse, base, points):
     """Batch exact point-box and barycentric checks in existing sample order."""
     lower, upper = points-1e-7, points+1e-7
     bulk = getattr(tree, 'intersection_v', None)
-    if bulk is not None and len(points) == 16:
+    if bulk is not None and len(points) > 0:
         batch_ids, counts = bulk(lower, upper)
     else:
         batch_ids, counts = None, ()
@@ -202,7 +202,7 @@ def _parent_inverse_rows(tree, inverse, base, points):
         tail = np.einsum('nij,nj->ni', inverse[ids], point-base[ids])
         return np.column_stack((1-tail.sum(axis=1), tail))
 
-    if batch_ids is not None and len(batch_ids) <= 8192:
+    if batch_ids is not None and len(batch_ids) <= 32768:
         weights_batch = barycentric(batch_ids, np.repeat(points, counts.astype(np.intp), axis=0))
         slices = np.r_[0, np.cumsum(counts, dtype=np.intp)]
         rows = ((batch_ids[a:b], weights_batch[a:b]) for a, b in zip(slices[:-1], slices[1:]))

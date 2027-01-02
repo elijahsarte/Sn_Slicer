@@ -1,3 +1,52 @@
+# 2027-01-01.439 — restore rtree bulk queries in parent_inverse_rows, lazy DirectLeastSquares in GradientDeformation, and folded-cell stop in phase scaling
+
+## Previous behavior and exact evidence
+
+Live wave-4 `performance.json` profiles (`.436`, ~160 s) exposed three defects:
+
+- `_parent_inverse_rows` (`sn_slicer/field_substrate.py`) gated `rtree`'s
+  C-level `intersection_v` bulk query on `len(points) == 16`. When `.432`
+  raised the batch size to `64`, `intersection_v` was silently disabled,
+  contributing to `support.parent_section` reaching `72.55 s` (45.2%) on
+  wave-4 `13.stl`.
+- `GradientDeformation.solve` (`sn_slicer/deformation.py`) ran iterative
+  `lsqr(..., iter_lim=3000)` three times per solve across up to 15 solves per
+  chart in `_contact_mode == 'auto'`, accounting for `61.38 s` (37.1%, `270`
+  calls) on wave-4 `14.stl` and `28.69 s` (17.0%, `149` calls) on `10.stl`.
+- On wave-4 `13.stl`, one non-flat `near_miss_retry` ramp folded at `scale=1.05`
+  (`min_r = -0.405`) and still evaluated `1.15` (`-3.124`) and `1.25`
+  (`-5.844`).
+
+## New behavior
+
+- `_parent_inverse_rows` uses `intersection_v` for any non-empty batch
+  (`len(points) > 0`) with a scaled bulk cap (`<= 32768`).
+- `GradientDeformation.solve` lazily attempts `DirectLeastSquares(self.operator)`
+  on the second call when not already provided, retaining exact residual
+  verification and `lsqr` fallback.
+- Non-flat `near_miss_retry` in `sn_slicer/field.py` stops upward scaling
+  immediately when `folded_or_collapsed_cells > 0` as well as
+  `overstretched_cells > 0`.
+
+## Files
+
+- `sn_slicer/field_substrate.py`
+- `sn_slicer/deformation.py`
+- `sn_slicer/field.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_parent_bulk_and_lazy_direct_v439.py tests/test_hadamard_and_phase_scale_v436.py tests/test_field_preparation_v114.py tests/test_field_stretch_and_partition_v311.py` -> `12 passed` (`18.26 s`).
+
+## Remaining limitations
+
+- `DirectLeastSquares` only covers operator column counts in `[1024, 20000]`
+  with sparse normal matrix `nnz <= 24 * count`; larger/denser problems keep
+  iterative `lsqr`.
+
+
 # 2027-01-01.438 — vertex-first _attachment_mask filtering and extended non-flat phase scales
 
 ## Previous behavior and exact evidence

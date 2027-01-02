@@ -126,12 +126,22 @@ class GradientDeformation:
         self.operator = free_operator.multiply(1/self.scale).tocsr()
         self.fixed_rhs = operator[:, fixed] @ (positions-original[fixed])
         self.direct = None
+        self._direct_attempted = False
+        self._solve_calls = 0
         if direct:
             from .field_operators import DirectLeastSquares
             self.direct = DirectLeastSquares(self.operator)
+            self._direct_attempted = True
 
     @timed('field.gradient_fit')
     def solve(self, rotations, audit):
+        self._solve_calls += 1
+        if self.direct is None and not self._direct_attempted and self._solve_calls >= 2:
+            from .field_operators import DirectLeastSquares
+            self._direct_attempted = True
+            candidate_direct = DirectLeastSquares(self.operator)
+            if candidate_direct.factor is not None:
+                self.direct = candidate_direct
         target = np.transpose(rotations-np.eye(3), (0, 2, 1))*self.weights[:, None, None]
         rhs = target.reshape(-1, 3)-self.fixed_rhs
         warped = self.original.copy()
