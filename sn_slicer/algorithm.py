@@ -1,8 +1,9 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2027-01-01.429"
+ALGORITHM_REVISION = "2027-01-01.430"
 ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES.md"
 ALGORITHM_CHANGES = (
+    "skip-provably-impossible-upward-z-scaled-geodesic-candidates-when-fixed-vertices-are-flat-and-either-negative-cells-exceed-the-repair-cap-or-unfolded-stretch-exceeds-maximum-volume-stretch",
     "add-centered-unrefined-facet-merge-tetgen-fallback-mode-after-unrefined-crash-self-intersection-internal-error-or-spurious-coplanar-report-on-non-coplanar-solids-with-all-volume-and-source-inverse-gates-preserved",
     "use-amortized-incremental-planar-strtree-with-cached-prefix-max-radii-z-range-skip-and-substrate-aabb-prefilter-in-material-support-replace-repair-jacobian-cross-stack-det-with-direct-scalar-slice-algebra-and-expand-bed-frame-lru-cache-to-8192",
     "guard-self-intersection-boundary-simplification-with-topology-and-two-sided-surface-displacement-bounds-allow-rigid-chart-search-to-continue-past-unresolved-substrate-vertices-and-cache-per-edge-affine-arc-exclusion-before-alignment-math",

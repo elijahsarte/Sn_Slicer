@@ -973,13 +973,28 @@ class RotationField:
                 gradient_solver = GradientDeformation(self.original, self.cells, old_edges, old_det, fixed,
                                                       fixed_positions, direct=direct_chart)
             coordinate = attachment_coordinate(self.original, self.cells, fixed, fixed_positions, audit)
+            flat_fixed = len(fixed_positions) > 0 and float(np.ptp(fixed_positions[:, 2])) <= 1e-12
             for distance_smoothing in (0.,.01,.1,1.):
                 warped, statistics = geodesic_build_candidate(self.original,self.cells,old_edges,old_det,
                                                               fixed,fixed_positions,audit,settings.field_angle,distance_smoothing,
                                                           gradient_solver=gradient_solver, coordinate=coordinate)
                 if warped is None:continue
                 geodesic_base = warped.copy()
+                base_ratios = None
+                if flat_fixed:
+                    base_edges = np.transpose(geodesic_base[self.cells[:, 1:]]-geodesic_base[self.cells[:, 0, None]], (0, 2, 1))
+                    base_ratios = np.linalg.det(base_edges)/old_det
                 for coordinate_scale in (1.,1.25,1.5,2.):
+                    if flat_fixed and coordinate_scale > 1. and np.isfinite(base_ratios).all():
+                        # Scaling only Z by s>1 about a flat fixed plane multiplies
+                        # every cell determinant ratio by exactly s. Strictly
+                        # negative cells remain negative (and exceed the repair
+                        # cap), and non-folded cells exceeding MAXIMUM_VOLUME_STRETCH
+                        # can only stretch further.
+                        if int(np.count_nonzero(base_ratios <= 0.)) > 128:
+                            break
+                        if float(base_ratios.min()) > .05 and coordinate_scale*float(base_ratios.max()) > MAXIMUM_VOLUME_STRETCH:
+                            break
                     inspect_geodesic(geodesic_base, statistics, coordinate_scale)
                     if accepted:
                         return

@@ -1,3 +1,47 @@
+# 2027-01-01.430 — exact affine-z determinant pruning for upward geodesic scales
+
+## Previous behavior and exact evidence
+
+In `sn_slicer/field.py` (`try_geodesic`), each `geodesic_build_candidate`
+was evaluated at all four vertical scales `(1.0, 1.25, 1.5, 2.0)` with
+`untangle_local(max_bad_cells=128, max_vertices=256, max_affected=12000)`.
+Wave-1 logs on `stress_15/14.stl` (`t=324.95..328.56 s`) showed repeated
+evaluations of strictly scaled copies of already-overstretched or deeply
+inverted fields (e.g., `max_r = 4304.69 -> 5477.51 -> 6690.46 -> 9233.81`
+and `min_r = -647.40 -> -809.24 -> -971.09 -> -1294.79`, spending `3.13 s`
+in one call).
+
+## New behavior
+
+When all fixed vertices lie on one horizontal plane
+(`np.ptp(fixed_positions[:, 2]) <= 1e-12`), the affine map
+$T_s(x, y, z) = (x, y, z_0 + s(z - z_0))$ fixes every contact vertex and
+multiplies every tetrahedron determinant ratio by the exact positive scalar
+$s$. For `coordinate_scale > 1.0`, `try_geodesic` now breaks out of the
+scale loop when:
+
+- `count(base_ratios <= 0.0) > 128` (strictly negative cells stay negative
+  for all $s > 1$ and exceed `max_bad_cells=128`), or
+- `min(base_ratios) > 0.05` and `coordinate_scale * max(base_ratios) > MAXIMUM_VOLUME_STRETCH`
+  (no repair applies and upward scaling monotonically worsens stretch).
+
+## Files
+
+- `sn_slicer/field.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+- `tests/test_geodesic_scale_bound_v430.py`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_geodesic_scale_bound_v430.py tests/test_field_stretch_and_partition_v311.py tests/test_field_preparation_v114.py` -> `8 passed` (`19.94 s`).
+
+## Remaining limitations
+
+- Non-flat attachments (`ptp(z) > 1e-12`) retain the full `(1.0, 1.25, 1.5, 2.0)` sweep.
+- Cases with `1..128` negative cells still run the full upward sweep.
+
+
 # 2027-01-01.429 — centered unrefined facet-merge TetGen fallback mode
 
 ## Previous behavior and exact evidence
