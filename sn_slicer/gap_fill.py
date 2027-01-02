@@ -14,6 +14,11 @@ from .geometry import polygons
 from .math3d import PATH_POSITION_EPSILON
 
 
+MAX_GAP_PATCH_AXIS_PIXELS = 1_000_000
+MAX_GAP_PATCH_PIXELS = 2_000_000
+MAX_GAP_SECTION_PIXELS = 10_000_000
+
+
 def _chains(skeleton):
     sites=set(map(tuple,np.argwhere(skeleton)))
     graph={p:set() for p in sites}
@@ -80,11 +85,13 @@ def gap_paths(target,existing,settings,audit):
         xmin,ymin,xmax,ymax=patch.bounds
         with np.errstate(over='ignore',divide='ignore',invalid='ignore'):
             dimensions=np.ceil(np.array([ymax-ymin,xmax-xmin])/pitch)+4
-        if not np.isfinite(dimensions).all() or np.any(dimensions>1_000_000) or np.prod(dimensions)>1_000_000:
+        if (not np.isfinite(dimensions).all()
+                or np.any(dimensions>MAX_GAP_PATCH_AXIS_PIXELS)
+                or np.prod(dimensions)>MAX_GAP_PATCH_PIXELS):
             if narrow:continue  # Optional narrow slivers must not fail the layer.
             raise PlanningError('GAP_PIXEL_LIMIT','An adaptive gap exceeds the bounded raster budget',dimensions=dimensions,pitch_mm=pitch)
         shape=dimensions.astype(int);pixels=int(np.prod(shape))
-        if pixel_count+pixels>10_000_000:
+        if pixel_count+pixels>MAX_GAP_SECTION_PIXELS:
             if narrow:continue  # Keep the mandatory gap raster budget authoritative.
             raise PlanningError('GAP_PIXEL_LIMIT','Adaptive gaps exceed the total section raster budget',pixels=pixel_count)
         pixel_count+=pixels

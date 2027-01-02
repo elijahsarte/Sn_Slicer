@@ -1,3 +1,54 @@
+# 2027-01-02.444 — bounded adaptive-gap patch rasters
+
+## Previous behavior and exact evidence
+
+The per-patch adaptive-gap raster guard rejected any non-narrow residual patch
+larger than 1,000,000 pixels, while the independent section budget allowed
+10,000,000 pixels. Model 20's recorded run
+`20270102T075307-4acc742b` (revision `2027-01-01.442`) stopped during
+`chunk-001`, layer-14 geometry preparation with `GAP_PIXEL_LIMIT`. The exact
+residual raster dimensions were `1159 x 1159` at `0.0175 mm` pitch
+(`1,343,881` pixels). A current `.443` geometry-only replay of
+`conventional_paths` on the centered source model reproduced the same error.
+This is a bounded geometry-preparation failure, not evidence that the machine
+cannot print the model.
+
+## New behavior
+
+`sn_slicer/gap_fill.py` now permits up to 2,000,000 pixels per residual patch.
+The per-axis bound remains 1,000,000 pixels and the independent total section
+bound remains 10,000,000 pixels. Raster pitch remains
+`min(line_width / 16, chord_tolerance / 2)` and raster dimensions remain
+`ceil(span / pitch) + 4`; no coarsening or geometry approximation is added.
+Medial-axis proposals retain the same exact residual-boundary and intended
+target coverage checks, minimum width, skeleton limit, and output point limit.
+Downstream motion, collision, support, kinematics, and volume checks are
+unchanged.
+
+## Files
+
+- `sn_slicer/gap_fill.py`: independent per-patch, per-axis, and per-section bounds.
+- `sn_slicer/algorithm.py`: revision `2027-01-02.444` and change identifier.
+- `tests/Examples/test_stress20_gap_raster_v444.py` and its fixture: exact
+  target polygon and existing-path input captured at the recorded failure.
+- `docs/CORE_ALGORITHM_CHANGES.md`: this entry.
+
+## Validation
+
+`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python -m pytest -q
+tests/Examples/test_stress20_gap_raster_v444.py tests/test_adaptive_gap_fill.py`
+passed all 14 tests in 8.40 seconds. This exercised the exact recorded raster
+and verified every generated minimum-width bead footprint remains covered by
+the target geometry. The complete historical example suite and full test suite
+are still running; a full Model 20 retry remains pending.
+
+## Remaining limitations
+
+The regression checks geometry generation only; it does not establish full
+model slicing or physical printability. The larger per-patch raster can consume
+more CPU and memory, but remains bounded by the stated pixel limits. Separate
+skeleton and path-point limits remain in force.
+
 # 2027-01-01.443 — thin near-axis rays for parent-contact membership
 
 ## Previous behavior and exact evidence

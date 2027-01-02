@@ -1,6 +1,6 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2027-01-01.443"
+ALGORITHM_REVISION = "2027-01-02.444"
 ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES.md"
 ALGORITHM_CHANGES = (
     "accelerate-parent-contact-membership-with-thin-near-axis-rays-ordered-by-longest-mesh-extent-mark-near-edge-or-nonfinite-hits-unresolved-retry-remaining-axes-then-defer-to-exact-closed-membership-with-signed-winding-fallback",
@@ -807,4 +807,5 @@ ALGORITHM_CHANGES = (
     "support-order-check-for-every-accepted-field",
     "exact-attachment-tolerance-and-impossible-chart-diagnostic",
     "geometry-failure-distinguished-from-machine-infeasibility",
+    "allow-bounded-adaptive-gap-patches-up-to-2m-pixels-while-preserving-the-1m-axis-and-10m-section-budgets-and-exact-footprint-checks",
 )

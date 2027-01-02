@@ -1,0 +1,85 @@
+{
+  "source_model": "examples/stress_25/20.stl",
+  "model_sha256": "a5d3220fc13930cff2161040220abed8a36ab031f5bbc24ba97cb90f0d1261e5",
+  "machine_path": "examples/stress_15/profiles/07.json",
+  "machine_sha256": "76cf2c214d2d6fe26ab87f49cf4c02841096b62631b7c4ec054675de1c4115b9",
+  "settings_path": "artifacts/stress_25/20/88106f59ca99aa453d2cd74c5c554b8c689dda0e/settings.json",
+  "settings_sha256": "958a66ceb02c15b6230837a47de9290409ba4885e499ada17374e706ce92bb95",
+  "recorded_run": "20270102T075307-4acc742b",
+  "recorded_revision": "2027-01-01.442",
+  "recorded_source_sha": "88106f59ca99aa453d2cd74c5c554b8c689dda0e",
+  "current_reproduction_run": "20270102T080129-eaa5d626",
+  "current_reproduction_revision": "2027-01-01.443",
+  "current_source_revision": "52a7d2fc7d2bd7cba14ff90cb9d9f2609e20f19a",
+  "reproduced_error": {
+    "code": "GAP_PIXEL_LIMIT",
+    "message": "An adaptive gap exceeds the bounded raster budget",
+    "details": {
+      "dimensions": [
+        1159.0,
+        1159.0
+      ],
+      "pitch_mm": 0.0175
+    },
+    "context": {
+      "evaluation": "chunk",
+      "chunk": "chunk-001",
+      "chunk_frame": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "shortcut_chunk": false,
+      "certified_shortcut_available": true
+    }
+  },
+  "captured_call": {
+    "geometry_type": "Polygon",
+    "area_mm2": 136.8043590276792,
+    "bounds_mm": [
+      -11.0,
+      -11.75,
+      11.0,
+      10.25
+    ],
+    "gap_settings": {
+      "line_width_mm": 0.45,
+      "chord_tolerance_mm": 0.035,
+      "gap_min_width_ratio": 0.5,
+      "adaptive_gap_fill": true
+    },
+    "existing_path_count": 4,
+    "existing_point_count": 887,
+    "raster_pitch_mm": 0.0175,
+    "expected_dimensions_from_failure": [
+      1159.0,
+      1159.0
+    ],
+    "fixture_hashes": {
+      "target.wkb": "a2aa3bcc85a303c8df6d23cfd047998846a3b1c83aae640cb8251cc07f750b3e",
+      "existing_paths.npz": "f7425fca731408ddf01e152a64f23c400c1aca62db102a0523889dcdf4322153"
+    }
+  },
+  "geometry_reproduction": "Centered load_document model mesh passed to conventional_paths(centered_sections=True); patched gap_paths captured its exact target and existing path list before re-raising GAP_PIXEL_LIMIT. Geometry-only replay, not full slicing."
+}
