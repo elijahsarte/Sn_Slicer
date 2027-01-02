@@ -59,8 +59,13 @@ interrupted. Three findings were unrelated to this raster change:
   the raster cap. Its exact position/normal witnesses remain valid; the
   expected branch behavior is unresolved.
 - The recorded horn scaled-tolerance selector measured a worst per-edge error
-  of `0.02308006564910592%`, above its `0.001%` assertion. This is also outside
-  the gap-raster code path.
+  of `0.02308006564910592%`, above its `0.001%` assertion, on edge 453. The
+  same metric reproduced on pinned `.442`; its independent FK-based commanded
+  flow reconstruction was within `2.16e-16 mm`, total nominal error was
+  `0.0019163%`, and executed/nominal movement ratio was `1.0002308`, within
+  the configured 5% bound. The failing assertion compares flow against nominal
+  rather than executed length, so this is not evidence of a gap-raster defect.
+  No production change was made to this unrelated path.
 
 The full example suite and full pytest suite therefore remain incomplete; the
 interrupted native attachment gate is unverified. A full Model 20 retry also
