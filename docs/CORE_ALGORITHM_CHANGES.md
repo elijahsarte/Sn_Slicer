@@ -1,3 +1,76 @@
+# 2027-01-01.428 — incremental planar support STRtree, direct repair Jacobian algebra, and bed-frame cache expansion
+
+## Previous behavior and exact evidence
+
+Live `performance.json` profiles from the concurrent wave-1 baseline runs
+(`2027-01-01.426`, `wall_s ≈ 1080–1105 s` each) showed:
+
+- `field.local_untangle`: `477.99 s` (`44.1%`) on `13.stl` (`2,144` calls),
+  `245.04 s` (`22.2%`) on `10.stl` (`4,290` calls), and `176.81 s` (`16.3%`)
+  on `14.stl` (`456` calls). `_repair_constraints` recomputed `np.linalg.det`
+  and three `np.cross` + `np.stack` + `transpose` + `concatenate` allocations
+  on every SLSQP function/Jacobian call.
+- `support.contacts`: `188.74 s` (`17.2%`) on `12.stl` (`66,987` calls) and
+  `172.22 s` (`16.0%`) on `15.stl` (`4,762` calls). `MaterialSupport.add`
+  invalidated `layer['tree'] = None` on every horizontal segment append, so
+  `support.contacts` rebuilt the full `STRtree`, object array, and
+  `np.asarray(layer['radii'][:limit]).max()` repeatedly. Substrate checks also
+  ran `closest_point` and `contains` without an AABB prefilter.
+- `Kinematics._cached_bed_frame` on `12.stl` had `229,868` hits vs `270,631`
+  misses (`45.9%` hit rate at `maxsize=2048`), while `_cached_head_rotation`
+  had `99.6%` hit rate.
+
+## New behavior
+
+- `sn_slicer/support.py`:
+  - Stores `built_count`, `radii_array`, and `radii_prefix_max` alongside the
+    `STRtree` in `_build_planar_tree` and stops clearing `layer['tree']` on
+    every `add()`.
+  - Adds `_planar_layer_view(layer, limit)`, which queries the immutable
+    `STRtree` prefix in O(log N) and checks only the append-only tail
+    directly, rebuilding only when `total - built > max(128, min(512, built // 4))`.
+    `_planar_tree` still guarantees a complete tree for callers outside
+    `support.contacts`. Frozen views and private edge trials preserve exact
+    prefix limits and segment identities.
+  - Short-circuits `visible_planar_layers()` by the query batch's `z_min`/`z_max`.
+  - Prefilters `self.substrates` by exact mesh AABB (+ `allowance + tolerance`
+    for `closest_point`, tight box for `contains`).
+- `sn_slicer/deformation.py`:
+  - Replaces `np.linalg.det` and `np.cross`/`np.stack`/`transpose`/`concatenate`
+    in `_repair_constraints` with direct scalar-slice cofactor and determinant
+    products (exact double-precision arithmetic).
+- `sn_slicer/kinematics.py`:
+  - Expands `Kinematics._cached_bed_frame` LRU cache from `2048` to `8192`.
+
+## Files
+
+- `sn_slicer/support.py`
+- `sn_slicer/deformation.py`
+- `sn_slicer/kinematics.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+- `tests/test_hot_paths_v428.py`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_hot_paths_v428.py tests/test_field_simplify_and_arc_cache_v427.py tests/test_kinematics_v98.py tests/test_deposition_recovery_v130.py tests/test_field_stretch_and_partition_v311.py` -> `80 passed` (`21.77 s`).
+- Matched microbenchmarks (isolated hot paths):
+  - Planar `STRtree` incremental vs full-rebuild query (append N segments, query every 10th):
+    `n=500`: `0.0136 s -> 0.0055 s` (`2.45x`);
+    `n=2000`: `0.1281 s -> 0.0232 s` (`5.51x`);
+    `n=5000`: `0.8647 s -> 0.1299 s` (`6.66x`).
+  - `_repair_constraints` (`1,500` cells, `60` movable vertices, `40` value+Jacobian evaluations):
+    `0.1742 s -> 0.1156 s` (`1.51x`, exact match within `1e-12`).
+
+## Remaining limitations
+
+- End-to-end speedups across `10.stl`–`15.stl` must be measured on fresh
+  `.428` runs; live wave-1 runs remain on `.426`.
+- `field.local_untangle` still has a ~98% failure rate (`1/120` on `10.stl`,
+  `5/141` on `13.stl`, `0/63` on `14.stl`) because SLSQP runs on infeasible
+  active sets; algorithmic early-exit / solver improvement remains open.
+
+
 # 2027-01-01.427 — guard self-intersection boundary cleanup and cache affine arc preflight
 
 ## Previous behavior and exact evidence

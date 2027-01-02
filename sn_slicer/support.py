@@ -104,11 +104,49 @@ def _capsule_slab_lateral_distance(center,axes,half,point,normal,tolerance):
     return float(MultiPoint(np.c_[clipped@first,clipped@second]).convex_hull.distance(Point(0.,0.)))
 
 
-def _planar_tree(layer):
-    if layer['tree'] is None:
-        layer['tree']=STRtree(layer['centerlines'])
-        layer['array']=np.asarray(layer['centerlines'],dtype=object)
+def _build_planar_tree(layer):
+    count = len(layer['centerlines'])
+    layer['tree'] = STRtree(layer['centerlines'])
+    layer['array'] = np.asarray(layer['centerlines'], dtype=object)
+    radii = np.asarray(layer['radii'], dtype=float)
+    layer['radii_array'] = radii
+    layer['radii_prefix_max'] = np.maximum.accumulate(radii) if len(radii) else radii
+    layer['built_count'] = count
     return layer['tree']
+
+
+def _planar_tree(layer):
+    if layer.get('tree') is None or layer.get('built_count', 0) != len(layer['centerlines']):
+        return _build_planar_tree(layer)
+    return layer['tree']
+
+
+def _planar_layer_view(layer, limit):
+    """Return an up-to-date STRtree prefix plus any unindexed tail up to limit.
+
+    Rebuilding only when the append-only tail grows beyond a bounded fraction
+    turns repeated per-segment layer checks from O(N^2) into O(N log N) while
+    preserving exact segment identities and frozen prefix limits.
+    """
+    total = len(layer['centerlines'])
+    built = layer.get('built_count', 0)
+    if layer.get('tree') is None or built > total:
+        _build_planar_tree(layer)
+        built = len(layer['centerlines'])
+    elif total - built > max(128, min(512, built // 4)):
+        _build_planar_tree(layer)
+        built = len(layer['centerlines'])
+    indexed = min(limit, built)
+    tail_count = max(0, limit - indexed)
+    if indexed:
+        half_width = layer['radii_array'][:indexed]
+        max_width = float(layer['radii_prefix_max'][indexed - 1])
+    else:
+        half_width = np.empty(0, dtype=float)
+        max_width = 0.0
+    tail_lines = np.asarray(layer['centerlines'][indexed:limit], dtype=object) if tail_count else None
+    tail_radii = np.asarray(layer['radii'][indexed:limit], dtype=float) if tail_count else None
+    return layer['tree'], layer['array'], indexed, half_width, max_width, tail_lines, tail_radii
 
 
 def _box_slab_lateral_distance(center,axes,half,point,normal,tolerance):
@@ -281,9 +319,8 @@ class MaterialSupport:
             a, b = np.asarray(start)[:2], np.asarray(end)[:2]
             key=(float(start[2]),float(thickness));layer=self.planar_layers.get(key)
             if layer is None:
-                layer={'centerlines': [], 'radii': [], 'tree': None};self.planar_layers[key]=layer
+                layer={'centerlines': [], 'radii': [], 'tree': None, 'built_count': 0};self.planar_layers[key]=layer
             layer['centerlines'].append(LineString([a,b]));layer['radii'].append(float(half[1]))
-            layer['tree'] = None
             if len(self.planar_layers) > 8:
                 self.planar_layers.pop(next(iter(self.planar_layers)))
 
@@ -358,28 +395,40 @@ class MaterialSupport:
         allowance = heights*np.tan(np.deg2rad(self.settings.max_overhang))
         if not anchors:
             vertical = np.all(normals == [0., 0., 1.], axis=1)
-            for (top, height), layer in self.visible_planar_layers():
-                limit=len(layer['radii']) if self._planar_limits is None else self._planar_limits.get((top,height),0)
-                if not limit:continue
-                eligible = (~supported & vertical & (probes[:, 2] >= top-height/2-self.tolerance)
-                            & (probes[:, 2] <= top+self.tolerance))
-                if not eligible.any():
-                    continue
-                tree=_planar_tree(layer)
-                selected = np.flatnonzero(eligible)
-                # Bounded batches; dwithin finds every potentially qualifying
-                # variable-radius segment before exact analytic distance.
-                half_width=np.asarray(layer['radii'][:limit]);max_width=half_width.max()
-                for start in range(0, len(selected), 512):
-                    batch = selected[start:start+512]
-                    radii = allowance[batch]+self.tolerance
-                    queries=geometry_points(probes[batch,:2])
-                    matches=tree.query(queries,predicate='dwithin',distance=radii+max_width)
-                    matches=matches[:,matches[1]<limit]
-                    if matches.shape[1]:
-                        distances=geometry_distance(queries[matches[0]],layer['array'][matches[1]])
-                        valid=distances<=radii[matches[0]]+half_width[matches[1]]
-                        supported[batch[matches[0,valid]]]=True
+            if vertical.any():
+                z_vals = probes[vertical, 2]
+                z_min, z_max = float(z_vals.min()), float(z_vals.max())
+                for (top, height), layer in self.visible_planar_layers():
+                    if top + self.tolerance < z_min or top - height/2 - self.tolerance > z_max:
+                        continue
+                    limit=len(layer['radii']) if self._planar_limits is None else self._planar_limits.get((top,height),0)
+                    if not limit:continue
+                    eligible = (~supported & vertical & (probes[:, 2] >= top-height/2-self.tolerance)
+                                & (probes[:, 2] <= top+self.tolerance))
+                    if not eligible.any():
+                        continue
+                    tree, array, indexed, half_width, max_width, tail_lines, tail_radii = _planar_layer_view(layer, limit)
+                    selected = np.flatnonzero(eligible)
+                    # Bounded batches; dwithin finds every potentially qualifying
+                    # variable-radius segment before exact analytic distance.
+                    for start in range(0, len(selected), 512):
+                        batch = selected[start:start+512]
+                        radii = allowance[batch]+self.tolerance
+                        queries=geometry_points(probes[batch,:2])
+                        if indexed:
+                            matches=tree.query(queries,predicate='dwithin',distance=radii+max_width)
+                            matches=matches[:,matches[1]<indexed]
+                            if matches.shape[1]:
+                                distances=geometry_distance(queries[matches[0]],array[matches[1]])
+                                valid=distances<=radii[matches[0]]+half_width[matches[1]]
+                                supported[batch[matches[0,valid]]]=True
+                        if tail_lines is not None:
+                            rem = np.flatnonzero(~supported[batch])
+                            if len(rem):
+                                rem_queries = queries[rem]
+                                rem_radii = radii[rem]
+                                distances = geometry_distance(rem_queries[:, None], tail_lines[None, :])
+                                supported[batch[rem]] |= np.any(distances <= rem_radii[:, None] + tail_radii[None, :], axis=1)
         pending = np.flatnonzero(~supported)
         if not len(pending):
             if cache_key is not None:
@@ -432,13 +481,27 @@ class MaterialSupport:
             missing = np.flatnonzero(~supported)
             if not len(missing):
                 break
+            bounds = mesh.bounds
+            pts = probes[missing]
+            margins = allowance[missing] + self.tolerance + 1e-12
+            near = np.all((pts >= bounds[0] - margins[:, None]) & (pts <= bounds[1] + margins[:, None]), axis=1)
+            if not near.any():
+                continue
+            target_idx = missing[near]
+            target_pts = pts[near]
             # Chunk tests explicitly assume completed parent solids.
-            closest, distance, _ = trimesh.proximity.closest_point(mesh, probes[missing])
-            delta=probes[missing]-closest
-            axial=np.sum(delta*normals[missing],axis=1)
-            lateral=np.linalg.norm(delta-axial[:,None]*normals[missing],axis=1)
-            contact=(np.abs(axial)<=self.tolerance) & (lateral<=allowance[missing]+self.tolerance)
-            supported[missing] |= contact | mesh.contains(probes[missing])
+            closest, distance, _ = trimesh.proximity.closest_point(mesh, target_pts)
+            delta=target_pts-closest
+            axial=np.sum(delta*normals[target_idx],axis=1)
+            lateral=np.linalg.norm(delta-axial[:,None]*normals[target_idx],axis=1)
+            contact=(np.abs(axial)<=self.tolerance) & (lateral<=allowance[target_idx]+self.tolerance)
+            supported[target_idx] |= contact
+            inside_candidates = target_idx[~contact]
+            if len(inside_candidates):
+                ipts = probes[inside_candidates]
+                in_box = np.all((ipts >= bounds[0] - 1e-12) & (ipts <= bounds[1] + 1e-12), axis=1)
+                if in_box.any():
+                    supported[inside_candidates[in_box]] |= mesh.contains(ipts[in_box])
         if cache_key is not None:
             cache[cache_key] = supported.copy()
         return supported

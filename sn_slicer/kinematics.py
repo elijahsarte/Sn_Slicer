@@ -94,7 +94,7 @@ class Kinematics:
         self._world = np.eye(4)
         self._world.flags.writeable = False
         for origin in self._origins.values(): origin.flags.writeable = False
-        self._cached_bed_frame = lru_cache(maxsize=2048)(self._bed_frame)
+        self._cached_bed_frame = lru_cache(maxsize=8192)(self._bed_frame)
         self._cached_head_rotation = lru_cache(maxsize=2048)(self._head_rotation)
         self._cached_cartesian_windings = lru_cache(maxsize=1024)(self._cartesian_windings)
         self._axis_limits = np.column_stack((self.minimum, self.maximum))

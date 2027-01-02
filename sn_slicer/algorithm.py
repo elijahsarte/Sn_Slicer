@@ -1,8 +1,9 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2027-01-01.427"
+ALGORITHM_REVISION = "2027-01-01.428"
 ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES.md"
 ALGORITHM_CHANGES = (
+    "use-amortized-incremental-planar-strtree-with-cached-prefix-max-radii-z-range-skip-and-substrate-aabb-prefilter-in-material-support-replace-repair-jacobian-cross-stack-det-with-direct-scalar-slice-algebra-and-expand-bed-frame-lru-cache-to-8192",
     "guard-self-intersection-boundary-simplification-with-topology-and-two-sided-surface-displacement-bounds-allow-rigid-chart-search-to-continue-past-unresolved-substrate-vertices-and-cache-per-edge-affine-arc-exclusion-before-alignment-math",
     "let-the-private-recursive-arc-proof-use-the-full-enclosing-bounded-segment-deadline-without-an-artificial-share-because-an-expired-proof-is-discarded-and-repeats-the-same-tree",
     "allow-the-private-recursive-arc-proof-up-to-97-percent-of-the-bounded-segment-allowance-while-retaining-at-least-3-percent-of-remaining-time-and-configured-limit-for-the-ordinary-fallback",

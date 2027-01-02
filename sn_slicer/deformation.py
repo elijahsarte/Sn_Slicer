@@ -171,13 +171,33 @@ def _repair_constraints(base, indices, determinants, vertices, audit, movement_l
             points[selected] += delta.reshape(-1, 3)[movable]*movement_limit
             edges = np.transpose(points[:, 1:]-points[:, 0, None], (0, 2, 1))
             previous_delta = delta.copy()
+        e0 = edges[:, :, 0]
+        e1 = edges[:, :, 1]
+        e2 = edges[:, :, 2]
+        c0x = e1[:, 1]*e2[:, 2] - e1[:, 2]*e2[:, 1]
+        c0y = e1[:, 2]*e2[:, 0] - e1[:, 0]*e2[:, 2]
+        c0z = e1[:, 0]*e2[:, 1] - e1[:, 1]*e2[:, 0]
         if not jacobian:
-            return np.linalg.det(edges)/determinants-.051
-        cofactor = np.stack((np.cross(edges[:, :, 1], edges[:, :, 2]),
-                             np.cross(edges[:, :, 2], edges[:, :, 0]),
-                             np.cross(edges[:, :, 0], edges[:, :, 1])), axis=2)
-        tail = cofactor.transpose(0, 2, 1)/determinants[:, None, None]
-        gradient = np.concatenate((-tail.sum(axis=1, keepdims=True), tail), axis=1)
+            det = e0[:, 0]*c0x + e0[:, 1]*c0y + e0[:, 2]*c0z
+            return det/determinants-.051
+        inv_det = 1.0/determinants
+        c1x = e2[:, 1]*e0[:, 2] - e2[:, 2]*e0[:, 1]
+        c1y = e2[:, 2]*e0[:, 0] - e2[:, 0]*e0[:, 2]
+        c1z = e2[:, 0]*e0[:, 1] - e2[:, 1]*e0[:, 0]
+        c2x = e0[:, 1]*e1[:, 2] - e0[:, 2]*e1[:, 1]
+        c2y = e0[:, 2]*e1[:, 0] - e0[:, 0]*e1[:, 2]
+        c2z = e0[:, 0]*e1[:, 1] - e0[:, 1]*e1[:, 0]
+        gradient = np.empty((len(indices), 4, 3))
+        gradient[:, 1, 0] = c0x * inv_det
+        gradient[:, 1, 1] = c0y * inv_det
+        gradient[:, 1, 2] = c0z * inv_det
+        gradient[:, 2, 0] = c1x * inv_det
+        gradient[:, 2, 1] = c1y * inv_det
+        gradient[:, 2, 2] = c1z * inv_det
+        gradient[:, 3, 0] = c2x * inv_det
+        gradient[:, 3, 1] = c2y * inv_det
+        gradient[:, 3, 2] = c2z * inv_det
+        gradient[:, 0, :] = -(gradient[:, 1, :] + gradient[:, 2, :] + gradient[:, 3, :])
         jac = np.zeros((len(indices), vertices*3))
         jac[row[:, None], columns] = gradient[row, corner]*movement_limit
         return jac
