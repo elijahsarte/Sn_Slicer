@@ -22,13 +22,17 @@ from .collision import CollisionWorld
 from .contours import classify_contour, local_intent
 from .geometry import allowed_path, section
 from .kinematics import Kinematics
-from .math3d import PATH_POSITION_EPSILON, angle, transform_points, unit
+from .math3d import PATH_POSITION_EPSILON, angle, rigid_inverse_point, transform_points, unit
 from .routing import find_route
 from .preparation import certify_chunks, chunk_paths, has_curvature, prepare_parallel, prepare_remaining, read_paths
 from .support import MaterialSupport, support_proposal
 from .algorithm import ALGORITHM_REVISION, ALGORITHM_CHANGE_LOG
 from .circle_path import fit_circle,circle_interpolator,circle_length,subdivision_tangent
 from .local_motion import executed_extrusion_mode, field_requires_turn
+from .position_budget import scaled_position_tolerance, length_ok
+
+_DIRECT_INTERP_SAMPLES = np.array([.25, .5, .75], dtype=float)
+_DIRECT_INTERP_SAMPLES_COL = _DIRECT_INTERP_SAMPLES[:, None]
 
 
 def _normal_search_directions(normal):
@@ -2050,24 +2054,22 @@ class Planner:
         q = np.asarray(candidate.pose.q, dtype=float)
         start_q = self.q if start_q is None else np.asarray(start_q, dtype=float)
         start_pose = self.kinematics.forward(start_q)
-        actual_start = transform_points(np.linalg.inv(start_pose.frames[self.machine.bed]), start_pose.tip)
-        bed = candidate.pose.frames[self.machine.bed]
-        actual_end = transform_points(np.linalg.inv(bed), candidate.pose.tip)
+        actual_start = rigid_inverse_point(start_pose.frames[self.machine.bed], start_pose.tip)
+        actual_end = rigid_inverse_point(candidate.pose.frames[self.machine.bed], candidate.pose.tip)
         if float(np.linalg.norm(actual_end - actual_start)) > expected_length*1.05+1e-10:
             return False
-        samples = np.array([.25, .5, .75], dtype=float)
-        actual, _ = self.kinematics.part_poses(start_q + (q-start_q)*samples[:,None])
-        desired = (np.asarray(list(map(circle_interpolator(start, end, curve), samples)))
-                   if curve is not None else start+samples[:,None]*(end-start))
-        error = max(float(np.linalg.norm(actual_start-start)),
-                    float(np.linalg.norm(actual_end-end)),
-                    float(np.linalg.norm(actual-desired, axis=1).max()))
         tolerance = (max(0.,self.settings.chord_tolerance-curve['fit_error_mm'])
                      if curve is not None else self.settings.chord_tolerance+self.settings.position_tolerance)
-        from .position_budget import scaled_position_tolerance, length_ok
         if getattr(self.settings,'segment_position_tolerance_factor',0.):
             tolerance=min(tolerance,scaled_position_tolerance(self.settings,expected_length))
-        if error > tolerance:
+        endpoint_error = max(float(np.linalg.norm(actual_start-start)),
+                             float(np.linalg.norm(actual_end-end)))
+        if endpoint_error > tolerance:
+            return False
+        actual, _ = self.kinematics.part_poses(start_q + (q-start_q)*_DIRECT_INTERP_SAMPLES_COL)
+        desired = (np.asarray(list(map(circle_interpolator(start, end, curve), _DIRECT_INTERP_SAMPLES)))
+                   if curve is not None else start+_DIRECT_INTERP_SAMPLES_COL*(end-start))
+        if float(np.linalg.norm(actual-desired, axis=1).max()) > tolerance:
             return False
         samples5 = np.vstack((actual_start, actual, actual_end))
         ratio = float(np.linalg.norm(np.diff(samples5,axis=0),axis=1).sum())/expected_length

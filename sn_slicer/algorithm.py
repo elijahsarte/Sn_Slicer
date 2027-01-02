@@ -1,8 +1,9 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2027-01-01.434"
+ALGORITHM_REVISION = "2027-01-01.435"
 ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES.md"
 ALGORITHM_CHANGES = (
+    "use-exact-rigid-se3-inverse-and-reuse-local-from-part-in-collision-check-pose-and-direct-interpolation-hoist-samples-and-imports-and-reject-direct-interpolation-endpoints-before-midpoint-part-poses",
     "avoid-full-mesh-triangles-roll-norm-and-edge-allocations-in-homogeneous-regions-by-using-direct-scalar-face-vertex-math-skipping-eligible-groups-shorter-than-four-layers-and-computing-edge-segments-lazily-per-surviving-region",
     "try-bounded-affine-vertical-phase-scales-on-the-best-valid-flat-attachment-field-candidate-whose-only-unsupported-excess-area-lies-within-125x-line-width-squared-preserving-every-fold-stretch-normal-and-support-gate",
     "use-direct-euler-trig-and-single-pose-scalar-path-in-wrist-part-poses-add-exact-ckdtree-vertex-precheck-in-surface-contacts-and-deduplicate-and-batch-parent-section-support-probes-with-closed-bounds-skip",

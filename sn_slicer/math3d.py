@@ -204,6 +204,22 @@ def transform_points(matrix, points):
     return np.asarray(points) @ matrix[:3, :3].T + matrix[:3, 3]
 
 
+def rigid_inverse(matrix):
+    """Exact inverse of a proper rigid 4x4 SE(3) matrix without LAPACK LU."""
+    out = np.empty((4, 4), dtype=float)
+    rt = matrix[:3, :3].T
+    out[:3, :3] = rt
+    out[:3, 3] = -(rt @ matrix[:3, 3])
+    out[3, 0] = out[3, 1] = out[3, 2] = 0.0
+    out[3, 3] = 1.0
+    return out
+
+
+def rigid_inverse_point(matrix, point):
+    """Map one 3D point through the inverse of a rigid 4x4 SE(3) matrix."""
+    return matrix[:3, :3].T @ (point - matrix[:3, 3])
+
+
 def frame(origin, normal):
     z = unit(normal)
     helper = np.array([1., 0, 0]) if abs(z[0]) < 0.8 else np.array([0., 1, 0])

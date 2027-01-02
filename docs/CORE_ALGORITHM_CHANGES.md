@@ -1,4 +1,64 @@
-# 2027-01-01.434 — direct scalar face math, short-group skipping, and lazy region edges in homogeneous_regions
+# 2027-01-01.435 — exact rigid SE(3) inverse in collision.check_pose and planner direct interpolation
+
+## Previous behavior and exact evidence
+
+Live wave-2 `performance.json` snapshots (`.430`, ~680–705 s) showed:
+
+- `deposition.direct_interpolation`: `96.41 s` (14.2%, `271,824` calls) on
+  `12.stl`, `73.64 s` (10.4%, `207,553` calls) on `15.stl`. Each call ran two
+  `np.linalg.inv(4x4)` + `transform_points` calls, allocated a fresh `[.25, .5, .75]`
+  array, performed an inner `from .position_budget import ...`, and evaluated
+  midpoint `part_poses` even when endpoints already exceeded `tolerance`.
+- `collision.pose`: `77.78 s` (11.5%, `242,387` calls) on `12.stl`, `77.50 s`
+  (11.0%, `248,952` calls) on `15.stl`. Each call ran up to four
+  `np.linalg.inv(4x4)` LAPACK LU factorizations on proper rigid SE(3) frames
+  and sliced `_sphere_prefix` arrays before structural overlap early exit.
+
+## New behavior
+
+- Added `rigid_inverse(matrix)` and `rigid_inverse_point(matrix, point)` in
+  `sn_slicer/math3d.py` (exact SE(3) transpose/negate without LAPACK LU).
+  Matched microbenchmark (`50,000` calls): `np.linalg.inv + transform_points`
+  `0.6414 s -> 0.1274 s` (`5.03x`).
+- `CollisionWorld.check_pose` (`sn_slicer/collision.py`) uses `rigid_inverse`
+  and `rigid_inverse_point`, reuses `local_from_part = rigid_inverse(part_frame)`
+  for both shape collision and cone contact-cut transforms, and defers
+  `_sphere_prefix` slicing until after structural pair overlap rejection.
+- `Planner._candidate_direct_interpolation_ok` (`sn_slicer/planner.py`) uses
+  `rigid_inverse_point`, hoists `_DIRECT_INTERP_SAMPLES` /
+  `_DIRECT_INTERP_SAMPLES_COL` and `position_budget` imports to module level,
+  and checks endpoint error against `tolerance` before invoking `part_poses`
+  on the three midpoint samples. (A microbenchmark confirmed keeping
+  `kinematics.forward(start_q)` beats `part_poses(2)` by `4.6x` because of
+  `_forward_cache` hits.)
+
+- `sn_slicer/proximity.py` (`surface_contacts`) now guards `mesh.vertices` via
+  `getattr(mesh, 'vertices', None)` so duck-typed mesh adapters without a
+  `.vertices` attribute (exposed by `tests/test_hotspot_performance_v94.py`)
+  fall straight through to the exact `triangles_tree` loop.
+
+## Files
+
+- `sn_slicer/math3d.py`
+- `sn_slicer/collision.py`
+- `sn_slicer/planner.py`
+- `sn_slicer/proximity.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+- `tests/test_rigid_inv_and_direct_interp_v435.py`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_rigid_inv_and_direct_interp_v435.py tests/test_hotspot_performance_v94.py tests/test_deposition_recovery_v130.py tests/test_position_budget_v133.py tests/test_kinematics_proximity_v432.py` -> `72 passed` (`6.70 s`).
+
+## Remaining limitations
+
+- `collision.pose` and `deposition.direct_interpolation` still rely on
+  `DeferredPose.frames` materialization and full real-bead checks when proxy
+  balls touch.
+
+
+# 2027-01-01.434 — direct scalar face math, short-group skip, and lazy region edges in homogeneous_regions
 
 ## Previous behavior and exact evidence
 

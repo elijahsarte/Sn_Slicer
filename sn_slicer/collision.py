@@ -12,7 +12,7 @@ import trimesh
 from scipy.spatial import cKDTree
 
 from .geometry import geometry_mesh
-from .math3d import PATH_POSITION_EPSILON, transform_points, unit
+from .math3d import PATH_POSITION_EPSILON, rigid_inverse, rigid_inverse_point, transform_points, unit
 
 
 def box_overlap(a_center, a_axes, a_half, b_center, b_axes, b_half, margin=0):
@@ -517,9 +517,6 @@ class CollisionWorld:
     def check_pose(self, pose, contact=None, *, _sphere_prefix=None, only=None):
         self.kinematics.check_limits(pose.q)
         sphere_clear = True
-        if _sphere_prefix is not None:
-            points = np.asarray(self.centers[_sphere_prefix:]).reshape(-1, 3)
-            radii_tail = np.asarray(self.radii[_sphere_prefix:])
         # Material-free or physically joined components often require no
         # envelope construction at all. Build only the boxes actually checked.
         boxes = {}
@@ -540,9 +537,12 @@ class CollisionWorld:
                 return CollisionResult(False, "Machine component envelopes overlap", (a.name, b.name))
         if not self.centers and not self.assumed_solids:
             return CollisionResult(True, _sphere_clear=True)
+        if _sphere_prefix is not None:
+            points = np.asarray(self.centers[_sphere_prefix:]).reshape(-1, 3)
+            radii_tail = np.asarray(self.radii[_sphere_prefix:])
         if frames is None: frames = pose.frames
         bed_frame = frames[self.machine.bed]
-        inverse_bed = np.linalg.inv(bed_frame)
+        inverse_bed = rigid_inverse(bed_frame)
         for component in self.components:
             if component.name == self.machine.bed:
                 continue
@@ -556,7 +556,7 @@ class CollisionWorld:
                 # Do not reuse a sphere-only prefix certificate here.
                 from .material_collision import bead_separated
                 part_frame=inverse_bed@frames[component.name]
-                local_contact=(transform_points(np.linalg.inv(part_frame),contact) if contact is not None else None)
+                local_contact=(rigid_inverse_point(part_frame,contact) if contact is not None else None)
                 cut=cone_contact_cut(self.machine,component.geometry,local_contact)
                 if (not bead_separated(self,component,pose,self.material_geometry,matrix=part_frame,tip_cut=cut)
                         or (cut and not bead_separated(self,component,pose,self.material_geometry,matrix=part_frame,allow_touch=True))):
@@ -564,7 +564,7 @@ class CollisionWorld:
                 sphere_clear=False
                 continue
             center, _, half = box_for(component)
-            center_part = transform_points(inverse_bed, center)
+            center_part = rigid_inverse_point(bed_frame, center)
             if self.material_bounds is not None:
                 part_axes = inverse_bed[:3, :3] @ frames[component.name][:3, :3]
                 extent = np.abs(part_axes) @ half+self.machine.clearance
@@ -585,7 +585,7 @@ class CollisionWorld:
                 # Every ball is still visited when collisions are absent or all
                 # exempt near the deposition contact; decisions are identical.
                 from .material_collision import bead_separated
-                local_from_part = np.linalg.inv(frames[component.name]) @ bed_frame
+                local_from_part = rigid_inverse(part_frame)
                 groups = list(self._shape_nearby_groups(
                         component.geometry,part_frame,self.bounds[component.name]))
                 if not groups:
@@ -620,7 +620,7 @@ class CollisionWorld:
                 cut = 0.
                 if (contact is not None and component.name == self.machine.tool
                         and component.geometry.kind == 'cone' and not strict_cone):
-                    local_contact = transform_points(np.linalg.inv(part_frame), contact)
+                    local_contact = transform_points(local_from_part, contact)
                     cut = cone_contact_cut(self.machine, component.geometry, local_contact)
                 if cut:
                     # The intended outlet contact region may touch its bead,
