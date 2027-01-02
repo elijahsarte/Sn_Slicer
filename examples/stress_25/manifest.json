@@ -1,0 +1,249 @@
+{
+  "schema": 1,
+  "units": "mm",
+  "generator": "tools/Examples/generate_stress_25.py",
+  "model_count": 10,
+  "models": [
+    {
+      "id": "16",
+      "file": "16.stl",
+      "name": "Alternating curved outriggers and square crown",
+      "targets": [
+        "curved-to-conventional transitions",
+        "independent branches",
+        "closed rotary crown"
+      ],
+      "dimensions_mm": [
+        52.0,
+        52.0,
+        51.0
+      ],
+      "volume_mm3": 22287.90667010284,
+      "triangles": 20532,
+      "watertight": true,
+      "connected_solids": 1,
+      "stl_volume_relative_error": 1.7698559620110366e-08,
+      "sha256": "9a3d926326e042b3849c9a5b74d1a8e4d48c256f6811bf52c128f3b398875cc9",
+      "bytes": 1026684,
+      "generation_seconds": 0.2919415380000032,
+      "slicing_status": "not yet tested"
+    },
+    {
+      "id": "17",
+      "file": "17.stl",
+      "name": "Twisted lobed tower with sharp crown tabs",
+      "targets": [
+        "smooth loft with real corners",
+        "axial hole",
+        "surface-to-surface slicing"
+      ],
+      "dimensions_mm": [
+        46.0,
+        44.0,
+        60.5
+      ],
+      "volume_mm3": 45711.2820707937,
+      "triangles": 18066,
+      "watertight": true,
+      "connected_solids": 1,
+      "stl_volume_relative_error": 2.3583660322601016e-10,
+      "sha256": "a96e4ee3c624977d30fb68ebf6926bd4aefc75c48b0cdd78038a91308abd53cd",
+      "bytes": 903384,
+      "generation_seconds": 0.22709191100000226,
+      "slicing_status": "not yet tested"
+    },
+    {
+      "id": "18",
+      "file": "18.stl",
+      "name": "Counter-wound twin helices around a square mast",
+      "targets": [
+        "continuous winding",
+        "coordinated rotary motion",
+        "interrupted winding supports"
+      ],
+      "dimensions_mm": [
+        48.0,
+        48.0,
+        75.4000015258789
+      ],
+      "volume_mm3": 21731.10422741182,
+      "triangles": 31500,
+      "watertight": true,
+      "connected_solids": 1,
+      "stl_volume_relative_error": 1.2074855440824911e-08,
+      "sha256": "fd2d600b053ab1205e80a01213a56ce2d9ce90474b723fb655c8438c73ecb029",
+      "bytes": 1575084,
+      "generation_seconds": 0.38290155700002515,
+      "slicing_status": "not yet tested"
+    },
+    {
+      "id": "19",
+      "file": "19.stl",
+      "name": "Four arches with suspended square returns",
+      "targets": [
+        "arched contours",
+        "underside access",
+        "small and large return gaps"
+      ],
+      "dimensions_mm": [
+        68.0,
+        34.0,
+        23.0
+      ],
+      "volume_mm3": 13182.879300829256,
+      "triangles": 15154,
+      "watertight": true,
+      "connected_solids": 1,
+      "stl_volume_relative_error": 1.8054582000228253e-08,
+      "sha256": "7d9160d12b1df22f529768e9bfff9f52c9cfcdc4b54d7362b5053d1ef66a851b",
+      "bytes": 757784,
+      "generation_seconds": 0.20178006999998388,
+      "slicing_status": "not yet tested"
+    },
+    {
+      "id": "20",
+      "file": "20.stl",
+      "name": "Nested hollow rotary shells with radial ribs",
+      "targets": [
+        "nested contours",
+        "thin walls",
+        "changing terminal heights"
+      ],
+      "dimensions_mm": [
+        64.0,
+        65.5,
+        68.0
+      ],
+      "volume_mm3": 52179.69250620922,
+      "triangles": 7244,
+      "watertight": true,
+      "connected_solids": 1,
+      "stl_volume_relative_error": 2.7991754521097688e-08,
+      "sha256": "a5d3220fc13930cff2161040220abed8a36ab031f5bbc24ba97cb90f0d1261e5",
+      "bytes": 362284,
+      "generation_seconds": 0.10772377199998573,
+      "slicing_status": "not yet tested"
+    },
+    {
+      "id": "21",
+      "file": "21.stl",
+      "name": "Two closed wavy loops crossed by rising hooks",
+      "targets": [
+        "multiply connected curves",
+        "loop crossings",
+        "curved-to-cubic terminations"
+      ],
+      "dimensions_mm": [
+        56.0,
+        56.0,
+        44.5
+      ],
+      "volume_mm3": 21027.695455482375,
+      "triangles": 39388,
+      "watertight": true,
+      "connected_solids": 1,
+      "stl_volume_relative_error": 3.368325485309029e-09,
+      "sha256": "78f904c9b642eb238878fc3da927d2d7af743c55feb2130c12bb37fa6e659039",
+      "bytes": 1969484,
+      "generation_seconds": 0.466866030999995,
+      "slicing_status": "not yet tested"
+    },
+    {
+      "id": "22",
+      "file": "22.stl",
+      "name": "Four diagonal buttresses rejoining a curved crown",
+      "targets": [
+        "multi-chunk dependencies",
+        "rotated local frames",
+        "shared crown"
+      ],
+      "dimensions_mm": [
+        74.0,
+        74.0,
+        61.5
+      ],
+      "volume_mm3": 34488.582234229936,
+      "triangles": 16350,
+      "watertight": true,
+      "connected_solids": 1,
+      "stl_volume_relative_error": 4.7571152559896406e-08,
+      "sha256": "d2951ed50272cf4ccc2c0a5a408e7fefdec9b9af4940e28441156516c561f2c8",
+      "bytes": 817584,
+      "generation_seconds": 0.2175557470000058,
+      "slicing_status": "not yet tested"
+    },
+    {
+      "id": "23",
+      "file": "23.stl",
+      "name": "Oblique-axis elbows with cubic collars",
+      "targets": [
+        "diagonal-axis tracking",
+        "multiple bend phases",
+        "fixed-frame controls"
+      ],
+      "dimensions_mm": [
+        58.0,
+        58.0,
+        57.99782180786133
+      ],
+      "volume_mm3": 17300.389584413828,
+      "triangles": 45048,
+      "watertight": true,
+      "connected_solids": 1,
+      "stl_volume_relative_error": 1.467863006672362e-09,
+      "sha256": "ff2a7ad30630d8f62d8d2c3a1f574296680aa299dd85615ae74ae4d64cc6b76f",
+      "bytes": 2252484,
+      "generation_seconds": 0.5821139119999543,
+      "slicing_status": "not yet tested"
+    },
+    {
+      "id": "24",
+      "file": "24.stl",
+      "name": "Intersecting nonplanar closed loops and cross braces",
+      "targets": [
+        "crossing rotary contours",
+        "per-layer re-evaluation",
+        "shared mast"
+      ],
+      "dimensions_mm": [
+        54.0,
+        54.0,
+        60.0
+      ],
+      "volume_mm3": 21521.22423592212,
+      "triangles": 34504,
+      "watertight": true,
+      "connected_solids": 1,
+      "stl_volume_relative_error": 1.3297089492642636e-08,
+      "sha256": "f88d62c2437ce12033a1f1fba71f5d3af2a56f96f33827821507f95690eb6a67",
+      "bytes": 1725284,
+      "generation_seconds": 0.3599791890000006,
+      "slicing_status": "not yet tested"
+    },
+    {
+      "id": "25",
+      "file": "25.stl",
+      "name": "Joined forest, hooked continuations and warped crown",
+      "targets": [
+        "high branch count",
+        "rejoining curved paths",
+        "mixed cubic and curved features"
+      ],
+      "dimensions_mm": [
+        96.0,
+        96.0,
+        83.0
+      ],
+      "volume_mm3": 80666.18780916794,
+      "triangles": 32866,
+      "watertight": true,
+      "connected_solids": 1,
+      "stl_volume_relative_error": 1.5056961503219043e-09,
+      "sha256": "16ddfb73632fd1f402af382d3838b6a5aca3d1423a79578c329fd1567d518a62",
+      "bytes": 1643384,
+      "generation_seconds": 0.3617346620000035,
+      "slicing_status": "not yet tested"
+    }
+  ],
+  "scope": "Geometry validation only; not a printability or slicing-completion claim."
+}
