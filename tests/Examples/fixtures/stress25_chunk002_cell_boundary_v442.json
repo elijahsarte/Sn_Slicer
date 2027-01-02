@@ -1,0 +1,45 @@
+{
+  "scope": "Exact chunk boundary replay; not a full-model slicing or printability result.",
+  "model": "examples/stress_25/16.stl",
+  "model_sha256": "9a3d926326e042b3849c9a5b74d1a8e4d48c256f6811bf52c128f3b398875cc9",
+  "machine": "examples/stress_15/profiles/07.json",
+  "machine_sha256": "76cf2c214d2d6fe26ab87f49cf4c02841096b62631b7c4ec054675de1c4115b9",
+  "base_settings": "examples/stress_15/settings/01.json",
+  "base_settings_sha256": "8e3f0311f20cb39b508d20cd47e1d2b03e0100de3c8ce536ee1be143d5d958f5",
+  "historical_settings_sha256": "8965cab52a340c612329e8c0a216f662ab175fc21c515d3e80fd9f913972f34e",
+  "historical_algorithm_revision": "2027-01-01.442",
+  "historical_source_revision": "88106f59ca99aa453d2cd74c5c554b8c689dda0e",
+  "historical_run_id": "20270102T042724-a1514e26",
+  "chunk": "chunk-002",
+  "terminal_code": "FIELD_MESHER_TIME_LIMIT",
+  "terminal_message": "Native meshing reached its time budget; machine printability remains undetermined",
+  "boundary_fixture": "tests/Examples/fixtures/stress25_chunk002_cell_boundary_v442.npz",
+  "boundary_sha256": "519b1bcf0c8c21b4a632223560bd5a99cfa2aeed533c53976cca7a1aad23ca5f",
+  "boundary_vertices": 18684,
+  "boundary_faces": 37368,
+  "recorded_cell_limit_attempts": [
+    {
+      "mode": "unrefined",
+      "count": 66591,
+      "limit": 50000
+    },
+    {
+      "mode": "quality",
+      "count": 123433,
+      "limit": 50000
+    }
+  ],
+  "focused_replay": {
+    "source_revision": "09927a89a0093740a7ea8cb733d4ad5af16c0a9d",
+    "cap_50000": {
+      "status": "FIELD_CELL_LIMIT",
+      "count": 66591
+    },
+    "cap_150000": {
+      "status": "mesh_ok",
+      "cells": 94523,
+      "volume_mm3": 3828.8147770424966,
+      "zero_volume_cells": 0
+    }
+  }
+}

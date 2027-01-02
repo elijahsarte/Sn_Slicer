@@ -60,11 +60,19 @@ def _simulate(job_path: Path, model_path: Path, pitch: float, mesh_path: Path):
     return result.metrics, len(program.instructions), program.stats
 
 
-def _run_one(number: int, algorithm_revision: str, source_revision: str, parallel: bool):
+def _run_one(
+    number: int,
+    algorithm_revision: str,
+    source_revision: str,
+    parallel: bool,
+    field_max_cells: int | None,
+):
     model_path = ROOT / "examples" / "stress_25" / f"{number:02d}.stl"
     machine_path = ROOT / "examples" / "stress_15" / "profiles" / "07.json"
     base_settings_path = ROOT / "examples" / "stress_15" / "settings" / "01.json"
     folder = OUTPUTS / f"{number:02d}" / source_revision
+    if field_max_cells is not None:
+        folder /= f"field-max-cells-{field_max_cells}"
     run_directory = folder / "runs"
     output_directory = folder / "output"
     settings_path = folder / "settings.json"
@@ -93,6 +101,8 @@ def _run_one(number: int, algorithm_revision: str, source_revision: str, paralle
         run_directory=str(run_directory),
         output_directory=str(output_directory),
     )
+    if field_max_cells is not None:
+        settings["field_max_cells"] = field_max_cells
     _write_json(settings_path, settings)
     output_directory.mkdir(parents=True, exist_ok=True)
     initial = {
@@ -105,6 +115,7 @@ def _run_one(number: int, algorithm_revision: str, source_revision: str, paralle
         "algorithm_revision": algorithm_revision,
         "source_revision": source_revision,
         "parallel_slicing": parallel,
+        "field_max_cells": settings["field_max_cells"],
         "run_directory": str(run_directory.relative_to(ROOT)),
         "job_path": str(job_path.relative_to(ROOT)),
         "started_at_unix": time.time(),
@@ -191,9 +202,12 @@ def main():
     parser.add_argument("--jobs", type=int, default=min(os.cpu_count() or 1, 2))
     parser.add_argument("--parallel-slicing", action="store_true")
     parser.add_argument("--only", nargs="+", type=int, choices=range(16, 26))
+    parser.add_argument("--field-max-cells", type=int)
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("--jobs must be positive")
+    if args.field_max_cells is not None and args.field_max_cells < 10:
+        parser.error("--field-max-cells must be at least 10")
     from sn_slicer.algorithm import ALGORITHM_REVISION
 
     source_revision = subprocess.run(
@@ -202,7 +216,14 @@ def main():
     numbers = args.only or list(range(16, 26))
     with ThreadPoolExecutor(max_workers=args.jobs) as executor:
         futures = {
-            executor.submit(_run_one, number, ALGORITHM_REVISION, source_revision, args.parallel_slicing): number
+            executor.submit(
+                _run_one,
+                number,
+                ALGORITHM_REVISION,
+                source_revision,
+                args.parallel_slicing,
+                args.field_max_cells,
+            ): number
             for number in numbers
         }
         for future in as_completed(futures):
