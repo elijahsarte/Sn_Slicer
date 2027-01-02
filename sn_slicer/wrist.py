@@ -148,19 +148,53 @@ def local_states(states,current,broad):
             if broad or not np.any(abs(state-current)>180+1e-6)]
 
 
+def _rz(deg):
+    r = math.radians(float(deg))
+    c, s = math.cos(r), math.sin(r)
+    return np.array(((c, -s, 0.), (s, c, 0.), (0., 0., 1.)), dtype=float)
+
+
+def _tait_bryan_matrices(sequence, values):
+    i, j, k = map('XYZ'.index, sequence)
+    parity = 1 if sequence in ('XYZ', 'YZX', 'ZXY') else -1
+    a, b, c = np.deg2rad(values * parity).T
+    ca, cb, cc = np.cos([a, b, c])
+    sa, sb, sc = np.sin([a, b, c])
+    matrices = np.empty((len(values), 3, 3))
+    matrices[:, i, i] = cb * cc
+    matrices[:, i, j] = -cb * sc
+    matrices[:, i, k] = sb
+    matrices[:, j, i] = ca * sc + sa * sb * cc
+    matrices[:, j, j] = ca * cc - sa * sb * sc
+    matrices[:, j, k] = -sa * cb
+    matrices[:, k, i] = sa * sc - ca * sb * cc
+    matrices[:, k, j] = sa * cc + ca * sb * sc
+    matrices[:, k, k] = ca * cb
+    return matrices
+
+
 @timed('kinematics.orientation_branches')
 def _orientation_branches(kin,normal,tangent,current,settings,audit,rotary,broad,world):
     """Point-independent legal rotations; retain branches outside the XYZ reach."""
-    bed0=Rotation.from_euler('XYZ',current[3:6],degrees=True).as_matrix()
-    head0=Rotation.from_euler(kin.wrist_sequence,current[6:9],degrees=True).as_matrix()
+    cur = np.asarray(current, dtype=float)
+    home = np.asarray(kin.home, dtype=float)
+    bed_fn = getattr(kin, '_cached_bed_frame', None)
+    head_fn = getattr(kin, '_cached_head_rotation', None)
+    def _bed_mat(arr):
+        return bed_fn(arr.tobytes())[:3, :3] if bed_fn is not None else Rotation.from_euler('XYZ', arr, degrees=True).as_matrix()
+    def _head_mat(arr):
+        return head_fn(arr.tobytes()) if head_fn is not None else Rotation.from_euler(kin.wrist_sequence, arr, degrees=True).as_matrix()
+    bed0 = _bed_mat(cur[3:6])
+    head0 = _head_mat(cur[6:9])
     goal=np.column_stack((np.cross(tangent,normal),tangent,normal))
     pairs=[]
-    beds=[bed0,Rotation.from_euler('XYZ',kin.home[3:6],degrees=True).as_matrix()]
-    heads=[head0,Rotation.from_euler(kin.wrist_sequence,kin.home[6:9],degrees=True).as_matrix(),np.eye(3)]
+    beds=[bed0, _bed_mat(home[3:6])]
+    heads=[head0, _head_mat(home[6:9]), np.eye(3)]
     if broad:
         for seed in kin.seed_states(current,settings.ik_seeds):
-            beds.append(Rotation.from_euler('XYZ',seed[3:6],degrees=True).as_matrix())
-            heads.append(Rotation.from_euler(kin.wrist_sequence,seed[6:9],degrees=True).as_matrix())
+            s = np.asarray(seed, dtype=float)
+            beds.append(_bed_mat(s[3:6]))
+            heads.append(_head_mat(s[6:9]))
     # A quality-equivalent pure-yaw allocation can use both motors at once.
     if rotary and not world and np.allclose(normal,[0,0,1],atol=1e-10) and np.allclose(head0[:,2],[0,0,1],atol=1e-10) and np.allclose(bed0[:,2],[0,0,1],atol=1e-10):
         head_index=6+kin.wrist_sequence.index('Z')
@@ -169,7 +203,7 @@ def _orientation_branches(kin,normal,tangent,current,settings,audit,rotary,broad
             yaw_b=np.rad2deg(np.arctan2(bed0[1,0],bed0[0,0]));yaw_h=np.rad2deg(np.arctan2(head0[1,0],head0[0,0]))
             target=np.rad2deg(np.arctan2(goal[1,0],goal[0,0]))
             delta=(target-(yaw_h-yaw_b)+180)%360-180
-            beds.insert(0,Rotation.from_euler('Z',yaw_b-delta*vb/(vb+vh),degrees=True).as_matrix())
+            beds.insert(0,_rz(yaw_b-delta*vb/(vb+vh)))
     for bed in beds:
         desired=goal if world else bed@goal
         head=desired if rotary else align_up(head0,normal if world else bed@normal)
@@ -218,7 +252,10 @@ def _orientation_branches(kin,normal,tangent,current,settings,audit,rotary,broad
             actual_bed[:,0,:]=np.column_stack((cb*cc,-cb*sc,sb))
             actual_bed[:,1,:]=np.column_stack((ca*sc+sa*sb*cc,ca*cc-sa*sb*sc,-sa*cb))
             actual_bed[:,2,:]=np.column_stack((sa*sc-ca*sb*cc,sa*cc+ca*sb*sc,ca*cb))
-        actual_head[:]=Rotation.from_euler(kin.wrist_sequence,rotations[:,3:],degrees=True).as_matrix()
+        if kin.wrist_sequence in ('XYZ','XZY','YXZ','YZX','ZXY','ZYX'):
+            actual_head[:]=_tait_bryan_matrices(kin.wrist_sequence,rotations[:,3:])
+        else:
+            actual_head[:]=Rotation.from_euler(kin.wrist_sequence,rotations[:,3:],degrees=True).as_matrix()
     def angular(a,b):return np.rad2deg(np.arccos(np.clip(np.einsum('ij,ij->i',unit(a),unit(b)),-1,1)))
     normal_error=angular(actual_head[:,:,2],actual_bed@normal) if len(branches) else np.empty(0)
     tangent_error=(angular(actual_head@kin.tool_tangent,actual_bed@tangent)
@@ -242,20 +279,21 @@ def solve_wrist(kin,point,normal,tangent,current,settings,audit,rotary,broad,wor
     if cached is None:
         cached=_orientation_branches(kin,normal,tangent,current,settings,audit,rotary,broad,world)
         kin._wrist_cache[key]=cached
-        if len(kin._wrist_cache)>64:kin._wrist_cache.popitem(last=False)
+        if len(kin._wrist_cache)>512:kin._wrist_cache.popitem(last=False)
     else:kin._wrist_cache.move_to_end(key)
     (rotations,beds,heads,actual_beds,actual_heads,normal_errors,tangent_errors,pure_yaw),rotation_pairs=cached
     candidates=[]
     if len(rotations):
         audit.checkpoint()
+        tcp=kin._tcp
         targets=np.broadcast_to(point,(len(rotations),3)) if world else beds@point
-        xyz=targets-heads@np.asarray(kin.machine.tcp)
-        xyz[pure_yaw,2]=point[2]-kin.machine.tcp[2]
+        xyz=targets-heads@tcp
+        xyz[pure_yaw,2]=point[2]-tcp[2]
         joints=np.column_stack((xyz,rotations))
         legal=(np.all(joints>=kin.minimum-1e-7,axis=1)&np.all(joints<=kin.maximum+1e-7,axis=1))
         joints=np.clip(joints,kin.minimum,kin.maximum)
         expected=np.broadcast_to(point,(len(rotations),3)) if world else actual_beds@point
-        tips=joints[:,:3]+actual_heads@np.asarray(kin.machine.tcp)
+        tips=joints[:,:3]+actual_heads@tcp
         ups=actual_heads[:,:,2]
         errors=np.linalg.norm(tips-expected,axis=1)
         valid=legal&(errors<=settings.position_tolerance)&(normal_errors<=settings.orientation_tolerance)&(tangent_errors<=settings.orientation_tolerance)
@@ -289,7 +327,7 @@ def upright_wrist(kin,point,normal,tangent,current,settings,audit,rotary,yaw):
     if not kin.wrist_sequence:return []
     n=unit(normal);t=np.asarray(tangent)-n*np.dot(n,tangent)
     if np.linalg.norm(t)<1e-10:return []
-    t=unit(t);rz=Rotation.from_euler('Z',yaw,degrees=True).as_matrix()
+    t=unit(t);rz=_rz(yaw)
     if rotary:
         bed=rz@np.column_stack((np.cross(t,n),t,n)).T
         heads=[rz]
@@ -300,11 +338,11 @@ def upright_wrist(kin,point,normal,tangent,current,settings,audit,rotary,yaw):
         bed=rz@align
         old=kin.forward(current).frames[kin.machine.tool][:3,:3]
         head_yaw=np.rad2deg(np.arctan2(old[1,0],old[0,0]))
-        heads=[Rotation.from_euler('Z',head_yaw,degrees=True).as_matrix(),rz,np.eye(3)]
+        heads=[_rz(head_yaw),rz,np.eye(3)]
     joints=[];keys=[];seen=set()
     beds=list(euler_states(bed,'XYZ',kin.minimum[3:6],kin.maximum[3:6],current[3:6]))
     for head in heads:
-        xyz=bed@point-head@np.asarray(kin.machine.tcp)
+        xyz=bed@point-head@kin._tcp
         if not np.all((xyz>=kin.minimum[:3]-1e-7)&(xyz<=kin.maximum[:3]+1e-7)):
             audit.checkpoint()
             continue
@@ -328,9 +366,11 @@ def upright_wrist(kin,point,normal,tangent,current,settings,audit,rotary,yaw):
                     if key in seen:continue
                     seen.add(key);joints.append(value);keys.append(endpoint)
     if not joints:return []
-    q=np.asarray(joints);beds=Rotation.from_euler('XYZ',q[:,3:6],degrees=True).as_matrix()
-    heads=Rotation.from_euler(kin.wrist_sequence,q[:,6:9],degrees=True).as_matrix()
-    tips=q[:,:3]+heads@np.asarray(kin.machine.tcp);targets=beds@point;ups=heads[:,:,2]
+    q=np.asarray(joints);beds=_tait_bryan_matrices('XYZ',q[:,3:6])
+    heads=(_tait_bryan_matrices(kin.wrist_sequence,q[:,6:9])
+           if kin.wrist_sequence in ('XYZ','XZY','YXZ','YZX','ZXY','ZYX')
+           else Rotation.from_euler(kin.wrist_sequence,q[:,6:9],degrees=True).as_matrix())
+    tips=q[:,:3]+heads@kin._tcp;targets=beds@point;ups=heads[:,:,2]
     errors=np.linalg.norm(tips-targets,axis=1)
     scores=batch_pose_quality(kin,q,tips,ups,targets,current)
     # Evaluate exactly the same angular predicate for every candidate in a

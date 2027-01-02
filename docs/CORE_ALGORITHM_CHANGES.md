@@ -79,6 +79,210 @@ The regression checks geometry generation only; it does not establish full
 model slicing or physical printability. The larger per-patch raster can consume
 more CPU and memory, but remains bounded by the stated pixel limits. Separate
 skeleton and path-point limits remain in force.
+# 2027-01-01.452 — direct-trig cached wrist orientation branches and warm-started GradientDeformation LSQR
+
+## Previous behavior and exact evidence
+
+- On wave-4 `stress_15/12.stl` (`3,835.7 s`) and wave-5 `15.stl` (`3,492.4 s`),
+  `kinematics.orientation_branches` consumed `186.62 s` and `140.75 s`. Each
+  call invoked `scipy.spatial.transform.Rotation.from_euler` multiple times for
+  `current`, `home`, seeds, pure-yaw splits, and batched `actual_head` /
+  `upright_wrist` matrices, and `_wrist_cache` was capped at `64` entries.
+- On wave-6b `stress_15/14.stl` (`383.4 s`), `field.gradient_fit` was the top
+  hotspot (`84.55 s`, `407` calls, `207.73 ms/call`); on `10.stl` (`286.0 s`)
+  it was `29.65 s`. Every fallback `lsqr` solve started cold from `x0 = None`
+  even when solving adjacent field strengths or smoothing factors on the same
+  operator.
+
+## New behavior
+
+- **`sn_slicer/wrist.py`**: added `_rz(deg)` and vectorized
+  `_tait_bryan_matrices(sequence, values)`, reused `kin._cached_bed_frame` and
+  `kin._cached_head_rotation` inside `_orientation_branches`, reused `kin._tcp`,
+  replaced SciPy batched Tait-Bryan calls in `_orientation_branches` and
+  `upright_wrist`, and expanded `_wrist_cache` from `64` to `512` entries.
+- **`sn_slicer/deformation.py`**: warm-start each coordinate's `lsqr` solve in
+  `GradientDeformation.solve` using the previous converged solution (`self._prev_x`)
+  while preserving identical `atol=1e-9, btol=1e-9, iter_lim=3000`.
+
+## Files
+
+- `sn_slicer/wrist.py`
+- `sn_slicer/deformation.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+
+## Validation
+
+- `_tait_bryan_matrices` matches `scipy.spatial.transform.Rotation.from_euler` across all 6 Tait-Bryan sequences (`max_err = 3.61e-16..4.44e-16`); `_rz` matches to `< 1e-14`.
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_analytic_wrist.py tests/test_hotpath_v447.py tests/test_kinematics_v98.py tests/test_parent_bulk_and_lazy_direct_v439.py` -> `110 passed` (`5.84 s`).
+
+## Remaining limitations
+
+- Non-Tait-Bryan proper Euler wrist sequences (`ZXZ`, `XYX`, etc.) continue
+  using `Rotation.from_euler` for batched matrix construction.
+
+
+# 2027-01-01.451 — reusable exact closest-point surface index for field probes
+
+## Previous behavior and exact evidence
+
+The live `.442` profiles of the active general-model trials showed repeated
+closest-surface queries rebuilding the same vertex index:
+
+- `s06` (`artifacts/v400/models/s06/runs/20270102T052219-0f6c89c9/performance.json`,
+  wall `11,141.7 s`): `support.parent_contact` `4,370.2 s` across `21,925` calls
+  (addressed by `.443` for future runs) and `support.parent_section` `3,983.0 s`
+  across `8,580` calls.  Inside `field_substrate.parent_witness`, `contact()`
+  called `trimesh.proximity.closest_point(substrate, batch)` for every 64-probe
+  block.  Trimesh's `nearby_faces` rebuilds
+  `cKDTree(mesh.vertices[mesh.referenced_vertices])` on every call, even though
+  the substrate mesh is fixed across all blocks and candidates.
+- `s07` (`artifacts/v400/models/s07/runs/20270102T054005-adcb7b7e/performance.json`,
+  wall `10,076.5 s`): `field.nearest_faces` `1,651.9 s` across `148` calls.
+  `field._nearest_field_faces` already built one vertex `cKDTree` for batch
+  sizing, then called `trimesh.proximity.closest_point(mesh, centers[first:end])`
+  for each 128-center batch, which built another identical `cKDTree` per batch.
+
+## New behavior
+
+- `proximity.SurfaceIndex` precomputes `mesh.triangles`, the cached
+  `mesh.triangles_tree`, one `cKDTree` over `mesh.vertices[mesh.referenced_vertices]`,
+  and `mesh.face_normals` for a fixed mesh.
+- `SurfaceIndex.closest_point(points)` follows
+  `trimesh.proximity.closest_point` exactly: the same nearest-vertex radius
+  `tol.merge`, the same `rtree.intersection_v` candidate boxes with the same
+  scalar `rtree.intersection` fallback, the same exact triangle projection,
+  per-point distance ordering, two-candidate tie-break using face normals, and
+  final square root.  Returned closest points, distances and triangle IDs are
+  equal to Trimesh's outputs in the regression and benchmark checks.
+- `field._nearest_field_faces` builds one `SurfaceIndex` per call, reuses its
+  vertex `cKDTree` for the unchanged 32,768-triangle batch budget, and keeps
+  every existing audit checkpoint.
+- `field_substrate.parent_witness.contact` lazily builds one `SurfaceIndex`
+  for the fixed substrate and uses it for all probe blocks in that witness.
+  No distance threshold, triangle test, support slab, or fallback is changed.
+
+## Files
+
+- `sn_slicer/proximity.py`: `SurfaceIndex` reusable closest-point index.
+- `sn_slicer/field.py`: `_nearest_field_faces` uses one `SurfaceIndex` per call.
+- `sn_slicer/field_substrate.py`: `parent_witness.contact` uses one cached
+  `SurfaceIndex` per substrate.
+- `sn_slicer/algorithm.py`: revision `2027-01-01.451` and change identifier.
+- `tests/test_surface_index_v451.py`: exact Trimesh equivalence for points and
+  for `_nearest_field_faces`.
+- `docs/CORE_ALGORITHM_CHANGES.md`: this section.
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. .venv/bin/python -m pytest -q tests/test_surface_index_v451.py tests/test_ray_membership_v443.py tests/test_parent_samples_v256.py -k 'not inverse_failure'` -> `6 passed, 2 deselected` (`2.11 s`).
+- Matched microbenchmark (`artifacts/v400/investigations/v451_surface_index_bench.py`):
+  - 20,480-face icosphere, 64-point batch: `5.07 ms -> 2.38 ms` (`2.1x`), exact outputs.
+  - 81,920-face icosphere, 64-point batch: `15.34 ms -> 4.65 ms` (`3.3x`), exact outputs.
+  - 4,000-center `_nearest_field_faces` workload: `0.5526 s -> 0.4290 s` (`1.3x`), exact triangle IDs.
+
+## Remaining limitations
+
+- `SurfaceIndex` requires its mesh to stay unchanged while reused; callers
+  create one per fixed substrate or per `_nearest_field_faces` call.
+- Per-batch exact triangle projection still dominates when many centers share
+  one batch; no live-model speedup is claimed until active trials restart on
+  this revision.
+
+
+# 2027-01-01.450 — vectorized 2D point-to-segment distance for planar tail_lines
+
+## Previous behavior and exact evidence
+
+On wave-5 `stress_15/15.stl` (`4,546.3 s`), `support.contacts` reached
+`565.0 s` (`27,483` calls, `20.6 ms/call`). Inside `contacts`, unindexed
+planar layer tails (up to `512` segments between `STRtree` rebuilds) called
+Shapely `geometry_distance(rem_queries[:, None], tail_lines[None, :])`. In a
+matched `128 x 512` microbenchmark, extracting segment coordinates via
+`shapely.get_coordinates` and computing exact NumPy 2D point-to-segment
+distances ran in `3.77 ms` vs `27.33 ms` (`7.2x` faster, exact match).
+
+## New behavior
+
+- For `len(rem) >= 4` against `tail_lines` in `MaterialSupport.contacts`
+  (`sn_slicer/support.py`), compute exact 2D point-to-segment distances in
+  NumPy, accepting points clearly within `lim - 1e-11`, rejecting points
+  clearly beyond `lim + 1e-11`, and delegating only borderline queries
+  (`|d - lim| <= 1e-11`) to Shapely `geometry_distance`.
+- Zero changes to `planar_layers` dictionary schema, keeping
+  `deposition_recovery.py` and `speculative_cycle.py` snapshots untouched.
+
+## Files
+
+- `sn_slicer/support.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_support_interval_v449.py tests/test_deposition_support.py tests/test_hot_paths_v428.py` -> `36 passed` (`20.34 s`).
+
+## Remaining limitations
+
+- Single-point (`len(rem) < 4`) queries still use Shapely `geometry_distance`
+  because `get_coordinates` overhead makes NumPy only `1.3x` faster at `1 x 512`.
+
+
+# 2027-01-01.449 — support.contacts bulk/end-cap pruning and interval-determinant SLSQP precheck
+
+## Previous behavior and exact evidence
+
+- On wave-5 `stress_15/15.stl` (`3,492.4 s`), `support.contacts` spent `349.43 s`
+  (`21,849` calls, `15.993 ms/call`). Microbenchmarks showed:
+  - `_contact_neighbourhoods` fell back to a per-point Python loop below `16`
+    queries even though `intersection_v` is `3.41x` faster at `N=4`
+    (`118.68 ms -> 34.83 ms`) and `3.37x` faster at `N=8`
+    (`199.89 ms -> 59.34 ms`).
+  - The tilted-bead fallback ran `capsule=True` (`132`-vertex
+    `shapely.convex_hull`, `10x` slower than the flat box check:
+    `1,024.78 ms` vs `103.05 ms` per `64 x 200`) on every candidate in the
+    batch even when neither rounded end-cap sphere could reach the contact
+    cylinder (`86.2%` skipped, `0` false negatives across `2,000` random
+    tilted beads).
+  - `_visible_ids` allocated a filter pass even when `_bead_limit`,
+    `_bead_range`, and `_bead_ranges` were all `None`.
+- On wave-5 `stress_15/10.stl` (`4,161.0 s`) and `13.stl` (`3,314.0 s`),
+  `field.local_untangle` spent `578.93 s` and `513.12 s`. The `.436` Hadamard
+  precheck used the isotropic `sqrt(3) * movement_limit` bound against `0.05`
+  instead of exact component-wise box bounds against `0.0509` (still strictly
+  below `_repair_constraints`'s `0.051 - 1e-7`) and did not check signed
+  interval-arithmetic determinants for inverted sliver cells.
+
+## New behavior
+
+- **`sn_slicer/support.py`**: lower `intersection_v` threshold from `16` to `4`,
+  short-circuit `_visible_ids` when unrestricted, and prefilter rounded
+  end-cap spheres (`center +/- half_len * tangent`, radius `hypot(half_w, half_h)`)
+  before running `_slab_lateral_distances(..., capsule=True)`.
+- **`sn_slicer/deformation.py`**: tighten `untangle_local`'s exact
+  infeasibility precheck with component-wise box Hadamard bounds plus signed
+  interval-arithmetic determinant bounds against `0.0509` before invoking
+  `SLSQP`.
+
+## Files
+
+- `sn_slicer/support.py`
+- `sn_slicer/deformation.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_support_interval_v449.py tests/test_untangle_bounds_v431.py tests/test_deposition_support.py tests/test_hadamard_and_phase_scale_v436.py tests/test_parent_bulk_and_lazy_direct_v439.py` -> `43 passed` (`test_untangle_bounds_v431.py` updated because `.449`'s exact interval-determinant bound now rejects its old `z=-0.5` single-cell case before SLSQP runs; `test_untangle_bounds_v431.py` + `test_support_interval_v449.py` passed `6 passed` in `4.20 s`; the other 37 passed in `22.53 s`).
+
+## Remaining limitations
+
+- Interval arithmetic treats each edge coordinate independently and cannot
+  prove infeasibility for all coupled multi-cell constraints; those still go
+  through `SLSQP`.
+
+
 # 2027-01-01.448 — opt-in defaults for seam_hiding, tsp_path_ordering, and optimize_bridge_angle
 
 ## Previous behavior and exact evidence
