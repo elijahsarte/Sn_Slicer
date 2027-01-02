@@ -1,3 +1,47 @@
+# 2027-01-01.458 — exact multilinear corner determinant feasibility check in untangle_local
+
+## Previous behavior and exact evidence
+
+- On wave-6b `stress_15/14.stl` (`1,373.1 s`, `.448`), `field.local_untangle`
+  consumed `629.15 s` exclusive (`45.8%`, `2,245` calls). Even after `.449`'s
+  box-interval determinant bound, treating `delta(p_0)` independently across
+  `e_0, e_1, e_2` and ignoring coupling among corners over-estimates the
+  reachable determinant range (`p90` ratio `3.00x`, `5.46x`, `4.97x` for `m=1,2,3`
+  movable vertices respectively).
+
+## New behavior
+
+- **`sn_slicer/deformation.py`**: after the `.449` box-interval check in
+  `untangle_local`, for any surviving bad cell with `1 <= m <= 3` movable
+  vertices, evaluate the exact global maximum of `sign(det_ref) * det` over
+  `[-L, +L]^(3m)`. Because `det(p0,p1,p2,p3)` is affine in each vertex
+  separately, evaluating the `8^(m-1)` cube corners (`1`, `8`, or `64`) and
+  maximizing the last movable vertex analytically via `L * ||grad||_1` yields
+  the exact bound with zero false rejections. Cells with `m == 4` continue to
+  use the `.449` interval bound.
+
+## Files
+
+- `sn_slicer/deformation.py`
+- `sn_slicer/algorithm.py`
+- `tests/test_multilinear_untangle_v458.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+
+## Validation
+
+- Random verification: `60,000` random feasible perturbations across `300`
+  cells (`m=1,2,3`) satisfied `sign * det <= bound + 1e-11` with `0` violations;
+  median / p90 interval-to-exact looseness measured `1.09x / 3.00x` (`m=1`),
+  `1.52x / 5.46x` (`m=2`), `1.74x / 4.97x` (`m=3`).
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_multilinear_untangle_v458.py tests/test_untangle_bounds_v431.py tests/test_support_interval_v449.py tests/test_hadamard_and_phase_scale_v436.py` -> `12 passed` (`3.43 s`).
+
+## Remaining limitations
+
+- Cells with all 4 vertices movable (`m == 4`) stay on the conservative box
+  interval determinant bound.
+- Active `w6b/14` (`.448`) will pick up `.449` and `.458` on its next restart.
+
+
 # 2027-01-01.457 — skip wasted align_clearance bed inverse and replace remaining hot bed-frame np.linalg.inv calls
 
 ## Previous behavior and exact evidence

@@ -398,6 +398,58 @@ def untangle_local(original, cells, determinants, candidate, fixed, audit, movem
         pad = 1e-12 * np.maximum(1.0, np.maximum(np.abs(det_lo), np.abs(det_hi)))
         infeasible = np.where(bad_det > 0., det_hi + pad < target_ratio * bad_det,
                               det_lo - pad > target_ratio * bad_det)
+    if not np.any(infeasible):
+        # Exact multilinear extremum for 1, 2, or 3 movable vertices:
+        # det(p0,p1,p2,p3) is affine in each vertex separately, so maximizing
+        # sign(det_ref)*det over [-L, L]^(3m) attains its exact global maximum
+        # at cube corners of (m-1) vertices with the last maximized by L*||g||_1.
+        mov_counts = (bad_local >= 0).sum(axis=1)
+        exact_idx = np.flatnonzero((mov_counts >= 1) & (mov_counts <= 3))
+        if len(exact_idx):
+            corners3 = np.array([[sx, sy, sz] for sx in (-1., 1.) for sy in (-1., 1.) for sz in (-1., 1.)])
+            for bi in exact_idx:
+                pts = bad_pts[bi]
+                mov = np.flatnonzero(bad_local[bi] >= 0)
+                dref = float(bad_det[bi])
+                sign = 1. if dref > 0. else -1.
+                need = target_ratio * abs(dref)
+                last_k = int(mov[-1])
+
+                def _eval_last(p_mat):
+                    e1 = p_mat[:, 1] - p_mat[:, 0]
+                    e2 = p_mat[:, 2] - p_mat[:, 0]
+                    e3 = p_mat[:, 3] - p_mat[:, 0]
+                    g1 = np.cross(e2, e3)
+                    dval = np.einsum('ij,ij->i', e1, g1)
+                    if last_k == 1:
+                        g = g1
+                    else:
+                        g2 = np.cross(e3, e1)
+                        if last_k == 2:
+                            g = g2
+                        else:
+                            g3 = np.cross(e1, e2)
+                            g = g3 if last_k == 3 else -(g1 + g2 + g3)
+                    vals = sign * dval + movement_limit * np.sum(np.abs(g), axis=1)
+                    scale_max = max(1., float(np.max(np.abs(dval))), float(movement_limit * np.max(np.sum(np.abs(g), axis=1))))
+                    return float(np.max(vals)), scale_max
+
+                if len(mov) == 1:
+                    best_val, scale_max = _eval_last(pts[None])
+                elif len(mov) == 2:
+                    batch = np.repeat(pts[None], 8, axis=0)
+                    batch[:, int(mov[0])] += movement_limit * corners3
+                    best_val, scale_max = _eval_last(batch)
+                else:
+                    c1 = np.repeat(corners3, 8, axis=0)
+                    c2 = np.tile(corners3, (8, 1))
+                    batch = np.repeat(pts[None], 64, axis=0)
+                    batch[:, int(mov[0])] += movement_limit * c1
+                    batch[:, int(mov[1])] += movement_limit * c2
+                    best_val, scale_max = _eval_last(batch)
+                if best_val + 1e-12 * scale_max < need:
+                    infeasible[bi] = True
+                    break
     if np.any(infeasible):
         return None, {"attempted": False, "reason": "hadamard_infeasible_within_movement_limit",
                       "vertices": len(vertices), "affected_cells": affected_count,
