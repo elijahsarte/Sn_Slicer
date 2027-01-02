@@ -119,13 +119,14 @@ def run_layout():
     from sn_slicer.preparation import _partitioned_chunk_paths
     f=json.loads((FIX/'stress03_failure_v108.json').read_text())['failure'];trials=f['details']['partition_trials'];seen=[]
     assert trials[-1]['code']=='OPEN_CONTOUR' and trials[-1]['layout']==3
-    def prepare(chunk,settings,audit,pieces,layout,preformed_shell):
+    def prepare(chunk,settings,audit,pieces,layout,preformed_shell,*,partition_level):
+        assert isinstance(partition_level,int)
         seen.append(layout)
         if layout<=len(trials):
             r=trials[layout-1];raise PlanningError(r['code'],r['message'],attachment_piece=r['piece'],rigid_chart_attempts=r.get('chart_attempts'))
         return [] # dispatch only; native preparation gate above must prove real geometry
     audit=SimpleNamespace(emit=lambda *a,**k:None,checkpoint=lambda:None)
-    original=PlanningError(f['code'],f['error']);chunk=SimpleNamespace(id=f['details']['chunk'],layer_offset=0)
+    original=PlanningError(f['code'],f['error']);chunk=SimpleNamespace(id=f['details']['chunk'],layer_offset=0,substrate=None)
     with patch('sn_slicer.attachment_partition.attachment_layouts',return_value=iter([object() for _ in range(4)])),patch('sn_slicer.preparation._prepare_chart_pieces',side_effect=prepare):
         list(_partitioned_chunk_paths(chunk,_settings(f),audit,original))
     assert seen==[1,2,3,4];assert original.details['partition_trials']==trials or [r['code'] for r in original.details['partition_trials']]==[r['code'] for r in trials]
