@@ -293,7 +293,7 @@ def _repair_displacement(base, indices, determinants, vertices, audit, movement_
 @timed('field.local_untangle')
 def untangle_local(original, cells, determinants, candidate, fixed, audit, movement_limit,
                    max_bad_cells=32, max_vertices=96, max_affected=3000, *, ratios=None, minimum_z=None,
-                   defer_large_solve=False):
+                   max_ratio=None, defer_large_solve=False):
     """Bounded least-displacement repair with exact incident-cell determinants.
 
     Fixed substrate vertices remain unchanged. The complete field is still
@@ -322,24 +322,37 @@ def untangle_local(original, cells, determinants, candidate, fixed, audit, movem
         return None, {"attempted": False, "reason": "below_at_unmoved_vertex"}
     if np.any(~affected[bad]) or affected_count > max_affected:
         return None, {"attempted": False, "vertices": len(vertices), "affected_cells": affected_count}
+    if max_ratio is not None:
+        unmoved_ratios = ratios[~affected]
+        if np.any((~np.isfinite(unmoved_ratios)) | (unmoved_ratios > max_ratio)):
+            return None, {"attempted": False, "reason": "overstretched_at_unmoved_cell",
+                          "vertices": len(vertices), "affected_cells": affected_count,
+                          "maximum_unmoved_ratio": float(np.max(unmoved_ratios))}
     base = candidate[cells[affected]]
     indices = local[affected]
     determinants = determinants[affected]
     component_count, component, cell_component = _repair_groups(indices, len(vertices))
     correction = None
     attempted = False
+    failed_group = None
     if component_count > 1:
         # Two moving vertices couple only if they occur in the same cell.
         # Unmoved vertices are constants and do not couple the constraints.
+        # Solve the smallest disconnected components first so infeasible small
+        # repairs fail immediately before larger solves run.
         independent = np.zeros((len(vertices), 3))
         statistics = {"attempted": True, "status": 0, "success": True, "iterations": 0,
                       "affected_cells": len(indices), "vertices": len(vertices),
                       "coordinate_movement_limit_mm": movement_limit,
                       "optimized_cell_constraints": 0, "reduced_constraint_passes": 0, "maximum_active_components": 0}
+        group_data = []
         for group in range(component_count):
             members = np.flatnonzero(component == group)
             incident = cell_component == group
-            if defer_large_solve and 3*len(members)*np.count_nonzero(incident) > _LARGE_REPAIR_MATRIX:
+            group_data.append((3*len(members)*int(np.count_nonzero(incident)), group, members, incident))
+        group_data.sort(key=lambda item: (item[0], item[1]))
+        for work, group, members, incident in group_data:
+            if defer_large_solve and work > _LARGE_REPAIR_MATRIX:
                 break
             group_indices = indices[incident]
             group_indices = np.where(group_indices >= 0, np.searchsorted(members, group_indices), -1)
@@ -347,6 +360,7 @@ def untangle_local(original, cells, determinants, candidate, fixed, audit, movem
             displacement, report = _repair_displacement(base[incident], group_indices, determinants[incident],
                                                         len(members), audit, movement_limit)
             if displacement is None:
+                failed_group = (group, report)
                 break
             independent[members] = displacement
             statistics["iterations"] += report["iterations"]
@@ -358,12 +372,20 @@ def untangle_local(original, cells, determinants, candidate, fixed, audit, movem
             correction = independent
             statistics["maximum_correction_mm"] = float(np.linalg.norm(correction, axis=1).max())
     if correction is None:
+        if failed_group is not None:
+            group, report = failed_group
+            report["independent_components"] = component_count
+            report["failed_component"] = int(group)
+            report["joint_fallback"] = False
+            report["total_vertices"] = len(vertices)
+            report["total_affected_cells"] = affected_count
+            return None, report
         if defer_large_solve and 3*len(vertices)*affected_count > _LARGE_REPAIR_MATRIX:
             return None, {'attempted': attempted, 'reason': 'deferred_large_repair',
                           'vertices': len(vertices), 'affected_cells': affected_count,
                           'independent_components': component_count}
         correction, statistics = _repair_displacement(base, indices, determinants, len(vertices), audit, movement_limit)
-        statistics["joint_fallback"] = component_count > 1
+        statistics["joint_fallback"] = False
     statistics["independent_components"] = component_count
     if correction is None:
         return None, statistics

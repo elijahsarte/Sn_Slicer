@@ -48,6 +48,25 @@ class OverlayIndex:
         pass
 
 
+def _fast_record_copy(value, depth=0):
+    if depth > 12:
+        return deepcopy(value)
+    kind = type(value)
+    if kind in (type(None), bool, int, float, str, bytes):
+        return value
+    if isinstance(value, np.generic):
+        return value
+    if kind is dict:
+        return {k: _fast_record_copy(v, depth+1) for k, v in value.items()}
+    if kind is list:
+        return [_fast_record_copy(v, depth+1) for v in value]
+    if kind is tuple:
+        return tuple(_fast_record_copy(v, depth+1) for v in value)
+    if kind is np.ndarray:
+        return value.copy()
+    return deepcopy(value)
+
+
 class TrialAudit:
     """Buffer chronological events until the *whole* candidate is accepted."""
     def __init__(self, owner):
@@ -75,7 +94,8 @@ class TrialAudit:
         if len(self.records)>=self.records_limit:
             raise PlanningError('RECOVERY_TRIAL_LIMIT','Speculative edge journal reached its bounded capacity',
                                 records_limit=self.records_limit)
-        self.records.append((name, deepcopy(args), deepcopy(kwargs), deepcopy(_context.get())))
+        self.records.append((name, _fast_record_copy(args), _fast_record_copy(kwargs),
+                             _fast_record_copy(_context.get())))
 
     def emit(self, *a, **k): self._record('emit', a, k)
     def set_state(self, *a, **k): self._record('set_state', a, k)

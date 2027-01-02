@@ -1,3 +1,75 @@
+# 2027-01-01.431 — exact unmoved-cell stretch pruning, smallest-first disconnected repair, no redundant joint fallback, and fast TrialAudit copy
+
+## Previous behavior and exact evidence
+
+Wave-1 logs across models 10–15 (`8bba13d` / `.426`) showed:
+
+- `field.local_untangle` accounted for `245.04 s` (22.2%) on `10.stl`,
+  `477.99 s` (44.1%) on `13.stl`, and `176.81 s` (16.3%) on `14.stl`.
+- Across `10.stl`/`13.stl`/`14.stl`, `geodesic_build_coordinate` ran SLSQP
+  repairs that succeeded `315/885`, `499/830`, and `175/240` times, yet
+  `0` repaired candidates were accepted — many were rejected immediately
+  afterward solely for `overstretched_cells > 0` (`max_ratio = 9.24..796.59`)
+  at cells untouched by local untangling.
+- In `untangle_local`, when `component_count > 1` and one strictly isolated
+  component failed `_repair_displacement`, the code still fell through to a
+  coupled joint SLSQP solve on all components combined. Across all six wave-1
+  models, `joint_fallback=True` succeeded `0/107` times in `geodesic` repairs
+  and `0/164` times in `deformation_repair` events (`0/271` total).
+- `TrialAudit._record` invoked `copy.deepcopy` three times per buffered
+  event (`args`, `kwargs`, `_context.get()`).
+
+## New behavior
+
+- `untangle_local` (`sn_slicer/deformation.py`) now accepts an optional
+  `max_ratio=None` bound. Because vertices outside `vertices` never move,
+  determinant ratios on `~affected` cells are bit-for-bit invariant under
+  local repair. If any unmoved cell is non-finite or strictly exceeds
+  `max_ratio`, `untangle_local` exits immediately with
+  `reason="overstretched_at_unmoved_cell"`. Both `field.py` call sites
+  (`inspect_geodesic` and the `volume_weighted_gradient` fallback) pass
+  `max_ratio=MAXIMUM_VOLUME_STRETCH`.
+- Disconnected repair components are now solved in ascending order of
+  `3 * len(members) * affected_cells` so small infeasible components fail
+  before larger solves run.
+- Because the objective (`0.5 * ||delta||^2`), box bounds (`[-1, 1]`),
+  initial guess (`0`), and cell constraints are strictly separable across
+  disconnected components, when an isolated component runs
+  `_repair_displacement` and fails (not deferred), `untangle_local` returns
+  that failure directly (`joint_fallback=False`, `failed_component=<id>`)
+  instead of launching a larger coupled SLSQP solve.
+- `TrialAudit._record` (`sn_slicer/deposition_recovery.py`) uses
+  `_fast_record_copy` for primitives, `np.generic`, `dict`, `list`, `tuple`,
+  and `np.ndarray` (falling back to `copy.deepcopy` for other types or
+  nesting depth > 12). On a 5,000-record synthetic event payload containing
+  nested dicts/lists/tuples/ndarrays, copy time dropped from `0.1751 s` to
+  `0.0788 s` (`2.22x`).
+
+## Files
+
+- `sn_slicer/deformation.py`
+- `sn_slicer/field.py`
+- `sn_slicer/deposition_recovery.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+- `tests/test_untangle_bounds_v431.py`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_untangle_bounds_v431.py tests/Examples/test_benchy_preparation.py tests/Examples/test_stress03_geodesic_v274.py tests/test_geodesic_scale_bound_v430.py tests/test_deposition_recovery_v130.py tests/test_field_stretch_and_partition_v311.py` -> `31 passed` (`34.21 s`).
+
+## Remaining limitations
+
+- Non-convex SLSQP active-set quirks could theoretically behave differently
+  between an isolated component and a coupled solve on feasible but severely
+  ill-conditioned components; across all 271 wave-1 coupled fallbacks, none
+  succeeded.
+- Local untangling still runs when all overstretched cells are incident to
+  movable bad-cell vertices (those ratios can legitimately shrink during repair).
+- Deeply nested or custom Python objects inside `TrialAudit._record` continue
+  to fall back to `copy.deepcopy`.
+
+
 # 2027-01-01.430 — exact affine-z determinant pruning for upward geodesic scales
 
 ## Previous behavior and exact evidence

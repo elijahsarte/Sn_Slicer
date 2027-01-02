@@ -956,7 +956,8 @@ class RotationField:
             warped[fixed] = fixed_positions
             repaired, repair_statistics = untangle_local(self.original,self.cells,old_det,warped,fixed,audit,
                 repair_movement_limit, max_bad_cells=128,max_vertices=256,max_affected=12000,
-                minimum_z=minimum_build_z, defer_large_solve=self._defer_large_repairs)
+                minimum_z=minimum_build_z, max_ratio=MAXIMUM_VOLUME_STRETCH,
+                defer_large_solve=self._defer_large_repairs)
             if repair_statistics.get('reason') == 'deferred_large_repair':
                 self._has_deferred_repairs = True
             if repaired is not None:warped = repaired
@@ -1084,7 +1085,7 @@ class RotationField:
                     elif np.isfinite(warped).all():
                         repaired, repair_statistics = untangle_local(self.original, self.cells, old_det, warped, fixed, audit,
                             repair_movement_limit, ratios=ratios, minimum_z=minimum_build_z,
-                            defer_large_solve=self._defer_large_repairs)
+                            max_ratio=MAXIMUM_VOLUME_STRETCH, defer_large_solve=self._defer_large_repairs)
                         if repair_statistics.get('reason') == 'deferred_large_repair':
                             self._has_deferred_repairs = True
                         if repaired is not None:
