@@ -28,6 +28,59 @@ def support_predecessors(graph, seeds):
     return distance, predecessor
 
 
+def tet_face_adjacency(cells, centers):
+    """Vectorized shared-face adjacency matching dict first-owner pairing."""
+    n = len(cells)
+    if not n:
+        empty = np.empty(0, dtype=np.int64)
+        return empty, empty, np.empty(0, dtype=float)
+    c_sorted = np.sort(np.asarray(cells, dtype=np.int64), axis=1)
+    all_faces = np.vstack((c_sorted[:, (0, 1, 2)],
+                           c_sorted[:, (0, 1, 3)],
+                           c_sorted[:, (0, 2, 3)],
+                           c_sorted[:, (1, 2, 3)]))
+    cell_ids = np.tile(np.arange(n, dtype=np.int64), 4)
+    all_faces = np.ascontiguousarray(all_faces, dtype=np.int64)
+    view = all_faces.view([('a', np.int64), ('b', np.int64), ('c', np.int64)]).ravel()
+    order = np.argsort(view, kind='mergesort')
+    v_ord = view[order]
+    c_ord = cell_ids[order]
+    first = np.empty(len(v_ord), dtype=bool)
+    first[0] = True
+    first[1:] = v_ord[1:] != v_ord[:-1]
+    dup = ~first
+    if not dup.any():
+        empty = np.empty(0, dtype=np.int64)
+        return empty, empty, np.empty(0, dtype=float)
+    group_first = np.maximum.accumulate(np.where(first, np.arange(len(v_ord), dtype=np.int64), 0))
+    ii = c_ord[group_first[dup]]
+    jj = c_ord[dup]
+    weights = np.linalg.norm(centers[ii] - centers[jj], axis=1)
+    return ii, jj, weights
+
+
+@timed('field.support_predecessors')
+def support_predecessors_csr(ii, jj, weights, count, seeds):
+    """Multi-source shortest-path predecessors via C-level SciPy CSR Dijkstra."""
+    from scipy.sparse import csr_matrix
+    from scipy.sparse.csgraph import dijkstra
+
+    seed_arr = np.asarray(seeds, dtype=np.int64)
+    if not len(seed_arr):
+        raise ValueError('sources must not be empty')
+    if len(ii):
+        rows = np.concatenate((ii, jj))
+        cols = np.concatenate((jj, ii))
+        vals = np.concatenate((weights, weights))
+        adjacency = csr_matrix((vals, (rows, cols)), shape=(count, count))
+    else:
+        adjacency = csr_matrix((count, count), dtype=float)
+    distance, pred, _ = dijkstra(adjacency, directed=False, indices=seed_arr,
+                                 min_only=True, return_predecessors=True)
+    predecessor = np.where(pred == -9999, -1, pred).astype(np.intp, copy=False)
+    return distance, predecessor
+
+
 def preferred_ancestors(predecessor, cell):
     """Use the same three-edge preferred ancestor and original fallbacks."""
     nearby = []

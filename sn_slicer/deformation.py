@@ -129,6 +129,8 @@ class GradientDeformation:
         self._direct_attempted = False
         self._solve_calls = 0
         self._prev_x = [None, None, None]
+        self._prev_b = [None, None, None]
+        self._prev_bsq = [0., 0., 0.]
         if direct:
             from .field_operators import DirectLeastSquares
             self.direct = DirectLeastSquares(self.operator)
@@ -156,13 +158,25 @@ class GradientDeformation:
         statistics = []
         for coordinate in range(3):
             audit.checkpoint()
-            result = lsqr(self.operator, rhs[:, coordinate], atol=1e-9, btol=1e-9, iter_lim=3000,
-                          x0=self._prev_x[coordinate])
+            b = rhs[:, coordinate]
+            x0 = None
+            prev_x = self._prev_x[coordinate]
+            prev_bsq = self._prev_bsq[coordinate]
+            if prev_x is not None and prev_bsq > 0.:
+                alpha = float(np.dot(b, self._prev_b[coordinate]) / prev_bsq)
+                if np.isfinite(alpha) and alpha != 0.:
+                    x0 = alpha * prev_x
+            result = lsqr(self.operator, b, atol=1e-9, btol=1e-9, iter_lim=3000, x0=x0)
             statistics.append({"coordinate": coordinate, "status": result[1], "iterations": result[2],
                                "residual_norm": result[3]})
             if result[1] not in (0, 1, 2):
                 return None, statistics
-            self._prev_x[coordinate] = result[0]
+            if np.isfinite(result[0]).all():
+                bsq = float(np.dot(b, b))
+                if bsq > 0. and np.isfinite(bsq):
+                    self._prev_x[coordinate] = result[0]
+                    self._prev_b[coordinate] = b.copy()
+                    self._prev_bsq[coordinate] = bsq
             warped[self.free, coordinate] += result[0]/self.scale
         return warped, statistics
 

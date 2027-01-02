@@ -269,7 +269,7 @@ def parent_witness(candidate, original, cells, jacobians, vertex_normals, substr
         batch, normals = np.asarray(points), np.asarray(normals)
         if surface_index is None:
             surface_index = SurfaceIndex(substrate)
-        closest, distance, _ = surface_index.closest_point(batch)
+        closest, distance, _ = surface_index.closest_point(batch, filter_sphere=True)
         delta = closest-batch
         axial = np.einsum("ij,ij->i", delta, normals)
         lateral = np.linalg.norm(delta-axial[:, None]*normals, axis=1)

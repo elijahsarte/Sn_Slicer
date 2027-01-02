@@ -585,20 +585,10 @@ class RotationField:
                                  np.full(len(self.cells),int(pv.CellType.TETRA),dtype=np.uint8),self.original)
         audit.checkpoint()
         centers = self.original[self.cells].mean(axis=1)
-        graph = nx.Graph()
-        graph.add_nodes_from(range(len(self.cells)))
-        faces, pairs = {}, []
-        # ADAPTED from main.ipynb cell 2, lines 52-71: neighbor graph. Shared
-        # face hashing replaces repeated VTK neighbor calls and retains weights.
-        for i, cell in enumerate(self.cells):
-            for face in itertools.combinations(cell, 3):
-                key = tuple(sorted(face))
-                if key in faces:
-                    j = faces[key]
-                    graph.add_edge(i, j, weight=float(np.linalg.norm(centers[i]-centers[j])))
-                    pairs.append((i, j))
-                else:
-                    faces[key] = i
+        from .field_operators import tet_face_adjacency
+        ii, jj, edge_weights = tet_face_adjacency(self.cells, centers)
+        pairs = np.column_stack((ii, jj)) if len(ii) else np.empty((0, 2), dtype=np.int64)
+        graph = None
         zmin = self.original[:, 2].min()
         seed_vertices = np.flatnonzero(self.original[:, 2] <= zmin+max(1e-5, settings.layer_height*0.1))
         if support_points is not None and len(support_points):
@@ -713,12 +703,18 @@ class RotationField:
         notebook_field = radial or support_points is None or not len(support_points)
         predecessor = None
         if notebook_field:
+            graph = nx.Graph()
+            graph.add_nodes_from(range(len(self.cells)))
+            if len(ii):
+                graph.add_weighted_edges_from(zip(ii.tolist(), jj.tolist(), edge_weights.tolist()))
             distance, paths = nx.multi_source_dijkstra(graph, set(seeds))
+            if len(distance) != len(self.cells):
+                raise PlanningError("DISCONNECTED_FIELD", "Some tetrahedra cannot reach the chunk's supporting surface")
         else:
-            from .field_operators import preferred_ancestors, support_predecessors
-            distance, predecessor = support_predecessors(graph, set(seeds))
-        if len(distance) != len(self.cells):
-            raise PlanningError("DISCONNECTED_FIELD", "Some tetrahedra cannot reach the chunk's supporting surface")
+            from .field_operators import preferred_ancestors, support_predecessors_csr
+            distance, predecessor = support_predecessors_csr(ii, jj, edge_weights, len(self.cells), seeds)
+            if not np.isfinite(distance).all():
+                raise PlanningError("DISCONNECTED_FIELD", "Some tetrahedra cannot reach the chunk's supporting surface")
         # Exact independent nearest-point queries in bounded point batches.
         # Trimesh's point/triangle expansion must not grow with every cell.
         if reused_faces is None:
@@ -1022,6 +1018,9 @@ class RotationField:
         strengths = ([1., 1.25, 1.5, 2., *[.5**i for i in range(1,8)]]
                      if settings.instruction_shortcut_version >= 5 else [.5**i for i in range(8)])
         if self._contact_mode=='preserve':strengths=[0.,*strengths]
+        prev_compat_x = [None, None, None]
+        prev_compat_b = [None, None, None]
+        prev_compat_bsq = [0., 0., 0.]
         for attempt, fraction in enumerate(strengths):
             if accepted:break
             audit.checkpoint()
@@ -1061,12 +1060,26 @@ class RotationField:
                 solver_statistics = {"solver": "verified_sparse_factorization"}
             else:
                 for d in range(3):
-                    if not np.any(rhs[:, d]):
+                    b = rhs[:, d]
+                    if not np.any(b):
                         solver_statistics.append({"coordinate": d, "status": 0, "iterations": 0})
                         continue
-                    result = lsqr(free_operator, rhs[:, d], atol=1e-9, btol=1e-9, iter_lim=3000)
+                    x0 = None
+                    prev_x = prev_compat_x[d]
+                    prev_bsq = prev_compat_bsq[d]
+                    if prev_x is not None and prev_bsq > 0.:
+                        alpha = float(np.dot(b, prev_compat_b[d]) / prev_bsq)
+                        if np.isfinite(alpha) and alpha != 0.:
+                            x0 = alpha * prev_x
+                    result = lsqr(free_operator, b, atol=1e-9, btol=1e-9, iter_lim=3000, x0=x0)
                     solver_statistics.append({"coordinate": d, "status": result[1], "iterations": result[2]})
                     if result[1] not in (0, 1, 2): linear_ok = False
+                    elif np.isfinite(result[0]).all():
+                        bsq = float(np.dot(b, b))
+                        if bsq > 0. and np.isfinite(bsq):
+                            prev_compat_x[d] = result[0]
+                            prev_compat_b[d] = b.copy()
+                            prev_compat_bsq[d] = bsq
                     linear[free, d] += result[0]
             candidates = []
             if attempt == 0 and linear_ok and np.any(rotation_vectors) and len(free):

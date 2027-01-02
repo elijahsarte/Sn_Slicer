@@ -1,3 +1,80 @@
+# 2027-01-01.453 — vectorized tet adjacency, CSR Dijkstra, projected LSQR warm starts, and SurfaceIndex sphere-AABB filter
+
+## Previous behavior and exact evidence
+
+- On wave-6b `stress_15/10.stl` (`498.7 s`), `field.initialize` took `116.11 s`
+  exclusive across `103` calls (`450.13 s` inclusive) and `field.support_predecessors`
+  took `14.82 s` (`152.78 ms/call`). `RotationField._initialize` built a
+  NetworkX graph via pure-Python `itertools.combinations` + `tuple(sorted(face))`
+  + `np.linalg.norm` per face and ran `nx.dijkstra_predecessor_and_distance` on
+  every attached chunk. On wave-5 `13.stl` (`4,854.3 s`), `field.initialize`
+  reached `471.40 s` exclusive across `591` calls.
+- On wave-6b `11.stl` (`583.6 s`), `field.compatibility_lsqr` took `33.69 s`
+  (`2.25 s/call`), on `10.stl` `27.44 s`, and `GradientDeformation.solve` used
+  unscaled `prev_x` warm starts from `.452`. Every `compatibility_lsqr` call
+  started cold from `x0 = None` across adjacent field strengths.
+- On wave-6b `11.stl`, `support.parent_section` took `151.23 s` exclusive
+  (`760 ms/call`), and on wave-5 `13.stl` `392.03 s`. In
+  `SurfaceIndex.closest_point`, querying the R-tree cube of half-width
+  `d_v + tol.merge` expands `266` candidate triangles/point on dense meshes
+  (blowing L3 cache on large batches) even though ~84% lie outside the inscribed
+  sphere of radius `d_v + tol.merge`.
+
+## New behavior
+
+- **`sn_slicer/field_operators.py`**: added `tet_face_adjacency(cells, centers)`
+  (vectorized sorted-face structured-view pairing matching dict first-owner
+  semantics) and `support_predecessors_csr(ii, jj, weights, count, seeds)`
+  using `scipy.sparse.csgraph.dijkstra`. Retained `support_predecessors`
+  unchanged for callers requiring NetworkX tie order.
+- **`sn_slicer/field.py`**: replaced the pure-Python neighbor loop with
+  `tet_face_adjacency`, constructed `nx.Graph` lazily only for
+  `notebook_field=True`, used `support_predecessors_csr` with
+  `np.isfinite(distance).all()` for attached chunks, and added projected warm
+  starts (`x0 = alpha * prev_x`, `alpha = dot(b, prev_b) / dot(prev_b, prev_b)`)
+  for `compatibility_lsqr` while preserving `atol=1e-9, btol=1e-9, iter_lim=3000`
+  (SciPy `lsqr` keeps `bnorm = ||b||`).
+- **`sn_slicer/deformation.py`**: upgraded `GradientDeformation.solve` from raw
+  `prev_x` to projected `x0 = alpha * prev_x` warm starts, caching only finite
+  converged solutions with positive finite RHS norm.
+- **`sn_slicer/proximity.py` & `sn_slicer/field_substrate.py`**: added lazy
+  `_tri_lo`/`_tri_hi` bounds and optional `filter_sphere=False` keyword on
+  `SurfaceIndex.closest_point`. Default `False` preserves exact Trimesh `tid`
+  tie ordering (`_nearest_field_faces`). When `filter_sphere=True` and
+  `len(hit_ids) >= 2048`, exact sphere-vs-AABB pruning drops triangles with
+  `dbox2 > (r^2 + 2*tol.merge)*(1+1e-12) + 1e-16` (with per-point empty-filter
+  fallback). Enabled `filter_sphere=True` in `parent_witness.contact`, which
+  discards face IDs.
+
+## Files
+
+- `sn_slicer/field_operators.py`
+- `sn_slicer/field.py`
+- `sn_slicer/deformation.py`
+- `sn_slicer/proximity.py`
+- `sn_slicer/field_substrate.py`
+- `sn_slicer/algorithm.py`
+- `tests/test_field_csr_and_sphere_v453.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+
+## Validation
+
+- Matched synthetic benchmarks (concurrent 6-model load):
+  - 26,302-cell Delaunay tet mesh (1,120 seeds): graph build `0.966 s -> 0.229 s` (`4.2x`), Dijkstra `0.390 s -> 0.009 s` (`42.7x`), combined `1.356 s -> 0.238 s` (`5.7x`, `max_dist_diff = 7.1e-15`).
+  - 4,000-vertex `centered_cells` `compatibility_lsqr` over `[1, 1.25, 1.5, 2, 0.5, 0.25, 0.125]`: `25.659 s (2117 it) -> 22.079 s (1875 it)` (`1.16x`, `max_diff = 4.13e-8`).
+  - 20,480-face icosphere `SurfaceIndex.closest_point(1000 pts)`: `1.111 s -> 0.195 s` (`5.69x`; `374,072 -> 60,527` candidates = `16.2%` retained; `max_c_err = 0.0`, `max_d_err = 1.11e-16`). On 64-pt batches: `0.248 s -> 0.244 s` (`1.02x`).
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_field_csr_and_sphere_v453.py tests/test_surface_index_v451.py tests/test_field_operators.py tests/test_ray_membership_v443.py tests/test_hadamard_and_phase_scale_v436.py tests/test_untangle_bounds_v431.py tests/test_support_interval_v449.py tests/test_parent_bulk_and_lazy_direct_v439.py tests/test_field_charts.py` -> `32 passed` (`4.80 s`).
+
+## Remaining limitations
+
+- `SurfaceIndex` sphere-AABB filtering saves most time when candidate counts
+  exceed L3 cache (`>= 2048`); small 64-point batches remain R-tree-bound.
+- `csgraph.dijkstra` can break exact floating-point distance ties differently
+  from NetworkX (`max_dist_diff = 7.1e-15`); the notebook radial path still
+  uses NetworkX `multi_source_dijkstra`.
+- Live stress runs on `.436`/`.440`/`.448` have not yet restarted on `.453`.
+
+
 # 2027-01-01.452 — direct-trig cached wrist orientation branches and warm-started GradientDeformation LSQR
 
 ## Previous behavior and exact evidence

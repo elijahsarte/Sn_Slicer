@@ -32,8 +32,10 @@ class SurfaceIndex:
         self.tree = mesh.triangles_tree
         self.vertices = cKDTree(mesh.vertices[mesh.referenced_vertices])
         self.face_normals = mesh.face_normals
+        self._tri_lo = None
+        self._tri_hi = None
 
-    def closest_point(self, points):
+    def closest_point(self, points, *, filter_sphere=False):
         points = np.asanyarray(points, dtype=np.float64)
         if points.ndim != 2 or points.shape[1] != 3:
             raise ValueError("points must be (n,3)!")
@@ -45,13 +47,40 @@ class SurfaceIndex:
         bounds = np.column_stack((points - distance_vertex, points + distance_vertex))
         try:
             hit_ids, hit_counts = self.tree.intersection_v(bounds[:, :3], bounds[:, 3:])
-            candidates = np.array_split(hit_ids, np.cumsum(hit_counts)[:-1])
+            candidates = np.array_split(hit_ids, np.cumsum(hit_counts)[:-1]) if not filter_sphere else None
         except BaseException:
             # Same fallback as trimesh.proximity.nearby_faces.
             candidates = [list(self.tree.intersection(b)) for b in bounds]
-        lengths = list(map(len, candidates))
-        all_candidates = np.concatenate(candidates)
-        tile_idxs = np.repeat(np.arange(count), lengths)
+            hit_ids = hit_counts = None
+        if filter_sphere and hit_ids is not None and len(hit_ids) >= 2048:
+            if self._tri_lo is None:
+                self._tri_lo = self.triangles.min(axis=1)
+                self._tri_hi = self.triangles.max(axis=1)
+            tile_idxs = np.repeat(np.arange(count), hit_counts)
+            p_rep = points[tile_idxs]
+            clamped = np.clip(p_rep, self._tri_lo[hit_ids], self._tri_hi[hit_ids])
+            delta_box = p_rep - clamped
+            dbox2 = np.einsum('ij,ij->i', delta_box, delta_box)
+            # Keep every triangle inside the vertex sphere and any runner-up
+            # within trimesh's squared-distance tie-break margin.
+            r2 = (distance_vertex[:, 0] ** 2 + 2.0 * trimesh_tol.merge) * (1.0 + 1e-12) + 1e-16
+            keep = dbox2 <= r2[tile_idxs]
+            f_counts = np.bincount(tile_idxs[keep], minlength=count)
+            if np.all(f_counts > 0):
+                all_candidates = hit_ids[keep]
+                tile_idxs = tile_idxs[keep]
+                lengths = f_counts.tolist()
+            else:
+                all_candidates = hit_ids
+                lengths = hit_counts.tolist()
+        elif filter_sphere and hit_ids is not None:
+            all_candidates = hit_ids
+            lengths = hit_counts.tolist()
+            tile_idxs = np.repeat(np.arange(count), hit_counts)
+        else:
+            lengths = list(map(len, candidates))
+            all_candidates = np.concatenate(candidates)
+            tile_idxs = np.repeat(np.arange(count), lengths)
         query_point = points[tile_idxs, :]
         query_tri = self.triangles[all_candidates]
         query_close = closest_point(query_tri, query_point)
@@ -70,13 +99,14 @@ class SurfaceIndex:
         check_distance = np.ptp(two_dists, axis=1) < trimesh_tol.merge
         check_magnitude = np.all(np.abs(two_dists) > trimesh_tol.merge, axis=1)
         c_mask = np.bitwise_and(check_distance, check_magnitude)
-        normals = self.face_normals[two_candidates[c_mask]]
-        vectors = query_vector[idxs[c_mask]] / two_dists[c_mask].reshape(-1, 2, 1) ** 0.5
-        dots = (normals * vectors).sum(axis=2)
-        c_idxs = dots.argmax(axis=1)
-        result_tid[c_mask] = two_candidates[c_mask, c_idxs]
-        result_distance[c_mask] = two_dists[c_mask, c_idxs]
-        result_close[c_mask] = two_points[c_mask, c_idxs]
+        if c_mask.any():
+            normals = self.face_normals[two_candidates[c_mask]]
+            vectors = query_vector[idxs[c_mask]] / two_dists[c_mask].reshape(-1, 2, 1) ** 0.5
+            dots = (normals * vectors).sum(axis=2)
+            c_idxs = dots.argmax(axis=1)
+            result_tid[c_mask] = two_candidates[c_mask, c_idxs]
+            result_distance[c_mask] = two_dists[c_mask, c_idxs]
+            result_close[c_mask] = two_points[c_mask, c_idxs]
         result_distance **= 0.5
         return result_close, result_distance, result_tid
 
