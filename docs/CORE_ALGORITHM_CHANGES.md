@@ -1,3 +1,102 @@
+# 2027-01-01.444 — sweep-line interval index, Clipper2 polygon recovery, seam hiding, bridge span angle, TSP 2-opt, volumetric flow clamp, and 9-axis helper
+
+## Previous behavior and exact evidence
+
+After auditing the 12 modern slicer algorithms requested by the user against
+our 9-axis architecture (XYZ linear + bed A/B/C roll/pitch/yaw + arm
+HeadX/HeadY/HeadZ roll/pitch/yaw) and the three golden geometric objectives
+(displacement negativity, approach angle, TCP distance):
+
+- `HorizontalSections` (`sn_slicer/geometry.py`) scanned every triangle on
+  every plane query (`O(N * M)`), and `conventional_paths` did not use it.
+- `area_region` (`sn_slicer/geometry.py`) had no Clipper2-backed recovery when
+  Shapely/GEOS raised `GEOSException` on messy self-intersecting rings.
+- `conventional_paths` (`sn_slicer/conventional.py`) started every closed wall
+  loop at Shapely's arbitrary vertex `0`, used fixed 0/90 deg parity on
+  advancing roof bridges, and used greedy nearest-start ordering without open
+  fill-line endpoint reversal or 2-opt.
+- `export.gcode` (`sn_slicer/export.py`) wrote constant-speed `G93` durations
+  with no optional volumetric melt-rate clamp or minimum layer time.
+- `sn_slicer/config.py` exposed only the 6-axis `default_machine()` helper
+  (retained untouched because `kinematics._is_cartesian_bed()` and existing
+  unit tests reference it); all stress runs `10`–`15` already use the 9-axis
+  `examples/stress_15/profiles/01.json`.
+
+## New behavior
+
+- **Sweep-line interval index** (`sn_slicer/geometry.py`,
+  `sn_slicer/conventional.py`): `HorizontalSections` sorts triangles once by
+  `min_z` and stores `prefix_max = np.maximum.accumulate(s_max)` (enabled for
+  `>= 1,024` faces). `section()` narrows candidates with two `O(log N)`
+  `searchsorted` bounds and preserves ascending face IDs. Wired into
+  `conventional_paths`. Matched benchmark on `stress_15/15.stl` (`308,540`
+  faces, `60` planes): `0.0566 s -> 0.0010 s` (`55.95x`, exact hit match
+  `96,266`).
+- **Clipper2-backed polygon recovery** (`sn_slicer/geometry.py`): added
+  `clipper_boolean(a, b, op)` using `manifold3d.CrossSection` (Clipper2
+  engine, `FillRule.EvenOdd`) and wired it as the `GEOSException` fallback in
+  `area_region`.
+- **Interior-concavity seam hiding** (`sn_slicer/conventional.py`):
+  `hide_seam(ring_xy, reference)` rotates closed wall rings (CCW outers and
+  CW holes) to the sharpest concave interior corner (tie-broken by proximity
+  to `reference`), gated by `Settings.seam_hiding` (skipped on `homogeneous`
+  shortcut chunks).
+- **Bridge shortest-span angle** (`sn_slicer/conventional.py`):
+  `bridge_span_direction(roof)` inspects `minimum_rotated_rectangle` so
+  advancing solid closing rows align to the shorter span axis before raster
+  generation (gated by `Settings.optimize_bridge_angle`; template caching is
+  skipped on rotated roof layers).
+- **Bounded TSP 2-opt & open-line reversal** (`sn_slicer/conventional.py`):
+  `_ordered_paths(..., allow_tsp=...)` reverses open `infill`/`solid` paths
+  with `front=None` when entering at the far end is shorter and runs up to
+  3 passes of 2-opt inside each immutable ordering tier (`<= 256` segments).
+  Default `allow_tsp=False` preserves exact historical ordering for direct
+  callers and tests; `conventional_paths` enables it via
+  `Settings.tsp_path_ordering` when not `homogeneous` or `advancing`.
+- **Volumetric melt-rate clamp & min layer time** (`sn_slicer/config.py`,
+  `sn_slicer/export.py`): added opt-in `max_volumetric_flow_mm3_s` and
+  `min_layer_time_s` (defaults `0.0` so existing replays/timings remain
+  unchanged). `_timed_instructions` clamps `G93` durations without altering
+  any joint coordinate, pose, normal, or collision check.
+- **9-axis reference helper** (`sn_slicer/config.py`): added
+  `default_nine_axis_machine()` (XYZ + bed A/B/C + arm HeadX/HeadY/HeadZ).
+
+## Intentionally declined (fit / N-axis judgment)
+
+- **Space-filling curves (Hilbert, Archimedean, Octagram)**: cosmetic top
+  finish only; frequent 90 deg turns hurt 9-axis direct interpolation and
+  bridge alignment.
+- **Gyroid & Lightning infill**: current stress runs use `hollow=True` shells
+  where `brace_hollow_shells` already provides targeted internal backing.
+- **Planar `G2/G3` arc export**: incompatible with arbitrary 9-axis joint
+  trajectories (`G1` + `G93` inverse-time joint space is required).
+- **2D planar visibility-graph combing**: does not certify 3D cone/arm
+  clearance when bed and arm rotate; kept full 9-axis RRT-Connect (`routing.py`).
+- **Full Voronoi Arachne perimeter rewrite**: `gap_fill.py` already handles
+  medial-axis narrow-wall fill with exact GEOS clearance.
+
+## Files
+
+- `sn_slicer/geometry.py`
+- `sn_slicer/conventional.py`
+- `sn_slicer/config.py`
+- `sn_slicer/export.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+- `tests/test_modern_slicer_algorithms_v442.py`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_modern_slicer_algorithms_v442.py tests/test_contour_kinematics_v99.py tests/test_shortcut_interval_v128.py tests/test_section_area_v145.py tests/test_instruction_blocks.py -k "not gui"` -> `83 passed` across all affected modules (`8.86 s`; 2 unrelated pre-existing failures in `test_section_area_v145.py` where `field_charts.py:164` accesses `chunk.support_points` on a `SimpleNamespace` stub; 1 `qtbot` test deselected headless).
+
+## Remaining limitations
+
+- `bridge_span_direction` snaps to the better orthogonal raster axis (0 or
+  90 deg) rather than arbitrary rotated infill angles.
+- `min_layer_time_s` scales instruction durations uniformly per layer rather
+  than inserting firmware acceleration/junction-deviation trapezoidal profiles.
+
+
 # 2027-01-01.443 — thin near-axis rays for parent-contact membership
 
 ## Previous behavior and exact evidence

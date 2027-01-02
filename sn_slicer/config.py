@@ -228,6 +228,11 @@ class Settings(Model):
     text_log_detail: Literal["summary", "full"] = "summary"
     log_math: bool = False
     instruction_math: bool = False
+    max_volumetric_flow_mm3_s: float = Field(default=0.0, ge=0.0, le=500.0)
+    min_layer_time_s: float = Field(default=0.0, ge=0.0, le=600.0)
+    seam_hiding: bool = True
+    tsp_path_ordering: bool = True
+    optimize_bridge_angle: bool = True
     log_solver_iterations: bool = False
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
@@ -285,6 +290,28 @@ def default_machine() -> Machine:
     for letter, vector, limit in [("A", ("1", "0", "0"), 110), ("B", ("0", "1", "0"), 110), ("C", ("0", "0", "1"), 360)]:
         axes.append(Axis(name=letter, letter=letter, component="bed", minimum=-limit, maximum=limit, speed=40, transforms=[Transform(vector=vector)]))
     return Machine(components=components, axes=axes)
+
+
+def default_nine_axis_machine() -> Machine:
+    """Reference 9-axis machine: XYZ linear, bed A/B/C (RPY), and arm U/V/W (RPY)."""
+    components = [
+        Component(name="bed", geometry=Geometry(size=(220, 220, 8), offset=(0, 0, -4)), color="#dce5ee"),
+        Component(name="carriage_x", geometry=Geometry(kind="none"), collision=False),
+        Component(name="carriage_y", parent="carriage_x", geometry=Geometry(kind="none"), collision=False),
+        Component(name="carriage_z", parent="carriage_y", geometry=Geometry(kind="none"), collision=False),
+        Component(name="nozzle", parent="arm", geometry=Geometry(kind="cone", radius=1, height=3, offset=(0, 0, 3)), color="#eab66d", ignore_collisions_with=["arm"]),
+        Component(name="arm", parent="carriage_z", geometry=Geometry(size=(4, 4, 4), offset=(0, 0, 5)), color="#7a94a8", ignore_collisions_with=["nozzle"]),
+    ]
+    axes = []
+    for i, letter in enumerate("XYZ"):
+        vector = ["0", "0", "0"]
+        vector[i] = "q"
+        axes.append(Axis(name=letter, letter=letter, component=f"carriage_{letter.lower()}", unit="mm", minimum=-180, maximum=350 if i == 2 else 180, home=120 if i == 2 else 0, speed=100, transforms=[Transform(kind="translate", vector=tuple(vector))]))
+    for letter, vector, limit in [("A", ("1", "0", "0"), 110), ("B", ("0", "1", "0"), 110), ("C", ("0", "0", "1"), 360)]:
+        axes.append(Axis(name=letter, letter=letter, component="bed", minimum=-limit, maximum=limit, speed=120, transforms=[Transform(vector=vector)]))
+    for name, letter, vector in [("HeadX", "U", ("1", "0", "0")), ("HeadY", "V", ("0", "1", "0")), ("HeadZ", "W", ("0", "0", "1"))]:
+        axes.append(Axis(name=name, letter=letter, component="arm", minimum=-180, maximum=180, speed=15, transforms=[Transform(vector=vector)]))
+    return Machine(name="XYZ carriage / three-axis rotary bed / three-axis rotary arm", components=components, axes=axes)
 
 
 def settings_from_saved(data):

@@ -136,6 +136,36 @@ def export_gcode_sidecar(plan, proprietary_path):
             'controller_requirement':'G93 inverse-time feed and every configured mapped axis'}
 
 
+def _timed_instructions(instructions, machine, settings):
+    """Apply optional volumetric melt-rate clamping and minimum layer time."""
+    max_flow = float(getattr(settings, "max_volumetric_flow_mm3_s", 0.0) or 0.0)
+    min_layer_time = float(getattr(settings, "min_layer_time_s", 0.0) or 0.0)
+    if max_flow <= 0.0 and min_layer_time <= 0.0:
+        return [float(inst.seconds) for inst in instructions]
+    filament_area = np.pi * (float(machine.filament_diameter) * 0.5) ** 2
+    durations = []
+    for inst in instructions:
+        sec = float(inst.seconds)
+        if max_flow > 0.0 and inst.extrusion > 0.0:
+            vol = float(inst.extrusion) * filament_area
+            sec = max(sec, vol / max_flow)
+        durations.append(sec)
+    if min_layer_time > 0.0 and instructions:
+        start = 0
+        while start < len(instructions):
+            key = (instructions[start].chunk, instructions[start].layer)
+            end = start + 1
+            while end < len(instructions) and (instructions[end].chunk, instructions[end].layer) == key:
+                end += 1
+            total = sum(durations[start:end])
+            if 0.0 < total < min_layer_time:
+                factor = min_layer_time / total
+                for i in range(start, end):
+                    durations[i] *= factor
+            start = end
+    return durations
+
+
 def gcode(plan, machine):
     # OUTPUT CONVENTION ADAPTED from main.ipynb cell 18, lines 8-73:
     # absolute joint coordinates, relative E and G93 inverse-time F. Unlike the
@@ -147,7 +177,8 @@ def gcode(plan, machine):
     previous_context = None
     letters = tuple(a.letter for a in machine.axes)
     motion_template = "G1 "+" ".join(letter+"{:.6f}" for letter in letters)+" E{:.6f} F{:.6f}"
-    for instruction in plan.instructions:
+    durations = _timed_instructions(plan.instructions, machine, plan.settings)
+    for instruction, seconds in zip(plan.instructions, durations):
         context = (instruction.chunk, instruction.layer, instruction.mode, instruction.kind)
         if context != previous_context:
             lines.append(f"; {instruction.chunk} layer={instruction.layer} mode={instruction.mode} operation={instruction.kind}")
@@ -155,12 +186,12 @@ def gcode(plan, machine):
         # ADAPTED inverse-time formula from main.ipynb cell 17, lines 118-123.
         # G1 also for travel: some controllers ignore G93 on G0.
         if len(instruction.joints) == len(letters):
-            lines.append(motion_template.format(*instruction.joints, instruction.extrusion, 60/instruction.seconds))
+            lines.append(motion_template.format(*instruction.joints, instruction.extrusion, 60/seconds))
         else:
             # Preserve the direct helper's historical zip behavior. Export
             # rejects malformed joint counts before reaching this function.
             axes = " ".join(f"{letter}{v:.6f}" for letter,v in zip(letters,instruction.joints))
-            lines.append(f"G1 {axes} E{instruction.extrusion:.6f} F{60/instruction.seconds:.6f}")
+            lines.append(f"G1 {axes} E{instruction.extrusion:.6f} F{60/seconds:.6f}")
     lines.extend(["G94", "; END complete plan"])
     if machine.end_gcode.strip():
         lines.extend(machine.end_gcode.splitlines())
