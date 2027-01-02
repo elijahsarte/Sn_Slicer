@@ -1,3 +1,55 @@
+# 2027-01-01.436 — exact Hadamard infeasibility precheck, repair deferral tuning, and non-flat near-miss phase scaling
+
+## Previous behavior and exact evidence
+
+Live wave-3 `performance.json` on `14.stl` (`.433`, `260.1 s`) showed:
+
+- `field.local_untangle` still spent `84.28 s` (32.4%) in `171` calls —
+  dominated by single-component dense SLSQP problems (`v=68..78, ac=425..467`,
+  `3 * v * ac = 92,000..99,918`, just below `_LARGE_REPAIR_MATRIX = 100_000`)
+  hitting `status=8` (15×) and `status=9` (`maxiter=150`, 8×).
+- On `11.stl` (`chunk-002`, `excess_area_mm2=0.205788`) and `13.stl`
+  (`chunk-003`, `excess_area_mm2=0.205277`), the `.433` flat-only
+  `near_miss_retry` did not trigger because `fixed_positions[:, 2]` had
+  nonzero Z span (`support_min_z = -7.93e-5` on `11.stl`, `-2.62` on `13.stl`).
+
+## New behavior
+
+- `untangle_local` (`sn_slicer/deformation.py`) checks the exact Hadamard
+  determinant upper bound on every bad cell before invoking SLSQP: each
+  movable vertex moves by at most $\sqrt{3} \cdot L$, so
+  $|\det(e_1', e_2', e_3')| \le \prod_{j=1}^{3} (\|e_j\| + (m_j + m_0)\sqrt{3}L)$.
+  If this upper bound is strictly below `0.05 * |det0|` for any bad cell,
+  `untangle_local` exits immediately with
+  `reason="hadamard_infeasible_within_movement_limit"`.
+- Lowered `_LARGE_REPAIR_MATRIX` from `100_000` to `45_000` so expensive
+  dense single-component solves defer until after fast chart proposals finish
+  (every deferred chart is still retried with `defer_large_solve=False`).
+- Extended `near_miss_retry` in `sn_slicer/field.py` to non-flat attachments
+  by ramping only vertices strictly above `z_top = max(fixed_positions[:, 2])`
+  with scales `(1.05, 1.15, 1.25)`. Every fixed contact vertex stays unchanged
+  and every proposal passes the full unchanged `inspect()` gate.
+
+## Files
+
+- `sn_slicer/deformation.py`
+- `sn_slicer/field.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+- `tests/test_hadamard_and_phase_scale_v436.py`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_hadamard_and_phase_scale_v436.py tests/test_untangle_bounds_v431.py tests/test_near_miss_phase_scale_v433.py tests/Examples/test_benchy_preparation.py tests/Examples/test_stress03_geodesic_v274.py` -> `25 passed` (`12.40 s`).
+
+## Remaining limitations
+
+- Hadamard is a necessary (not sufficient) condition; tangled cells whose
+  individual edges are long enough may still enter SLSQP.
+- Non-flat Z-ramping still requires all physical, normal, support, and
+  inverse-map checks to pass on the full scaled volume.
+
+
 # 2027-01-01.435 — exact rigid SE(3) inverse in collision.check_pose and planner direct interpolation
 
 ## Previous behavior and exact evidence

@@ -17,7 +17,7 @@ from .performance import timed
 # constraint rows times scalar displacement variables, independent of topology.
 # SLSQP also pays a dense inequality-constraint QP per iteration, so medium
 # repairs above this product can take tens of seconds in one chart candidate.
-_LARGE_REPAIR_MATRIX = 100_000
+_LARGE_REPAIR_MATRIX = 45_000
 
 
 def attachment_distance(original, links, lengths, fixed, positions):
@@ -328,6 +328,23 @@ def untangle_local(original, cells, determinants, candidate, fixed, audit, movem
             return None, {"attempted": False, "reason": "overstretched_at_unmoved_cell",
                           "vertices": len(vertices), "affected_cells": affected_count,
                           "maximum_unmoved_ratio": float(np.max(unmoved_ratios))}
+    # Exact Hadamard upper bound: each movable vertex moves by at most
+    # sqrt(3) * movement_limit in Euclidean norm, so each edge vector e_j = p_j - p_0
+    # lengthens by at most (m_j + m_0) * sqrt(3) * movement_limit. If the product
+    # of those upper bounds falls below 0.05 * |det0| for any bad cell, no point
+    # in the box [-1, 1]^(3V) can lift that cell's ratio to 0.05.
+    bad_local = local[bad]
+    bad_pts = candidate[cells[bad]]
+    bad_edges = bad_pts[:, 1:] - bad_pts[:, 0, None]
+    edge_norms = np.linalg.norm(bad_edges, axis=2)
+    movable_mask = (bad_local >= 0).astype(float)
+    step_bound = (3.0 ** 0.5) * movement_limit
+    edge_bounds = edge_norms + (movable_mask[:, 1:] + movable_mask[:, 0, None]) * step_bound
+    hadamard_max = edge_bounds[:, 0] * edge_bounds[:, 1] * edge_bounds[:, 2]
+    if np.any(hadamard_max < 0.05 * np.abs(determinants[bad])):
+        return None, {"attempted": False, "reason": "hadamard_infeasible_within_movement_limit",
+                      "vertices": len(vertices), "affected_cells": affected_count,
+                      "bad_cells": int(len(bad))}
     base = candidate[cells[affected]]
     indices = local[affected]
     determinants = determinants[affected]

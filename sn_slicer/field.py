@@ -1153,29 +1153,47 @@ class RotationField:
             audit.checkpoint()
             _, base, statistics = geodesic_retry
             inspect_geodesic(base, statistics, 1.95)
-        if (not accepted and near_miss_retry is not None
-                and len(fixed_positions) > 0
-                and float(np.ptp(fixed_positions[:, 2])) <= 1e-12):
+        if not accepted and near_miss_retry is not None and len(fixed_positions) > 0:
             # A valid, non-folded candidate can miss support by a tiny margin
             # solely because of section phase or borderline overhang slope.
             # On a flat attachment plane, affine Z-scaling keeps every fixed
             # vertex exact and multiplies every cell ratio by the exact scale.
+            # On a non-flat attachment, ramp only z > max(fixed z) so every
+            # fixed contact vertex stays unchanged, then run full inspect().
             _, nm_base, nm_method, nm_fraction, nm_solver, nm_min_r, nm_max_r = near_miss_retry
-            low_z = float(fixed_positions[:, 2].min())
-            for scale in (0.95, 1.05, 1.15, 1.25, 1.5):
-                if nm_min_r * scale <= 0.05 or nm_max_r * scale > MAXIMUM_VOLUME_STRETCH:
-                    continue
-                audit.checkpoint()
-                scaled = nm_base.copy()
-                scaled[:, 2] = low_z + (scaled[:, 2] - low_z) * scale
-                scaled[fixed] = fixed_positions
-                meta = {**(nm_solver if isinstance(nm_solver, dict) else {'base_solver': nm_solver}),
-                        'base_method': nm_method, 'build_coordinate_scale': scale}
-                accepted, new_edges, ratios, surface_mesh = inspect(
-                    scaled, f"{nm_method}_phase_scale", nm_fraction, meta)
-                if accepted:
-                    warped, fraction, selected_method = scaled, nm_fraction, f"{nm_method}_phase_scale"
-                    break
+            flat_nm = float(np.ptp(fixed_positions[:, 2])) <= 1e-12
+            if flat_nm:
+                low_z = float(fixed_positions[:, 2].min())
+                for scale in (0.95, 1.05, 1.15, 1.25, 1.5):
+                    if nm_min_r * scale <= 0.05 or nm_max_r * scale > MAXIMUM_VOLUME_STRETCH:
+                        continue
+                    audit.checkpoint()
+                    scaled = nm_base.copy()
+                    scaled[:, 2] = low_z + (scaled[:, 2] - low_z) * scale
+                    scaled[fixed] = fixed_positions
+                    meta = {**(nm_solver if isinstance(nm_solver, dict) else {'base_solver': nm_solver}),
+                            'base_method': nm_method, 'build_coordinate_scale': scale, 'flat_affine': True}
+                    accepted, new_edges, ratios, surface_mesh = inspect(
+                        scaled, f"{nm_method}_phase_scale", nm_fraction, meta)
+                    if accepted:
+                        warped, fraction, selected_method = scaled, nm_fraction, f"{nm_method}_phase_scale"
+                        break
+            else:
+                z_top = float(fixed_positions[:, 2].max())
+                if float(nm_base[:, 2].max()) > z_top + 2.0 * settings.layer_height:
+                    above_top = nm_base[:, 2] > z_top
+                    for scale in (1.05, 1.15, 1.25):
+                        audit.checkpoint()
+                        scaled = nm_base.copy()
+                        scaled[above_top, 2] = z_top + (scaled[above_top, 2] - z_top) * scale
+                        scaled[fixed] = fixed_positions
+                        meta = {**(nm_solver if isinstance(nm_solver, dict) else {'base_solver': nm_solver}),
+                                'base_method': nm_method, 'build_coordinate_scale': scale, 'flat_affine': False}
+                        accepted, new_edges, ratios, surface_mesh = inspect(
+                            scaled, f"{nm_method}_phase_scale", nm_fraction, meta)
+                        if accepted:
+                            warped, fraction, selected_method = scaled, nm_fraction, f"{nm_method}_phase_scale"
+                            break
         if (not accepted and settings.instruction_shortcut_version >= 6
                 and not curved_support and float(np.ptp(fixed_positions[:, 2])) <= settings.chord_tolerance):
             # Original bounded fallback, not extracted from main.ipynb.  An
