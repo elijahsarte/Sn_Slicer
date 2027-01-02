@@ -1,4 +1,4 @@
-"""Geometry integrity for the new stress set; this is not a printability gate."""
+"""Geometry integrity for the new stress set; not a printability gate."""
 import hashlib
 import json
 from pathlib import Path
