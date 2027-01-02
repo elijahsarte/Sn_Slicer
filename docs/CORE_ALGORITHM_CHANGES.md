@@ -40,6 +40,8 @@ tests/Examples/test_stress20_gap_raster_v444.py tests/test_adaptive_gap_fill.py`
 passed all 14 tests in 8.40 seconds. This exercised the exact recorded raster
 and verified every generated minimum-width bead footprint remains covered by
 the target geometry.
+The same focused command was repeated with normal pytest plugin loading and
+`QT_QPA_PLATFORM=offscreen`; it passed all 14 tests in 8.96 seconds.
 
 A plugin-enabled `tests/Examples` run was stopped after 71 minutes 24 seconds
 to protect the two still-writing `.442` cohort runs when free disk space fell
