@@ -1,8 +1,9 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2027-01-01.456"
+ALGORITHM_REVISION = "2027-01-01.457"
 ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES.md"
 ALGORITHM_CHANGES = (
+    "skip-unused-bed-inverse-in-align-clearance-and-replace-remaining-hot-bed-frame-np-linalg-inv-calls-with-rigid-inverse-and-rigid-inverse-point",
     "use-rigid-inverse-point-and-scalar-part-point-interpolation-inside-deposition-segment-search",
     "use-rigid-inverse-omit-invariant-bed-frame-in-swept-pose-key-and-reuse-cached-tip-and-tool-up-vectors-in-collision-check-pose",
     "add-scalar-part-point-direct-interpolation-bypassing-forward-and-array-allocations-expand-bed-head-and-euler-lru-caches-and-use-direct-trig-for-periodic-branch-checks",

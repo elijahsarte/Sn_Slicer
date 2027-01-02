@@ -1,3 +1,44 @@
+# 2027-01-01.457 — skip wasted align_clearance bed inverse and replace remaining hot bed-frame np.linalg.inv calls
+
+## Previous behavior and exact evidence
+
+- On wave-4 `stress_15/12.stl` (`5,513.7 s`, `.436`), `deposition.align_clearance`
+  took `138.78 s` exclusive (`899,223` calls). Inside `_align_clearance_pose`,
+  line 1608 unconditionally computed `np.linalg.inv(candidate.pose.frames[bed])`
+  and `transform_points(...)` even when `source_endpoint` was provided, then
+  discarded the result; line 1579 also reconstructed `np.asarray(self.machine.tcp)`.
+- `_actual_point`, `endpoint_clearance_margin`, `clearance`, `travel_contact`,
+  `_continuous_affine_clear`, and `bead_separated` still used LAPACK
+  `np.linalg.inv` on proper rigid SE(3) bed frames.
+
+## New behavior
+
+- **`sn_slicer/planner.py`**: compute `target` in `_align_clearance_pose` via
+  `rigid_inverse_point` only when `source_endpoint is None`, reuse
+  `self.kinematics._tcp`, and use `rigid_inverse_point` in `_actual_point` and
+  the route annotation loop.
+- **`sn_slicer/collision.py` & `sn_slicer/material_collision.py`**: replace
+  remaining hot `np.linalg.inv` bed/component frame inversions with
+  `rigid_inverse` / `rigid_inverse_point` and reuse `_tip_local` /
+  `_tool_up_unit` in `clearance`.
+
+## Files
+
+- `sn_slicer/planner.py`
+- `sn_slicer/collision.py`
+- `sn_slicer/material_collision.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_material_collision.py tests/test_cached_sweep.py tests/test_cone_side_v262.py tests/test_continuous_cone_v132.py tests/test_highlevel_collision_v127.py tests/test_hotpath_v447.py tests/test_local_collision_radii.py tests/test_scalar_direct_interp_v454.py tests/test_deposition_recovery_v130.py` -> `55 passed` (`5.27 s`).
+
+## Remaining limitations
+
+- Non-hot cold paths (e.g., setup/recovery diagnostics) still use `np.linalg.inv`.
+
+
 # 2027-01-01.456 — rigid_inverse_point and scalar interpolation inside segment_search
 
 ## Previous behavior and exact evidence

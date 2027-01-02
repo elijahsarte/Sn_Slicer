@@ -3,7 +3,7 @@
 from .performance import timed
 import numpy as np
 from itertools import islice
-from .math3d import transform_points
+from .math3d import rigid_inverse, transform_points
 
 
 def _radial_norm(local):
@@ -48,7 +48,7 @@ def bead_separated(world,component,pose,material, *, matrix=None, tip_cut=0.,
     """
     if matrix is None:
         frames=pose.frames
-        matrix=np.linalg.inv(frames[world.machine.bed])@frames[component.name]
+        matrix=rigid_inverse(frames[world.machine.bed])@frames[component.name]
     bounds=world.bounds[component.name];rotation=matrix[:3,:3]
     middle=transform_points(matrix,bounds.mean(axis=0));extent=abs(rotation)@((bounds[1]-bounds[0])*.5)
     margin=0. if allow_touch else world.machine.clearance+1e-8

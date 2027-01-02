@@ -739,7 +739,7 @@ class CollisionWorld:
         components fall back to their exact component check.
         """
         cap=float(cap);best=cap
-        frames=pose.frames;inverse_bed=np.linalg.inv(frames[self.machine.bed])
+        frames=pose.frames;inverse_bed=rigid_inverse(frames[self.machine.bed])
         for a,b in self._collision_pairs:
             ka,kb=self._box_geometry[a.name],self._box_geometry[b.name]
             ca=transform_points(frames[a.name],ka[0]);cb=transform_points(frames[b.name],kb[0])
@@ -988,14 +988,14 @@ class CollisionWorld:
         already known. Otherwise the radius expands to the best margin found
         (bounded by cap), and the same exact distance predicate is evaluated.
         """
-        inverse_bed=np.linalg.inv(pose.frames[self.machine.bed]);best=float(cap)
+        inverse_bed=rigid_inverse(pose.frames[self.machine.bed]);best=float(cap)
         cap=float(cap)
         if cap<=0:return cap
         for component in self.components:
             if component.name==self.machine.bed:continue
             matrix=pose.frames[component.name];bounds=self.bounds[component.name]
             frame=inverse_bed@matrix
-            local_from_part=np.linalg.inv(matrix)@pose.frames[self.machine.bed]
+            local_from_part=rigid_inverse(frame)
             strict_cone=(getattr(self.settings,'strict_cone_tip_clearance',False) and component.name==self.machine.tool
                          and component.geometry.kind=='cone')
             local_contact=(transform_points(local_from_part,contact)
@@ -1013,7 +1013,7 @@ class CollisionWorld:
                         distances=np.minimum(distances,cone_distance(local,component.geometry)-radii)
                     if component.name==self.machine.tool and contact is not None and not strict_cone:
                         immediate=(np.linalg.norm(nearby-contact,axis=1)<=self.machine.contact_allowance+radii)
-                        immediate&=((local-np.asarray(self.machine.tcp))@unit(self.machine.tool_up)<self.machine.contact_allowance)
+                        immediate&=((local-self._tip_local)@self._tool_up_unit<self.machine.contact_allowance)
                         distances=distances[~immediate]
                     if len(distances):
                         component_best=float(distances.min())
@@ -1024,7 +1024,7 @@ class CollisionWorld:
 
     def travel_contact(self, pose, endpoints):
         """Use the nearest permitted tool-tip contact at a travel pose."""
-        tip_part = transform_points(np.linalg.inv(pose.frames[self.machine.bed]), pose.tip)
+        tip_part = rigid_inverse_point(pose.frames[self.machine.bed], pose.tip)
         distances = np.linalg.norm(np.asarray(endpoints)-tip_part, axis=1)
         index = int(np.argmin(distances))
         return endpoints[index] if distances[index] <= self.machine.contact_allowance else None
@@ -1052,8 +1052,8 @@ class CollisionWorld:
                 not all(i in ik.affine_translation_axes for i in np.flatnonzero(changed))):
             return False
         f0,f1=first.frames,last.frames
-        inverse0=np.linalg.inv(f0[self.machine.bed])
-        inverse1=np.linalg.inv(f1[self.machine.bed])
+        inverse0=rigid_inverse(f0[self.machine.bed])
+        inverse1=rigid_inverse(f1[self.machine.bed])
         boxes={}
         # Fail quickly for the normal near-material deposition case. A proof
         # of continuous separation needs no narrow-phase queries at all.

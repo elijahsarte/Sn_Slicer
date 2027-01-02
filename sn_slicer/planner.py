@@ -1576,7 +1576,7 @@ class Planner:
         head=candidate.pose.frames[self.machine.tool]
         physical=self._actual_point()
         if self.kinematics.wrist_sequence:
-            q[:3]=transform_points(bed,physical)-head[:3,:3]@np.asarray(self.machine.tcp)
+            q[:3]=transform_points(bed,physical)-head[:3,:3]@self.kinematics._tcp
         else:
             normal = bed[:3,:3].T@candidate.pose.up
             tangent = bed[:3,:3].T@head[:3,:3]@self.kinematics.tool_tangent
@@ -1605,8 +1605,8 @@ class Planner:
         # the arrival collision query; run the cheap joint trace first so a
         # candidate that cannot follow the source edge is rejected without a
         # full endpoint pose collision check. Both gates are unchanged.
-        target=transform_points(np.linalg.inv(candidate.pose.frames[self.machine.bed]),candidate.pose.tip)
-        target=target if source_endpoint is None else np.asarray(source_endpoint,dtype=float)
+        target=(rigid_inverse_point(candidate.pose.frames[self.machine.bed],candidate.pose.tip)
+                if source_endpoint is None else np.asarray(source_endpoint,dtype=float))
         if not self._candidate_direct_interpolation_ok(candidate,target,start_q=q):
             self.audit.emit('alignment_preflight_rejected','Aligned deposition fails source interpolation before travel',level='DEBUG')
             return False
@@ -1688,7 +1688,7 @@ class Planner:
         self._retract()
         for index,state in enumerate(route):
             current=self.kinematics.forward(state)
-            actual=transform_points(np.linalg.inv(current.frames[self.machine.bed]),current.tip)
+            actual=rigid_inverse_point(current.frames[self.machine.bed],current.tip)
             annotation=point if index==len(route)-1 else actual
             self._append(state,annotation,normal,'transform','transition',seconds=np.linalg.norm(actual-self.current_point)/self.settings.travel_speed)
         self._retract(undo=True)
@@ -1696,7 +1696,7 @@ class Planner:
 
     def _actual_point(self):
         pose=self.kinematics.forward(self.q)
-        return transform_points(np.linalg.inv(pose.frames[self.machine.bed]),pose.tip)
+        return rigid_inverse_point(pose.frames[self.machine.bed],pose.tip)
 
     def _aligned_support(self,candidate,start,end,start_normal,end_normal):
         """Test proposed fixed-rotation deposition BEFORE any air reorientation.
