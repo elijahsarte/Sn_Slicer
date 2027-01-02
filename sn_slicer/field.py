@@ -1180,6 +1180,7 @@ class RotationField:
                 z_top = float(fixed_positions[:, 2].max())
                 if float(nm_base[:, 2].max()) > z_top + 2.0 * settings.layer_height:
                     above_top = nm_base[:, 2] > z_top
+                    best_nm = None
                     for scale in (1.05, 1.15, 1.25, 1.35, 1.45):
                         audit.checkpoint()
                         scaled = nm_base.copy()
@@ -1192,9 +1193,30 @@ class RotationField:
                         if accepted:
                             warped, fraction, selected_method = scaled, nm_fraction, f"{nm_method}_phase_scale"
                             break
-                        if (attempts[-1].get('overstretched_cells', 0) > 0
-                                or attempts[-1].get('folded_or_collapsed_cells', 0) > 0):
+                        last = attempts[-1]
+                        if last.get('overstretched_cells', 0) > 0 or last.get('folded_or_collapsed_cells', 0) > 0:
                             break
+                        ex = (last.get('unsupported_section') or {}).get('excess_area_mm2')
+                        if ex is not None and (best_nm is None or ex < best_nm[0]):
+                            best_nm = (ex, scale)
+                    if not accepted and best_nm is not None and best_nm[0] <= 1.1 * settings.line_width**2:
+                        base_s = best_nm[1]
+                        for delta in (-0.02, 0.02, 0.04):
+                            scale = round(base_s + delta, 4)
+                            if scale <= 1.0:
+                                continue
+                            audit.checkpoint()
+                            scaled = nm_base.copy()
+                            scaled[above_top, 2] = z_top + (scaled[above_top, 2] - z_top) * scale
+                            scaled[fixed] = fixed_positions
+                            meta = {**(nm_solver if isinstance(nm_solver, dict) else {'base_solver': nm_solver}),
+                                    'base_method': nm_method, 'build_coordinate_scale': scale,
+                                    'flat_affine': False, 'phase_refinement': True}
+                            accepted, new_edges, ratios, surface_mesh = inspect(
+                                scaled, f"{nm_method}_phase_scale", nm_fraction, meta)
+                            if accepted:
+                                warped, fraction, selected_method = scaled, nm_fraction, f"{nm_method}_phase_scale"
+                                break
         if (not accepted and settings.instruction_shortcut_version >= 6
                 and not curved_support and float(np.ptp(fixed_positions[:, 2])) <= settings.chord_tolerance):
             # Original bounded fallback, not extracted from main.ipynb.  An

@@ -1,3 +1,37 @@
+# 2027-01-01.440 — local refinement around best razor-edge non-flat phase scale
+
+## Previous behavior and exact evidence
+
+On live wave-4 `11.stl` (`.436`, `chunk-002`), the coarse non-flat phase
+scale sweep narrowed `excess_area_mm2` from `0.205788` down to
+`0.203942 mm^2` at `scale=1.05` (only `0.001442 mm^2`, or `+0.71%`, above
+`line_width^2 = 0.202500 mm^2`), jumping the first unsupported height from
+`1.80 mm` up to `3.90 mm`, while `scale=1.15` regressed back to `0.2675`.
+
+## New behavior
+
+After the coarse `(1.05, 1.15, 1.25, 1.35, 1.45)` non-flat phase-scale sweep,
+if no candidate was accepted and the best non-folded, non-overstretched scale
+has `excess_area_mm2 <= 1.1 * line_width^2`, test up to three local offsets
+`(-0.02, +0.02, +0.04)` around that best scale (strictly `> 1.0`). Every
+proposal still runs the full unchanged `inspect()` acceptance gate.
+
+## Files
+
+- `sn_slicer/field.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_near_miss_phase_scale_v433.py tests/test_field_preparation_v114.py tests/test_field_stretch_and_partition_v311.py` -> `9 passed` (`19.30 s`).
+
+## Remaining limitations
+
+- At most three extra `inspect()` probes per chart proposal when a razor-edge
+  non-flat near-miss sits within `1.1 * line_width^2`.
+
+
 # 2027-01-01.439 — restore rtree bulk queries in parent_inverse_rows, lazy DirectLeastSquares in GradientDeformation, and folded-cell stop in phase scaling
 
 ## Previous behavior and exact evidence
