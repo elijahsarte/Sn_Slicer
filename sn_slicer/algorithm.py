@@ -8,7 +8,6 @@ ALGORITHM_CHANGES = (
     "vectorize-exact-2d-point-to-segment-distance-for-unindexed-planar-tail-batches-of-at-least-4-queries-in-support-contacts-with-1e-11-shapely-borderline-fallback",
     "lower-support-neighbourhood-bulk-threshold-to-4-short-circuit-unrestricted-visible-ids-prefilter-capsule-end-cap-spheres-before-slab-convex-hull-and-add-component-wise-hadamard-and-interval-determinant-infeasibility-bounds-in-untangle-local",
     "default-seam-hiding-tsp-path-ordering-and-optimize-bridge-angle-to-false-to-preserve-exact-pre-444-checkpoint-resume-compatibility",
-    "allow-bounded-adaptive-gap-patches-up-to-2m-pixels-while-preserving-the-1m-axis-and-10m-section-budgets-and-exact-footprint-checks",
     "use-direct-trig-euler-matrix-and-byte-slices-with-1024-entry-forward-cache-in-kinematics-vectorized-shape-nearby-cover-and-hoisted-tool-vectors-in-collision-check-pose-and-n1-midpoint-early-exit-in-direct-interpolation",
     "try-zero-tetgen-planar-chart-fallback-in-preparation-after-field-mesher-process-when-allow-planar-fallback-is-enabled-and-check-flat-attachment-tilt-before-copying-meshes-in-rigid-field",
     "add-centered-10x-scaled-unrefined-tetgen-fallback-defer-gradient-solver-direct-factoring-to-lazy-second-solve-and-reuse-thin-near-axis-ray-membership-in-support-contacts-substrate-check",
