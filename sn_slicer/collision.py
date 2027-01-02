@@ -243,6 +243,8 @@ class CollisionWorld:
         self.maximum_bead_radius = 0.
         self.material_geometry = None
         self.material_geometry_sphere_count = -1
+        self._tip_local = np.asarray(self.machine.tcp, dtype=float)
+        self._tool_up_unit = unit(self.machine.tool_up)
 
     def register_material_geometry(self,material):
         """Caller certifies this live bead model covers ALL current deposits.
@@ -513,6 +515,11 @@ class CollisionWorld:
         for i in order:
             yield world[i:i+1],radii[i:i+1]+self.machine.clearance+extra+1e-8
 
+    def _shape_nearby_cover(self, geometry, frame, extra=0.):
+        """Return all enclosing cover balls transformed into the part frame."""
+        centers, radii = _local_shape_cover(geometry.kind, geometry.radius, geometry.height, tuple(geometry.offset))
+        return centers @ frame[:3, :3].T + frame[:3, 3], radii + (self.machine.clearance + extra + 1e-8)
+
     @timed('collision.pose')
     def check_pose(self, pose, contact=None, *, _sphere_prefix=None, only=None):
         self.kinematics.check_limits(pose.q)
@@ -543,6 +550,8 @@ class CollisionWorld:
         if frames is None: frames = pose.frames
         bed_frame = frames[self.machine.bed]
         inverse_bed = rigid_inverse(bed_frame)
+        inv_bed_rot = inverse_bed[:3, :3]
+        inv_bed_pos = inverse_bed[:3, 3]
         for component in self.components:
             if component.name == self.machine.bed:
                 continue
@@ -564,9 +573,9 @@ class CollisionWorld:
                 sphere_clear=False
                 continue
             center, _, half = box_for(component)
-            center_part = rigid_inverse_point(bed_frame, center)
+            center_part = inv_bed_rot @ center + inv_bed_pos
             if self.material_bounds is not None:
-                part_axes = inverse_bed[:3, :3] @ frames[component.name][:3, :3]
+                part_axes = inv_bed_rot @ frames[component.name][:3, :3]
                 extent = np.abs(part_axes) @ half+self.machine.clearance
                 # An enclosing component box separated from the enclosing
                 # material box cannot touch any deposited bead. Keep this
@@ -579,24 +588,16 @@ class CollisionWorld:
             part_frame=inverse_bed@frames[component.name]
             if (_sphere_prefix is None and self.has_material_geometry()
                     and component.geometry.kind in ('sphere','cylinder','cone')):
-                # Query cover balls from largest to smallest and stop at the
-                # first non-exempt proxy collision whose complete real-bead
-                # separation either certifies the whole component or fails.
-                # Every ball is still visited when collisions are absent or all
-                # exempt near the deposition contact; decisions are identical.
-                from .material_collision import bead_separated
-                local_from_part = rigid_inverse(part_frame)
-                groups = list(self._shape_nearby_groups(
-                        component.geometry,part_frame,self.bounds[component.name]))
-                if not groups:
-                    continue
                 # Query the union of all enclosing cover balls in one batched
                 # KD traversal. Its candidate set is exactly the union of
                 # separate ball queries; exact shape distances and the real
                 # bead-separation certificate still decide the outcome, so
                 # early-exit order cannot change any collision decision.
-                cover_centers = np.concatenate([centers for centers, _ in groups])
-                cover_radii = np.concatenate([radii for _, radii in groups])
+                from .material_collision import bead_separated
+                local_from_part = rigid_inverse(part_frame)
+                cover_centers, cover_radii = self._shape_nearby_cover(component.geometry, part_frame)
+                if not len(cover_centers):
+                    continue
                 nearby, radii = self._nearby_many(
                     cover_centers,cover_radii,material_padding=True)
                 if len(nearby) == 0:
@@ -612,8 +613,7 @@ class CollisionWorld:
                     continue
                 if contact is not None and component.name == self.machine.tool:
                     near_contact = np.linalg.norm(nearby-contact, axis=1) <= self.machine.contact_allowance+radii
-                    tip_local = np.asarray(self.machine.tcp)
-                    axial = (local-tip_local) @ unit(self.machine.tool_up)
+                    axial = (local-self._tip_local) @ self._tool_up_unit
                     collided &= ~(near_contact & (axial < self.machine.contact_allowance))
                 if not collided.any():
                     continue

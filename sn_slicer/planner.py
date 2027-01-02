@@ -33,6 +33,7 @@ from .position_budget import scaled_position_tolerance, length_ok
 
 _DIRECT_INTERP_SAMPLES = np.array([.25, .5, .75], dtype=float)
 _DIRECT_INTERP_SAMPLES_COL = _DIRECT_INTERP_SAMPLES[:, None]
+_DIRECT_INTERP_ENDS_COL = np.array([[.25], [.75]], dtype=float)
 
 
 def _normal_search_directions(normal):
@@ -2066,12 +2067,23 @@ class Planner:
                              float(np.linalg.norm(actual_end-end)))
         if endpoint_error > tolerance:
             return False
-        actual, _ = self.kinematics.part_poses(start_q + (q-start_q)*_DIRECT_INTERP_SAMPLES_COL)
-        desired = (np.asarray(list(map(circle_interpolator(start, end, curve), _DIRECT_INTERP_SAMPLES)))
-                   if curve is not None else start+_DIRECT_INTERP_SAMPLES_COL*(end-start))
-        if float(np.linalg.norm(actual-desired, axis=1).max()) > tolerance:
-            return False
-        samples5 = np.vstack((actual_start, actual, actual_end))
+        if curve is None:
+            delta_q = q - start_q
+            mid_actual, _ = self.kinematics.part_poses((start_q + 0.5 * delta_q)[None, :])
+            mid_desired = start + 0.5 * (end - start)
+            if float(np.linalg.norm(mid_actual[0] - mid_desired)) > tolerance:
+                return False
+            ends_actual, _ = self.kinematics.part_poses(start_q + delta_q * _DIRECT_INTERP_ENDS_COL)
+            ends_desired = start + _DIRECT_INTERP_ENDS_COL * (end - start)
+            if float(np.linalg.norm(ends_actual - ends_desired, axis=1).max()) > tolerance:
+                return False
+            samples5 = np.vstack((actual_start, ends_actual[0], mid_actual[0], ends_actual[1], actual_end))
+        else:
+            actual, _ = self.kinematics.part_poses(start_q + (q-start_q)*_DIRECT_INTERP_SAMPLES_COL)
+            desired = np.asarray(list(map(circle_interpolator(start, end, curve), _DIRECT_INTERP_SAMPLES)))
+            if float(np.linalg.norm(actual-desired, axis=1).max()) > tolerance:
+                return False
+            samples5 = np.vstack((actual_start, actual, actual_end))
         ratio = float(np.linalg.norm(np.diff(samples5,axis=0),axis=1).sum())/expected_length
         return length_ok(self.settings, ratio)
 

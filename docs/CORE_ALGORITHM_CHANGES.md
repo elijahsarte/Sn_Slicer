@@ -1,3 +1,65 @@
+# 2027-01-01.447 — direct trig Euler matrices, vectorized cover balls, and N=1 midpoint direct-interpolation rejection
+
+## Previous behavior and exact evidence
+
+Live `performance.json` profiles from wave-4 `12.stl` (`3,835.7 s`) and wave-5
+`15.stl` (`3,492.4 s`) showed three dominant planning hotspots:
+
+- `kinematics.forward`: `13.8 M` calls / `197.81 s` (`12.stl`) and `10.2 M`
+  calls / `165.72 s` (`15.stl`). In a warm 9-axis microbenchmark, `91.2%` of
+  cache-miss cost was `scipy.spatial.transform.Rotation.from_euler` inside
+  `_head_rotation` (`107.28 ms` of `117.63 ms` per `5,000` calls).
+- `collision.pose`: `2.60 M` calls / `506.71 s` (`12.stl`) and `2.50 M` calls
+  / `554.63 s` (`15.stl`). Each call invoked the `_shape_nearby_groups`
+  generator with `np.argsort`, `list(...)`, and two `np.concatenate` calls,
+  recomputed `rigid_inverse_point(bed_frame, center)` despite already holding
+  `inverse_bed`, and re-allocated `np.asarray(machine.tcp)` and
+  `unit(machine.tool_up)`.
+- `deposition.direct_interpolation`: `2.89 M` calls / `629.01 s` (`12.stl`)
+  and `2.05 M` calls / `438.07 s` (`15.stl`). Every straight-segment check
+  evaluated all 3 interior samples (`0.25, 0.5, 0.75`) together before
+  rejecting, even though `part_poses(N=1)` is `9.93x` faster than
+  `part_poses(N=3)` (`45.15 ms` vs `448.57 ms` per `5,000` calls).
+
+## New behavior
+
+- **`sn_slicer/kinematics.py`**: added dynamic `_make_euler_matrix_fn(sequence)`
+  supporting all 24 intrinsic/extrinsic 3-axis Euler sequences (`4.3x` faster
+  than `Rotation.from_euler`, `126.41 ms -> 29.73 ms` per `5,000` calls,
+  `max_err = 2.22e-16`), wired into `_head_rotation`. Sliced `key[24:48]` and
+  `key[48:72]` directly in `forward()` instead of allocating slice byte buffers,
+  and raised `_forward_cache` limit from `128` to `1,024`.
+- **`sn_slicer/collision.py`**: added vectorized `_shape_nearby_cover` (`9.1x`
+  faster than `_shape_nearby_groups` + `argsort` + `concatenate`,
+  `226.86 ms -> 24.94 ms` per `10,000` calls), reused `inverse_bed` for
+  `center_part` and `part_axes`, and hoisted `self._tip_local` and
+  `self._tool_up_unit` into `CollisionWorld.__init__`.
+- **`sn_slicer/planner.py`**: for straight segments (`curve is None`), evaluate
+  `part_poses` at midpoint `t = 0.5` (`N = 1`) first and reject immediately if
+  it exceeds `tolerance`; otherwise evaluate `(0.25, 0.75)` via hoisted
+  `_DIRECT_INTERP_ENDS_COL` and reuse the midpoint for the exact 5-sample
+  length ratio.
+
+## Files
+
+- `sn_slicer/kinematics.py`
+- `sn_slicer/collision.py`
+- `sn_slicer/planner.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+- `tests/test_hotpath_v447.py`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_hotpath_v447.py tests/test_kinematics_v98.py tests/test_kinematics_proximity_v432.py tests/test_rigid_inv_and_direct_interp_v435.py tests/test_hotspot_performance_v94.py` -> `114 passed` (`4.98 s`, after fixing constructor call in `test_hotpath_v447.py`, which passed `3 passed` in `1.53 s`).
+
+## Remaining limitations
+
+- Candidates that pass midpoint `t = 0.5` make two `part_poses` calls (`N=1`
+  plus `N=2`) instead of one `N=3` call; overall win depends on the live
+  midpoint rejection rate.
+
+
 # 2027-01-01.446 — zero-TetGen planar_chart recovery after FIELD_MESHER_PROCESS and hoisted flat-attachment check
 
 ## Previous behavior and exact evidence
