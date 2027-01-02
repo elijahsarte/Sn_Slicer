@@ -35,7 +35,7 @@ def detect_wrist(machine):
     return sequence if len(set(sequence))==3 else None
 
 
-@lru_cache(maxsize=2048)
+@lru_cache(maxsize=8192)
 def _euler_base(matrix_bytes,sequence):
     matrix=np.frombuffer(matrix_bytes,dtype=np.float64).reshape(3,3)
     # For a proper rotation and a nonsingular Tait-Bryan sequence,
@@ -64,7 +64,7 @@ def euler_states(matrix,sequence,minimum,maximum,reference):
     return iter(_euler_values(matrix_bytes,sequence,tuple(minimum),tuple(maximum),third))
 
 
-@lru_cache(maxsize=2048)
+@lru_cache(maxsize=8192)
 def _euler_values(matrix_bytes,sequence,minimum,maximum,reference_third):
     matrix=np.frombuffer(matrix_bytes,dtype=np.float64).reshape(3,3)
     base=np.asarray(_euler_base(matrix_bytes,sequence))
@@ -89,7 +89,7 @@ def _euler_values(matrix_bytes,sequence,minimum,maximum,reference_third):
         # substantial numerical headroom below the acceptance threshold.
         count=math.prod(len(w) for w in windings)
         periodic = (interior and count>=16
-                    and np.max(np.abs(Rotation.from_euler(sequence,branch,degrees=True).as_matrix()-matrix))<=1e-9)
+                    and np.max(np.abs(_tait_bryan_matrices(sequence,branch[None])[0]-matrix))<=1e-9)
         products=itertools.product(*windings)
         for start in range(0,count,1024):
             if count>=64 and interior:

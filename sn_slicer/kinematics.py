@@ -166,8 +166,8 @@ class Kinematics:
         self._world = np.eye(4)
         self._world.flags.writeable = False
         for origin in self._origins.values(): origin.flags.writeable = False
-        self._cached_bed_frame = lru_cache(maxsize=8192)(self._bed_frame)
-        self._cached_head_rotation = lru_cache(maxsize=2048)(self._head_rotation)
+        self._cached_bed_frame = lru_cache(maxsize=16384)(self._bed_frame)
+        self._cached_head_rotation = lru_cache(maxsize=8192)(self._head_rotation)
         self._cached_cartesian_windings = lru_cache(maxsize=1024)(self._cartesian_windings)
         self._axis_limits = np.column_stack((self.minimum, self.maximum))
         self._lower_tol = self.minimum-1e-7
@@ -335,6 +335,30 @@ class Kinematics:
                 angles=branch+360*np.array(winding)
                 angles.flags.writeable=False;result.append(angles)
         return tuple(result)
+
+    def part_point_scalar(self, q):
+        """Scalar part-space TCP position for a compiled 3-axis wrist chain."""
+        d2r = 0.017453292519943295
+        h0, h1, h2 = q[6]*d2r, q[7]*d2r, q[8]*d2r
+        b0, b1, b2 = q[3]*d2r, q[4]*d2r, q[5]*d2r
+        tx0, ty0, tz0 = self._tcp_tuple
+        tx, ty, tz, _, _, _ = self._head_euler_apply(
+            (math.cos(h0), math.cos(h1), math.cos(h2)),
+            (math.sin(h0), math.sin(h1), math.sin(h2)),
+            tx0, ty0, tz0, 0., 0., 0.)
+        px, py, pz, _, _, _ = self._bed_inv_euler_apply(
+            (math.cos(b0), math.cos(b1), math.cos(b2)),
+            (math.sin(b0), math.sin(b1), math.sin(b2)),
+            q[0]+tx, q[1]+ty, q[2]+tz, 0., 0., 0.)
+        ucols = self._wrist_upright_cols
+        upright = True
+        for col in ucols:
+            if q[col] != 0.:
+                upright = False
+                break
+        if upright:
+            pz = q[2] + tz0
+        return px, py, pz
 
     @timed('kinematics.part_poses')
     def part_poses(self, joints):

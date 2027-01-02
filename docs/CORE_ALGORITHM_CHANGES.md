@@ -1,3 +1,64 @@
+# 2027-01-01.454 — scalar wrist-chain direct interpolation and expanded Euler/frame caches
+
+## Previous behavior and exact evidence
+
+- On wave-4 `stress_15/12.stl` (`5,513.7 s`, `.436`) and wave-5 `15.stl`
+  (`5,168.0 s`, `.440`):
+  - `deposition.direct_interpolation` consumed `842.09 s` exclusive (`15.3%`,
+    `3,713,583` calls) on `12.stl` and `640.41 s` exclusive (`12.4%`,
+    `2,787,765` calls) on `15.stl`. Each call invoked `kinematics.forward(start_q)`,
+    `rigid_inverse_point` on both endpoints, two NumPy-validated `part_poses`
+    calls (with normals allocated), and `np.vstack`/`np.diff`/`np.linalg.norm`.
+  - `kinematics.euler_states` took `104.50 s` (`937,942` calls) on `12.stl` and
+    `81.46 s` (`662,392` calls) on `15.stl`, with `_euler_base` / `_euler_values`
+    capped at `2048` entries and periodic Tait-Bryan verification calling
+    `Rotation.from_euler`.
+  - Cache saturation: `Kinematics._cached_bed_frame` was full (`8192/8192`,
+    `435,045` misses on `12.stl`) and `Kinematics._cached_head_rotation` was
+    full (`2048/2048`, `341,651` misses on `15.stl`).
+
+## New behavior
+
+- **`sn_slicer/kinematics.py`**: added `part_point_scalar(q)` for any
+  dynamically compiled 3-axis wrist chain (`_head_euler_apply` and
+  `_bed_inv_euler_apply`), computing exact part-space TCP coordinates with scalar
+  `math.cos`/`math.sin` and the pure-yaw `pz = q[2] + tz0` preservation rule
+  (zero NumPy allocations, zero `forward()` frame dictionaries, zero normals).
+  Expanded `_cached_bed_frame` `8192 -> 16384` and `_cached_head_rotation`
+  `2048 -> 8192`.
+- **`sn_slicer/planner.py`**: in `_candidate_direct_interpolation_ok`, when
+  `curve is None` and `self.kinematics._head_euler_apply is not None`, evaluate
+  start, end, midpoint (`0.5`), and quarters (`0.25`, `0.75`) via
+  `part_point_scalar` and squared-distance / `math.sqrt` checks. Curved arcs
+  and non-wrist machine topologies retain the general `forward()` /
+  `part_poses()` branch unchanged.
+- **`sn_slicer/wrist.py`**: expanded `_euler_base` and `_euler_values`
+  `maxsize` `2048 -> 8192`, and replaced `Rotation.from_euler` on periodic
+  Tait-Bryan branch verification with `_tait_bryan_matrices`.
+
+## Files
+
+- `sn_slicer/kinematics.py`
+- `sn_slicer/planner.py`
+- `sn_slicer/wrist.py`
+- `sn_slicer/algorithm.py`
+- `tests/test_scalar_direct_interp_v454.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+
+## Validation
+
+- Matched benchmark (2,000 random linear 9-axis candidate checks, 1,957 passing):
+  general branch `0.976 s` -> scalar branch `0.052 s` (**`18.89x` speedup**,
+  `2000/2000` exact boolean agreement).
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_scalar_direct_interp_v454.py tests/test_analytic_wrist.py tests/test_hotpath_v447.py tests/test_kinematics_v98.py` -> `111 passed` (`5.30 s`).
+
+## Remaining limitations
+
+- Curved (`curve is not None`) moves and non-wrist arbitrary topologies stay
+  on the general `forward()` / `part_poses()` path.
+- Active stress runs on `.436`/`.440`/`.448` have not yet restarted on `.454`.
+
+
 # 2027-01-01.453 — vectorized tet adjacency, CSR Dijkstra, projected LSQR warm starts, and SurfaceIndex sphere-AABB filter
 
 ## Previous behavior and exact evidence

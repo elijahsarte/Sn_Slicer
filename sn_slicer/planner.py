@@ -2054,6 +2054,56 @@ class Planner:
             return False
         q = np.asarray(candidate.pose.q, dtype=float)
         start_q = self.q if start_q is None else np.asarray(start_q, dtype=float)
+        if curve is None and getattr(self.kinematics, '_head_euler_apply', None) is not None:
+            sx, sy, sz = float(start[0]), float(start[1]), float(start[2])
+            ex, ey, ez = float(end[0]), float(end[1]), float(end[2])
+            q0l = start_q.tolist()
+            q1l = q.tolist()
+            pt_fn = self.kinematics.part_point_scalar
+            asx, asy, asz = pt_fn(q0l)
+            aex, aey, aez = pt_fn(q1l)
+            cdx, cdy, cdz = aex - asx, aey - asy, aez - asz
+            if math.sqrt(cdx*cdx + cdy*cdy + cdz*cdz) > expected_length*1.05+1e-10:
+                return False
+            tolerance = self.settings.chord_tolerance + self.settings.position_tolerance
+            if getattr(self.settings, 'segment_position_tolerance_factor', 0.):
+                tolerance = min(tolerance, scaled_position_tolerance(self.settings, expected_length))
+            tol2 = tolerance * tolerance
+            dsx, dsy, dsz = asx - sx, asy - sy, asz - sz
+            dex, dey, dez = aex - ex, aey - ey, aez - ez
+            if dsx*dsx + dsy*dsy + dsz*dsz > tol2 or dex*dex + dey*dey + dez*dez > tol2:
+                return False
+            amx, amy, amz = pt_fn((
+                0.5*(q0l[0]+q1l[0]), 0.5*(q0l[1]+q1l[1]), 0.5*(q0l[2]+q1l[2]),
+                0.5*(q0l[3]+q1l[3]), 0.5*(q0l[4]+q1l[4]), 0.5*(q0l[5]+q1l[5]),
+                0.5*(q0l[6]+q1l[6]), 0.5*(q0l[7]+q1l[7]), 0.5*(q0l[8]+q1l[8]),
+            ))
+            dmx, dmy, dmz = amx - 0.5*(sx+ex), amy - 0.5*(sy+ey), amz - 0.5*(sz+ez)
+            if dmx*dmx + dmy*dmy + dmz*dmz > tol2:
+                return False
+            a1x, a1y, a1z = pt_fn((
+                q0l[0]+0.25*(q1l[0]-q0l[0]), q0l[1]+0.25*(q1l[1]-q0l[1]), q0l[2]+0.25*(q1l[2]-q0l[2]),
+                q0l[3]+0.25*(q1l[3]-q0l[3]), q0l[4]+0.25*(q1l[4]-q0l[4]), q0l[5]+0.25*(q1l[5]-q0l[5]),
+                q0l[6]+0.25*(q1l[6]-q0l[6]), q0l[7]+0.25*(q1l[7]-q0l[7]), q0l[8]+0.25*(q1l[8]-q0l[8]),
+            ))
+            d1x, d1y, d1z = a1x - (sx+0.25*(ex-sx)), a1y - (sy+0.25*(ey-sy)), a1z - (sz+0.25*(ez-sz))
+            if d1x*d1x + d1y*d1y + d1z*d1z > tol2:
+                return False
+            a3x, a3y, a3z = pt_fn((
+                q0l[0]+0.75*(q1l[0]-q0l[0]), q0l[1]+0.75*(q1l[1]-q0l[1]), q0l[2]+0.75*(q1l[2]-q0l[2]),
+                q0l[3]+0.75*(q1l[3]-q0l[3]), q0l[4]+0.75*(q1l[4]-q0l[4]), q0l[5]+0.75*(q1l[5]-q0l[5]),
+                q0l[6]+0.75*(q1l[6]-q0l[6]), q0l[7]+0.75*(q1l[7]-q0l[7]), q0l[8]+0.75*(q1l[8]-q0l[8]),
+            ))
+            d3x, d3y, d3z = a3x - (sx+0.75*(ex-sx)), a3y - (sy+0.75*(ey-sy)), a3z - (sz+0.75*(ez-sz))
+            if d3x*d3x + d3y*d3y + d3z*d3z > tol2:
+                return False
+            total = (
+                math.sqrt((a1x-asx)**2 + (a1y-asy)**2 + (a1z-asz)**2)
+                + math.sqrt((amx-a1x)**2 + (amy-a1y)**2 + (amz-a1z)**2)
+                + math.sqrt((a3x-amx)**2 + (a3y-amy)**2 + (a3z-amz)**2)
+                + math.sqrt((aex-a3x)**2 + (aey-a3y)**2 + (aez-a3z)**2)
+            )
+            return length_ok(self.settings, total / expected_length)
         start_pose = self.kinematics.forward(start_q)
         actual_start = rigid_inverse_point(start_pose.frames[self.machine.bed], start_pose.tip)
         actual_end = rigid_inverse_point(candidate.pose.frames[self.machine.bed], candidate.pose.tip)
