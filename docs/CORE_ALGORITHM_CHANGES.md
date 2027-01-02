@@ -1,3 +1,47 @@
+# 2027-01-01.452 — direct-trig cached wrist orientation branches and warm-started GradientDeformation LSQR
+
+## Previous behavior and exact evidence
+
+- On wave-4 `stress_15/12.stl` (`3,835.7 s`) and wave-5 `15.stl` (`3,492.4 s`),
+  `kinematics.orientation_branches` consumed `186.62 s` and `140.75 s`. Each
+  call invoked `scipy.spatial.transform.Rotation.from_euler` multiple times for
+  `current`, `home`, seeds, pure-yaw splits, and batched `actual_head` /
+  `upright_wrist` matrices, and `_wrist_cache` was capped at `64` entries.
+- On wave-6b `stress_15/14.stl` (`383.4 s`), `field.gradient_fit` was the top
+  hotspot (`84.55 s`, `407` calls, `207.73 ms/call`); on `10.stl` (`286.0 s`)
+  it was `29.65 s`. Every fallback `lsqr` solve started cold from `x0 = None`
+  even when solving adjacent field strengths or smoothing factors on the same
+  operator.
+
+## New behavior
+
+- **`sn_slicer/wrist.py`**: added `_rz(deg)` and vectorized
+  `_tait_bryan_matrices(sequence, values)`, reused `kin._cached_bed_frame` and
+  `kin._cached_head_rotation` inside `_orientation_branches`, reused `kin._tcp`,
+  replaced SciPy batched Tait-Bryan calls in `_orientation_branches` and
+  `upright_wrist`, and expanded `_wrist_cache` from `64` to `512` entries.
+- **`sn_slicer/deformation.py`**: warm-start each coordinate's `lsqr` solve in
+  `GradientDeformation.solve` using the previous converged solution (`self._prev_x`)
+  while preserving identical `atol=1e-9, btol=1e-9, iter_lim=3000`.
+
+## Files
+
+- `sn_slicer/wrist.py`
+- `sn_slicer/deformation.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+
+## Validation
+
+- `_tait_bryan_matrices` matches `scipy.spatial.transform.Rotation.from_euler` across all 6 Tait-Bryan sequences (`max_err = 3.61e-16..4.44e-16`); `_rz` matches to `< 1e-14`.
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_analytic_wrist.py tests/test_hotpath_v447.py tests/test_kinematics_v98.py tests/test_parent_bulk_and_lazy_direct_v439.py` -> `110 passed` (`5.84 s`).
+
+## Remaining limitations
+
+- Non-Tait-Bryan proper Euler wrist sequences (`ZXZ`, `XYX`, etc.) continue
+  using `Rotation.from_euler` for batched matrix construction.
+
+
 # 2027-01-01.451 — reusable exact closest-point surface index for field probes
 
 ## Previous behavior and exact evidence

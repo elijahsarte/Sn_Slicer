@@ -128,6 +128,7 @@ class GradientDeformation:
         self.direct = None
         self._direct_attempted = False
         self._solve_calls = 0
+        self._prev_x = [None, None, None]
         if direct:
             from .field_operators import DirectLeastSquares
             self.direct = DirectLeastSquares(self.operator)
@@ -155,11 +156,13 @@ class GradientDeformation:
         statistics = []
         for coordinate in range(3):
             audit.checkpoint()
-            result = lsqr(self.operator, rhs[:, coordinate], atol=1e-9, btol=1e-9, iter_lim=3000)
+            result = lsqr(self.operator, rhs[:, coordinate], atol=1e-9, btol=1e-9, iter_lim=3000,
+                          x0=self._prev_x[coordinate])
             statistics.append({"coordinate": coordinate, "status": result[1], "iterations": result[2],
                                "residual_norm": result[3]})
             if result[1] not in (0, 1, 2):
                 return None, statistics
+            self._prev_x[coordinate] = result[0]
             warped[self.free, coordinate] += result[0]/self.scale
         return warped, statistics
 
