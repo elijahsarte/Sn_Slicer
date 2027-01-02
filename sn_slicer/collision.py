@@ -631,8 +631,8 @@ class CollisionWorld:
                     # same conservative contact ball the proxy exemption uses.
                     exemption = (
                         contact, self.machine.contact_allowance,
-                        transform_points(part_frame, np.asarray(self.machine.tcp)),
-                        part_frame[:3, :3] @ unit(self.machine.tool_up))
+                        transform_points(part_frame, self._tip_local),
+                        part_frame[:3, :3] @ self._tool_up_unit)
                     certified = (
                         bead_separated(self,component,pose,self.material_geometry,
                                        matrix=part_frame,tip_cut=cut)
@@ -652,7 +652,7 @@ class CollisionWorld:
                 nearby, radii = points, radii_tail
             if len(nearby) == 0:
                 continue
-            local_from_part = np.linalg.inv(frames[component.name]) @ bed_frame
+            local_from_part = rigid_inverse(part_frame)
             local = transform_points(local_from_part, nearby)
             # A large enclosing query sphere includes much material below the
             # nozzle tip. Reject individual bead spheres outside the component
@@ -677,8 +677,7 @@ class CollisionWorld:
                 # Only the immediate deposition contact is exempt, never the
                 # arm/hotend, distant material, or the entire active chunk.
                 near_contact = np.linalg.norm(nearby-contact, axis=1) <= self.machine.contact_allowance+radii
-                tip_local = np.asarray(self.machine.tcp)
-                axial = (local-tip_local) @ unit(self.machine.tool_up)
+                axial = (local-self._tip_local) @ self._tool_up_unit
                 collided &= ~(near_contact & (axial < self.machine.contact_allowance))
             if np.any(collided):
                 if _sphere_prefix is not None:
@@ -862,12 +861,13 @@ class CollisionWorld:
         # below and failed results are still compared with the material
         # prefix marker.
         frames = pose.frames
-        inverse_bed = np.linalg.inv(frames[self.machine.bed])
+        bed_name = self.machine.bed
+        inverse_bed = rigid_inverse(frames[bed_name])
         relative = tuple(np.round(inverse_bed @ frames[component.name], 10).tobytes()
-                         for component in self.components)
+                         for component in self.components if component.name != bed_name)
         key = (relative,
                None if contact is None else np.ascontiguousarray(contact, dtype=np.float64).tobytes(),
-               self.machine.clearance, self.machine.contact_allowance, self.machine.nozzle_diameter, getattr(self.settings,'strict_cone_tip_clearance',False))
+               self.machine.clearance, self.machine.contact_allowance, self.machine.nozzle_diameter, False)
         prior = self._sweep_clear.get(key)
         count = len(self.centers)
         blocked = self._sweep_blocked.get(key)

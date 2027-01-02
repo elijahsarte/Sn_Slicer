@@ -1,8 +1,9 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2027-01-01.454"
+ALGORITHM_REVISION = "2027-01-01.455"
 ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES.md"
 ALGORITHM_CHANGES = (
+    "use-rigid-inverse-omit-invariant-bed-frame-in-swept-pose-key-and-reuse-cached-tip-and-tool-up-vectors-in-collision-check-pose",
     "add-scalar-part-point-direct-interpolation-bypassing-forward-and-array-allocations-expand-bed-head-and-euler-lru-caches-and-use-direct-trig-for-periodic-branch-checks",
     "vectorize-tet-face-adjacency-and-use-scipy-csr-dijkstra-for-attached-fields-add-projected-lsqr-warm-starts-in-compatibility-and-gradient-solves-and-add-exact-sphere-aabb-filter-option-in-surface-index-for-parent-contact-probes",
     "reuse-cached-direct-trig-rotations-and-vectorized-tait-bryan-matrices-with-512-entry-wrist-cache-in-wrist-py-and-warm-start-lsqr-in-gradient-deformation-solve",

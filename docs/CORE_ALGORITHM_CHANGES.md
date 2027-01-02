@@ -1,3 +1,44 @@
+# 2027-01-01.455 — rigid_inverse and invariant-bed key cleanup in collision checks
+
+## Previous behavior and exact evidence
+
+- On wave-4 `stress_15/12.stl` (`5,513.7 s`, `.436`) and wave-5 `15.stl`
+  (`5,168.0 s`, `.440`), `collision.pose` took `736.10 s` exclusive (`13.4%`,
+  `3.41M` calls) and `835.91 s` exclusive (`16.2%`, `3.41M` calls).
+- Inside `sn_slicer/collision.py`:
+  - `check_pose` still called `np.linalg.inv(frames[component.name]) @ bed_frame`
+    in the `_sphere_prefix` branch, and reconstructed `np.asarray(self.machine.tcp)`
+    and `unit(self.machine.tool_up)` in both the cone-exemption and tail
+    branches.
+  - `_check_swept_pose` called `np.linalg.inv(frames[self.machine.bed])`,
+    included the invariant identity matrix for the bed component in the cache
+    key, and re-queried `strict_cone_tip_clearance` after returning early when
+    True.
+
+## New behavior
+
+- **`sn_slicer/collision.py`**: replaced both `np.linalg.inv` calls with
+  `rigid_inverse`, reused precomputed `self._tip_local` and `self._tool_up_unit`
+  in `check_pose`, and omitted the invariant bed component matrix and redundant
+  `getattr` from `_check_swept_pose`'s cache key.
+
+## Files
+
+- `sn_slicer/collision.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_cached_sweep.py tests/test_cone_side_v262.py tests/test_continuous_cone_v132.py tests/test_general_shortcut_collision_refinement_v21.py tests/test_highlevel_collision_v127.py tests/test_hotpath_v447.py tests/test_local_collision_radii.py tests/test_material_collision.py` -> `48 passed, 1 failed` (`4.22 s`); the 1 failure (`test_real_recorded_template_transition_is_clear_with_oriented_beads_not_spheres`) fails identically on clean `HEAD` (`2941171`).
+
+## Remaining limitations
+
+- Does not change sampled collision geometry, cover balls, or `bead_separated`
+  certificates. Active stress runs on `.436`/`.440`/`.448` have not yet
+  restarted on `.455`.
+
+
 # 2027-01-01.454 — scalar wrist-chain direct interpolation and expanded Euler/frame caches
 
 ## Previous behavior and exact evidence
