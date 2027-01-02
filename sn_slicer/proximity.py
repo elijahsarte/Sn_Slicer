@@ -144,7 +144,8 @@ def closed_membership(mesh, points, audit):
         groups = list(unique.values())
         step = max(1, 8192 // len(triangles))
         for start in range(0, len(groups), step):
-            audit.checkpoint()
+            if audit is not None:
+                audit.checkpoint()
             block = groups[start:start+step]
             rays = vertices[None] - points[[row[0] for row in block], None, :]
             lengths = np.linalg.norm(rays, axis=2)
@@ -171,7 +172,8 @@ def closed_membership(mesh, points, audit):
     for i, point in enumerate(points):
         total = 0.
         for first in range(0, len(triangles), 4096):
-            audit.checkpoint()
+            if audit is not None:
+                audit.checkpoint()
             rays = triangles[first:first+4096] - point
             lengths = np.linalg.norm(rays, axis=2)
             if not np.isfinite(lengths).all() or np.any(lengths == 0):
@@ -214,7 +216,8 @@ def ray_membership(mesh, points, audit):
         for axis in np.argsort(-extent, kind='stable'):
             if not len(pending):
                 break
-            audit.checkpoint()
+            if audit is not None:
+                audit.checkpoint()
             direction = np.full(3, 1e-4)
             direction[int(axis)] = 1.
             direction /= np.linalg.norm(direction)

@@ -501,7 +501,8 @@ class MaterialSupport:
                 ipts = probes[inside_candidates]
                 in_box = np.all((ipts >= bounds[0] - 1e-12) & (ipts <= bounds[1] + 1e-12), axis=1)
                 if in_box.any():
-                    supported[inside_candidates[in_box]] |= mesh.contains(ipts[in_box])
+                    from .proximity import ray_membership
+                    supported[inside_candidates[in_box]] |= ray_membership(mesh, ipts[in_box], None)
         if cache_key is not None:
             cache[cache_key] = supported.copy()
         return supported

@@ -1,3 +1,38 @@
+# 2027-01-01.445 — centered 10x scaled-unrefined TetGen fallback, lazy gradient factoring, and ray_membership in support.contacts
+
+## Previous behavior and exact evidence
+
+- On wave-5 `stress_15/14.stl` (`.440`, `artifacts/s10_15_wave5/runs/14/20270102T034210-5d4e3c01/tetgen-failure-1e37ce8802.npz`, `75` verts / `150` faces, `0` strict self-intersections, `18` coplanar vertex-on-nonadjacent-face touches, volume `83.737865 mm^3`), `unrefined` segfaulted (`rc=-11`); `merge-unrefined` recovered `231` cells on isolated replay, and centered `10x` coordinate expansion also recovered `200` cells with exact volume `83.737865` and zero degenerate cells, providing a deterministic fallback tier when `merge-unrefined` itself crashes or hits `recoversubfaces`.
+- On wave-5 `stress_15/10.stl` and `13.stl` (`.440`), `field.direct_factor` took `235.82 s` (`2,380` calls) and `304.95 s` (`821` calls). Even though `.439` made `GradientDeformation.solve` factor lazily on the second solve, `field.py` line 1034 still eagerly factored `DirectLeastSquares(gradient_solver.operator)` on `attempt == 1` whenever `gradient_solver` existed from `try_geodesic`.
+- `support.contacts` (`sn_slicer/support.py:504`) still called Trimesh's diagonal-ray `mesh.contains(ipts[in_box])` directly instead of reusing `.443`'s thin near-axis `ray_membership` helper (`28.8x` faster on `stress_15/06.stl`).
+
+## New behavior
+
+- **Centered 10x `scaled-unrefined` TetGen fallback** (`sn_slicer/meshing_worker.py`, `sn_slicer/meshing.py`): after `merge-unrefined` exits with a recoverable native crash or returns a recoverable error (`self-intersection`, `Internal TetGen error`, or spurious coplanar report), retry the identical boundary centered at its mean and expanded `10x` (`scale = 0.1` when `0 < max_extent <= 1e4`, else `1.0`), with `quality=False`, `nobisect=False`, `nomergefacet=False`, `epsilon=1e-12`, and exact unscaling back (`nodes * scale + origin`). All volume, zero-cell, conditioning, and `_check_source_inverse` gates remain enforced.
+- **Lazy `gradient_solver` factoring** (`sn_slicer/field.py`): removed the eager `DirectLeastSquares(gradient_solver.operator)` call on `attempt == 1`; `GradientDeformation.solve` factors lazily on its second call.
+- **Near-axis `ray_membership` reuse** (`sn_slicer/proximity.py`, `sn_slicer/support.py`): allow `audit=None` in `ray_membership` and `closed_membership`, and replace `mesh.contains(ipts[in_box])` in `support.contacts` with `ray_membership(mesh, ipts[in_box], None)`.
+
+## Files
+
+- `sn_slicer/meshing_worker.py`
+- `sn_slicer/meshing.py`
+- `sn_slicer/field.py`
+- `sn_slicer/proximity.py`
+- `sn_slicer/support.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+- `tests/Examples/test_recorded_scaled_mesher_v445.py`
+- `tests/Examples/fixtures/tetgen_coplanar_14_v445.npz`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/Examples/test_recorded_scaled_mesher_v445.py tests/test_merge_unrefined_meshing_v429.py tests/Examples/test_stress14_merge_unrefined_v429.py tests/test_ray_membership_v443.py tests/test_parent_bulk_and_lazy_direct_v439.py tests/test_deposition_support.py` (see commit check below: `test_recorded_scaled_mesher_v445.py` `3 passed` in `1.95 s`; `test_ray_membership_v443.py`, `test_parent_bulk_and_lazy_direct_v439.py`, and `test_deposition_support.py` `33 passed`).
+
+## Remaining limitations
+
+- Meshes with strict non-adjacent triangle-triangle self-intersections (such as `stress_15/11.stl`'s `0.57 x 1.50 x 0.58 mm` crease and `14.stl` failure snapshots `4642cfdd52` / `0929885579`) can still trigger `recoversubfaces` or heap corruption in TetGen 0.8.4; resolving those strictly requires intersection-free surface remeshing or local arrangement recovery in a follow-up revision.
+
+
 # 2027-01-01.444 — sweep-line interval index, Clipper2 polygon recovery, seam hiding, bridge span angle, TSP 2-opt, volumetric flow clamp, and 9-axis helper
 
 ## Previous behavior and exact evidence

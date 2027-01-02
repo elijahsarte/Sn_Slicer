@@ -19,18 +19,24 @@ def main():
         # ADAPTED from main.ipynb cell 2, lines 23-31: the same TetGen
         # conversion/invocation, moved into an isolated native worker.
         arg = sys.argv[4] if len(sys.argv)>4 else 'quality'
-        unrefined = arg in ('unrefined', 'merge-unrefined')
+        scaled_unrefined = arg == 'scaled-unrefined'
+        unrefined = arg in ('unrefined', 'merge-unrefined', 'scaled-unrefined')
         merge_unrefined = arg == 'merge-unrefined'
         normalized = arg in ('unrefined', 'normalized-quality')
         precise = arg == 'precise-quality'
-        centered = normalized or precise or merge_unrefined
+        centered = normalized or precise or merge_unrefined or scaled_unrefined
         # Keep the original quality mode unchanged for compatible checkpoints.
-        # Center and scale only the normalized/precise fallback modes so
-        # TetGen's absolute tolerances do not depend on chunk placement.
+        # Center and scale only the normalized/precise/scaled fallback modes so
+        # TetGen's internal predicates do not depend on chunk placement or
+        # near-coplanar mm-scale rounding.
         origin = vertices.mean(axis=0) if centered else np.zeros(3)
-        scale = np.ptp(vertices,axis=0).max() if centered else 1.
-        if centered and (not np.isfinite(scale) or scale <= 0):
-            scale = 1.
+        if scaled_unrefined:
+            extent = float(np.ptp(vertices, axis=0).max())
+            scale = 0.1 if (np.isfinite(extent) and 0. < extent <= 1e4) else 1.
+        else:
+            scale = np.ptp(vertices,axis=0).max() if centered else 1.
+            if centered and (not np.isfinite(scale) or scale <= 0):
+                scale = 1.
         mesher=tetgen.TetGen((vertices-origin)/scale,faces)
         for point in (holes-origin)/scale:
             mesher.add_hole(point)
@@ -39,7 +45,7 @@ def main():
         # the parent's cell-count check can ever run. Subsequent validity and
         # volume/inverse-map checks remain mandatory for this returned mesh.
         result=mesher.tetrahedralize(order=1,minratio=1.5,quality=not unrefined,
-                                    nobisect=not (normalized or merge_unrefined),quiet=True,
+                                    nobisect=not (normalized or merge_unrefined or scaled_unrefined),quiet=True,
                                     steinerleft=steiner_limit,
                                     nomergefacet=normalized,
                                     epsilon=1e-12 if centered else 1e-8)

@@ -1,8 +1,9 @@
 """Small, stable identifiers connecting runs to the detailed change history."""
 
-ALGORITHM_REVISION = "2027-01-01.444"
+ALGORITHM_REVISION = "2027-01-01.445"
 ALGORITHM_CHANGE_LOG = "docs/CORE_ALGORITHM_CHANGES.md"
 ALGORITHM_CHANGES = (
+    "add-centered-10x-scaled-unrefined-tetgen-fallback-defer-gradient-solver-direct-factoring-to-lazy-second-solve-and-reuse-thin-near-axis-ray-membership-in-support-contacts-substrate-check",
     "add-sorted-sweep-line-interval-index-in-horizontal-sections-clipper2-manifold3d-fallback-in-area-region-interior-concavity-seam-hiding-shortest-span-bridge-angle-selection-bounded-tsp-2opt-tier-ordering-optional-volumetric-flow-and-layer-time-clamping-and-default-nine-axis-machine-helper",
     "accelerate-parent-contact-membership-with-thin-near-axis-rays-ordered-by-longest-mesh-extent-mark-near-edge-or-nonfinite-hits-unresolved-retry-remaining-axes-then-defer-to-exact-closed-membership-with-signed-winding-fallback",
     "cache-closed-cavity-witnesses-across-identical-boundary-native-mesher-retries-so-recomputation-does-not-consume-the-shared-bounded-meshing-allowance-before-later-modes-start",
