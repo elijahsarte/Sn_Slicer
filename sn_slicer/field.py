@@ -385,6 +385,17 @@ class RotationField:
                         exc.details['mesh_variants'] = [*failures, rejection]
                     raise
                 failures.append(rejection)
+                if exc.code == 'FIELD_SUBSTRATE_ORDER' and isinstance(rows, list):
+                    nonfolded_gaps = [
+                        float(r['support_minimum_z']) - float(r['minimum_z'])
+                        for r in rows
+                        if (isinstance(r, dict) and r.get('finite')
+                            and r.get('minimum_volume_ratio', 0.) > .05
+                            and r.get('minimum_z') is not None
+                            and r.get('support_minimum_z') is not None)
+                    ]
+                    if nonfolded_gaps and min(nonfolded_gaps) > max(settings.layer_height, .5):
+                        break
                 if permutation==(2,0,1):
                     break
                 audit.checkpoint()
@@ -1199,6 +1210,7 @@ class RotationField:
                 if float(nm_base[:, 2].max()) > z_top + 2.0 * settings.layer_height:
                     above_top = nm_base[:, 2] > z_top
                     best_nm = None
+                    best_nm_tilt = None
                     for scale in (1.05, 1.15, 1.25, 1.35, 1.45):
                         audit.checkpoint()
                         scaled = nm_base.copy()
@@ -1214,9 +1226,14 @@ class RotationField:
                         last = attempts[-1]
                         if last.get('overstretched_cells', 0) > 0 or last.get('folded_or_collapsed_cells', 0) > 0:
                             break
-                        ex = (last.get('unsupported_section') or {}).get('excess_area_mm2')
+                        sec = last.get('unsupported_section') or {}
+                        ex = sec.get('excess_area_mm2')
                         if ex is not None and (best_nm is None or ex < best_nm[0]):
                             best_nm = (ex, scale)
+                        if (ex is not None and sec.get('first_parent_miss')
+                                and ex <= 1.25 * settings.line_width**2
+                                and (best_nm_tilt is None or ex < best_nm_tilt[0])):
+                            best_nm_tilt = (ex, scaled, meta)
                     if not accepted and best_nm is not None and best_nm[0] <= 1.1 * settings.line_width**2:
                         base_s = best_nm[1]
                         for delta in (-0.02, 0.02, 0.04):
@@ -1235,6 +1252,20 @@ class RotationField:
                             if accepted:
                                 warped, fraction, selected_method = scaled, nm_fraction, f"{nm_method}_phase_scale"
                                 break
+                            last = attempts[-1]
+                            sec = last.get('unsupported_section') or {}
+                            ex = sec.get('excess_area_mm2')
+                            if (ex is not None and sec.get('first_parent_miss')
+                                    and ex <= 1.25 * settings.line_width**2
+                                    and (best_nm_tilt is None or ex < best_nm_tilt[0])):
+                                best_nm_tilt = (ex, scaled, meta)
+                    if not accepted and best_nm_tilt is not None:
+                        audit.checkpoint()
+                        _, scaled_t, meta_t = best_nm_tilt
+                        accepted, new_edges, ratios, surface_mesh = inspect(
+                            scaled_t, f"{nm_method}_phase_scale", nm_fraction, meta_t, allow_tilt=True)
+                        if accepted:
+                            warped, fraction, selected_method = scaled_t, nm_fraction, f"{nm_method}_phase_scale"
         if (not accepted and settings.instruction_shortcut_version >= 6
                 and not curved_support and float(np.ptp(fixed_positions[:, 2])) <= settings.chord_tolerance):
             # Original bounded fallback, not extracted from main.ipynb.  An

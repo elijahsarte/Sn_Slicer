@@ -1,3 +1,58 @@
+# 2027-01-01.460 — skip hopeless substrate-order permutations, retry best phase_scale with allow_tilt, and broaden planar_chart fallback
+
+## Previous behavior and exact evidence
+
+- Wave-6b `events.jsonl` forensics across `stress_15/10.stl`, `11.stl`, and
+  `14.stl` (`.448`):
+  - `FIELD_SUBSTRATE_ORDER` triggered `166/205` wasted TetGen permutations on
+    `10.stl` (min-Z below `support_minimum_z` by `0.70–24.98 mm`), `21/22` on
+    `11.stl` (median `20.02 mm` below substrate), and `24/57` on `14.stl`
+    (median `0.53 mm`).
+  - `11.stl` reached `excess_area_mm2 = 0.2039` (`line_width^2 = 0.2025`,
+    `+0.69%`) on `gradient_local_untangling_phase_scale`, which ran after
+    `tilt_candidates` and therefore never tried `allow_tilt=True`.
+  - `14.stl` terminated in `chunk-002` with `FIELD_CHART_SEARCH` after
+    `FIELD_DOMAIN_RECOVERY` (`recoversubfaces` / `malloc` on `v=540, f=1084`)
+    and `FIELD_DOMAIN_CONDITIONING` (`bad_cells=2`, `max_error=2.38e-7`).
+    `preparation.py` only tried zero-TetGen `planar_chart` recovery after
+    `FIELD_MESHER_PROCESS`.
+
+## New behavior
+
+- **`sn_slicer/field.py`**:
+  - When `exc.code == 'FIELD_SUBSTRATE_ORDER'` and every finite non-folded
+    candidate lies more than `max(settings.layer_height, 0.5)` mm below
+    `support_minimum_z`, stop retrying permutations `(1, 2, 0)` and `(2, 0, 1)`
+    on the identical boundary. Borderline gaps stay retried unchanged.
+  - Inside non-flat `near_miss_retry` (`phase_scale`), track the lowest-excess
+    candidate with `first_parent_miss` within `1.25 * line_width^2` and retry it
+    once with `allow_tilt=True` if still unaccepted, preserving all fold,
+    stretch, forward-normal, layer-order, and parent-support checks.
+- **`sn_slicer/preparation.py`**: extend the zero-TetGen `planar_chart`
+  fallback (still enforcing flat-attachment, parent/layer-order, and collision
+  checks) to `FIELD_DOMAIN_RECOVERY` and `FIELD_DOMAIN_CONDITIONING` alongside
+  `FIELD_MESHER_PROCESS`.
+
+## Files
+
+- `sn_slicer/field.py`
+- `sn_slicer/preparation.py`
+- `sn_slicer/algorithm.py`
+- `tests/test_substrate_skip_and_phase_tilt_v459.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_substrate_skip_and_phase_tilt_v459.py tests/test_planar_after_mesher_crash_v446.py tests/test_hadamard_and_phase_scale_v436.py tests/test_field_csr_and_sphere_v453.py tests/test_field_charts.py tests/test_variant_trace_v247.py` -> `22 passed` (`3.29 s`).
+
+## Remaining limitations
+
+- Does not yet recover `w6b/14`'s `FIELD_DOMAIN_RECOVERY` mesh via TetGen
+  alone (`recoversubfaces` on `101` edges `< 1e-4 mm` with `25` opposite-normal
+  coplanar face pairs; `simplify_boundary(2e-5)` displaced the surface by
+  `0.79 mm` and was rejected).
+
+
 # 2027-01-01.459 — reuse one SurfaceIndex across parent-witness candidates
 
 ## Previous behavior and exact evidence

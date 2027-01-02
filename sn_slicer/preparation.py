@@ -276,7 +276,8 @@ def _chunk_paths(chunk, settings, audit, control, *, allow_partition=True, prefo
             deformation=prepare_field_chart(chunk,settings,audit)
         except PlanningError as error:
             deformation = None
-            if (error.code == 'FIELD_MESHER_PROCESS' and settings.allow_planar_fallback
+            if (error.code in ('FIELD_MESHER_PROCESS', 'FIELD_DOMAIN_RECOVERY', 'FIELD_DOMAIN_CONDITIONING')
+                    and settings.allow_planar_fallback
                     and settings.instruction_shortcut_version >= 6
                     and chunk.substrate is not None and len(chunk.support_points) >= 3):
                 from .field_charts import attachment_frames, chart_frames, planar_chart
@@ -287,9 +288,13 @@ def _chunk_paths(chunk, settings, audit, control, *, allow_partition=True, prefo
                     if extra:
                         planar = planar_chart(chunk, settings, audit, extra, start_number=len(proposals))
                 if planar is not None:
+                    message = ('Selected a checked undeformed planar chart after a native mesher exit'
+                               if error.code == 'FIELD_MESHER_PROCESS' else
+                               'Selected a checked undeformed planar chart after native domain preparation failed')
                     audit.emit('field_planar_after_mesher_crash',
-                               'Selected a checked undeformed planar chart after a native mesher exit',
-                               level='WARNING', data={'chunk': chunk.id, 'exit_code': error.details.get('exit_code')})
+                               message,
+                               level='WARNING', data={'chunk': chunk.id, 'cause_code': error.code,
+                                                      'exit_code': error.details.get('exit_code')})
                     deformation = planar
             if deformation is None:
                 if not partition_geometry or error.code not in PARTITION_GEOMETRY_ERRORS:
