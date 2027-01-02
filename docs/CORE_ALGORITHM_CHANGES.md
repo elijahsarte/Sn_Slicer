@@ -1,3 +1,38 @@
+# 2027-01-01.423 — bounded private arc proof allowance
+
+## Previous behavior and exact evidence
+
+The `.422` resume on `stress_15/15.stl` passed the former layer-16 point and
+advanced to layer 18, contour 2698, segment point
+`(43.06435257911411, -46.67761054773169, 5.7)` mm, instruction 30823.
+The private recursive arc proof was offered with the `.419` half-remaining
+bound (15 s of the 30 s segment limit).  It expired at 16 s with the
+`arc_subdivision_probe` timeout, was discarded, and the ordinary search then
+repeated the same tree until the enclosing 30 s segment timeout fired.
+
+## New behavior
+
+- `try_arc_subdivision` now caps its private proof at
+  `min(24., segment_time_limit * .75)`.
+- The enclosing remaining time is still preserved at no less than one quarter
+  of the remaining deadline (changed from one half), and at least one fifth of
+  the configured segment limit (unchanged).
+- The enclosing segment deadline, full collision/support/future-access
+  validation, one-shot private trial commit, and exact fallback behavior are
+  unchanged; an expired or rejected proof is still discarded.
+
+## Files
+
+- `sn_slicer/deposition_recovery.py`: probe allowance bound.
+- `sn_slicer/algorithm.py`: revision `2027-01-01.423` and change identifier.
+- `docs/CORE_ALGORITHM_CHANGES.md`: this section.
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. .venv/bin/python -m pytest -q tests/Examples/test_stress04_timeout_v216.py tests/Examples/test_recorded_gear_timeout_v142.py tests/test_upright_reframe_v140.py` → 13 passed.
+- The stress-15 resume in progress is used to check whether the layer-18 arc proof now finishes before the enclosing segment deadline; no completion is claimed here.
+
+
 # 2027-01-01.422 — append an alternative preferred-axis balanced layout
 
 ## Previous behavior and exact evidence
