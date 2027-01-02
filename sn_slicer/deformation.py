@@ -338,20 +338,50 @@ def untangle_local(original, cells, determinants, candidate, fixed, audit, movem
             return None, {"attempted": False, "reason": "overstretched_at_unmoved_cell",
                           "vertices": len(vertices), "affected_cells": affected_count,
                           "maximum_unmoved_ratio": float(np.max(unmoved_ratios))}
-    # Exact Hadamard upper bound: each movable vertex moves by at most
-    # sqrt(3) * movement_limit in Euclidean norm, so each edge vector e_j = p_j - p_0
-    # lengthens by at most (m_j + m_0) * sqrt(3) * movement_limit. If the product
-    # of those upper bounds falls below 0.05 * |det0| for any bad cell, no point
-    # in the box [-1, 1]^(3V) can lift that cell's ratio to 0.05.
+    # Exact box bounds on each edge vector e_j = p_j - p_0: every movable
+    # corner moves by at most movement_limit per coordinate, so
+    # |delta(e_{j,k})| <= (m_j + m_0) * movement_limit.
     bad_local = local[bad]
     bad_pts = candidate[cells[bad]]
     bad_edges = bad_pts[:, 1:] - bad_pts[:, 0, None]
-    edge_norms = np.linalg.norm(bad_edges, axis=2)
     movable_mask = (bad_local >= 0).astype(float)
-    step_bound = (3.0 ** 0.5) * movement_limit
-    edge_bounds = edge_norms + (movable_mask[:, 1:] + movable_mask[:, 0, None]) * step_bound
+    span = (movable_mask[:, 1:] + movable_mask[:, 0, None])[:, :, None] * movement_limit
+    abs_hi = np.abs(bad_edges) + span
+    edge_bounds = np.sqrt(np.sum(abs_hi * abs_hi, axis=2))
     hadamard_max = edge_bounds[:, 0] * edge_bounds[:, 1] * edge_bounds[:, 2]
-    if np.any(hadamard_max < 0.05 * np.abs(determinants[bad])):
+    bad_det = determinants[bad]
+    target_ratio = 0.0509
+    infeasible = hadamard_max < target_ratio * np.abs(bad_det)
+    if not np.any(infeasible):
+        lo = bad_edges - span
+        hi = bad_edges + span
+
+        def _imul(a_lo, a_hi, b_lo, b_hi):
+            p1, p2, p3, p4 = a_lo * b_lo, a_lo * b_hi, a_hi * b_lo, a_hi * b_hi
+            return np.minimum(np.minimum(p1, p2), np.minimum(p3, p4)), np.maximum(np.maximum(p1, p2), np.maximum(p3, p4))
+
+        def _icross_comp(u_lo, u_hi, v_lo, v_hi):
+            a_lo, a_hi = _imul(u_lo, u_hi, v_lo, v_hi)
+            return a_lo, a_hi
+
+        m0_lo, m0_hi = _icross_comp(lo[:, 1, 1], hi[:, 1, 1], lo[:, 2, 2], hi[:, 2, 2])
+        m1_lo, m1_hi = _icross_comp(lo[:, 1, 2], hi[:, 1, 2], lo[:, 2, 1], hi[:, 2, 1])
+        cx_lo, cx_hi = m0_lo - m1_hi, m0_hi - m1_lo
+        m0_lo, m0_hi = _icross_comp(lo[:, 1, 2], hi[:, 1, 2], lo[:, 2, 0], hi[:, 2, 0])
+        m1_lo, m1_hi = _icross_comp(lo[:, 1, 0], hi[:, 1, 0], lo[:, 2, 2], hi[:, 2, 2])
+        cy_lo, cy_hi = m0_lo - m1_hi, m0_hi - m1_lo
+        m0_lo, m0_hi = _icross_comp(lo[:, 1, 0], hi[:, 1, 0], lo[:, 2, 1], hi[:, 2, 1])
+        m1_lo, m1_hi = _icross_comp(lo[:, 1, 1], hi[:, 1, 1], lo[:, 2, 0], hi[:, 2, 0])
+        cz_lo, cz_hi = m0_lo - m1_hi, m0_hi - m1_lo
+        dx_lo, dx_hi = _imul(lo[:, 0, 0], hi[:, 0, 0], cx_lo, cx_hi)
+        dy_lo, dy_hi = _imul(lo[:, 0, 1], hi[:, 0, 1], cy_lo, cy_hi)
+        dz_lo, dz_hi = _imul(lo[:, 0, 2], hi[:, 0, 2], cz_lo, cz_hi)
+        det_lo = dx_lo + dy_lo + dz_lo
+        det_hi = dx_hi + dy_hi + dz_hi
+        pad = 1e-12 * np.maximum(1.0, np.maximum(np.abs(det_lo), np.abs(det_hi)))
+        infeasible = np.where(bad_det > 0., det_hi + pad < target_ratio * bad_det,
+                              det_lo - pad > target_ratio * bad_det)
+    if np.any(infeasible):
         return None, {"attempted": False, "reason": "hadamard_infeasible_within_movement_limit",
                       "vertices": len(vertices), "affected_cells": affected_count,
                       "bad_cells": int(len(bad))}

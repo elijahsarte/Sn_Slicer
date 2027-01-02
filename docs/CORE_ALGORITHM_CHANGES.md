@@ -1,3 +1,57 @@
+# 2027-01-01.449 — support.contacts bulk/end-cap pruning and interval-determinant SLSQP precheck
+
+## Previous behavior and exact evidence
+
+- On wave-5 `stress_15/15.stl` (`3,492.4 s`), `support.contacts` spent `349.43 s`
+  (`21,849` calls, `15.993 ms/call`). Microbenchmarks showed:
+  - `_contact_neighbourhoods` fell back to a per-point Python loop below `16`
+    queries even though `intersection_v` is `3.41x` faster at `N=4`
+    (`118.68 ms -> 34.83 ms`) and `3.37x` faster at `N=8`
+    (`199.89 ms -> 59.34 ms`).
+  - The tilted-bead fallback ran `capsule=True` (`132`-vertex
+    `shapely.convex_hull`, `10x` slower than the flat box check:
+    `1,024.78 ms` vs `103.05 ms` per `64 x 200`) on every candidate in the
+    batch even when neither rounded end-cap sphere could reach the contact
+    cylinder (`86.2%` skipped, `0` false negatives across `2,000` random
+    tilted beads).
+  - `_visible_ids` allocated a filter pass even when `_bead_limit`,
+    `_bead_range`, and `_bead_ranges` were all `None`.
+- On wave-5 `stress_15/10.stl` (`4,161.0 s`) and `13.stl` (`3,314.0 s`),
+  `field.local_untangle` spent `578.93 s` and `513.12 s`. The `.436` Hadamard
+  precheck used the isotropic `sqrt(3) * movement_limit` bound against `0.05`
+  instead of exact component-wise box bounds against `0.0509` (still strictly
+  below `_repair_constraints`'s `0.051 - 1e-7`) and did not check signed
+  interval-arithmetic determinants for inverted sliver cells.
+
+## New behavior
+
+- **`sn_slicer/support.py`**: lower `intersection_v` threshold from `16` to `4`,
+  short-circuit `_visible_ids` when unrestricted, and prefilter rounded
+  end-cap spheres (`center +/- half_len * tangent`, radius `hypot(half_w, half_h)`)
+  before running `_slab_lateral_distances(..., capsule=True)`.
+- **`sn_slicer/deformation.py`**: tighten `untangle_local`'s exact
+  infeasibility precheck with component-wise box Hadamard bounds plus signed
+  interval-arithmetic determinant bounds against `0.0509` before invoking
+  `SLSQP`.
+
+## Files
+
+- `sn_slicer/support.py`
+- `sn_slicer/deformation.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_support_interval_v449.py tests/test_untangle_bounds_v431.py tests/test_deposition_support.py tests/test_hadamard_and_phase_scale_v436.py tests/test_parent_bulk_and_lazy_direct_v439.py` -> `43 passed` (`test_untangle_bounds_v431.py` updated because `.449`'s exact interval-determinant bound now rejects its old `z=-0.5` single-cell case before SLSQP runs; `test_untangle_bounds_v431.py` + `test_support_interval_v449.py` passed `6 passed` in `4.20 s`; the other 37 passed in `22.53 s`).
+
+## Remaining limitations
+
+- Interval arithmetic treats each edge coordinate independently and cannot
+  prove infeasibility for all coupled multi-cell constraints; those still go
+  through `SLSQP`.
+
+
 # 2027-01-01.448 — opt-in defaults for seam_hiding, tsp_path_ordering, and optimize_bridge_angle
 
 ## Previous behavior and exact evidence

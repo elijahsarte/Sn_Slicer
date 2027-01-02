@@ -85,8 +85,19 @@ def test_untangle_solves_smallest_component_first_and_skips_joint_fallback(monke
     assert np.all(np.abs(det) > 1e-6)
     candidate = original.copy()
     candidate[3, 2] = -0.02   # inverted cell 0 (fixable)
-    candidate[8, 2] = -0.5    # deeply inverted cell 2 (unfixable with limit=0.05)
+    candidate[8, 2] = -0.02   # passes single-cell interval bound; spy simulates SLSQP failure
     fixed = np.array([0, 1, 2, 4, 5, 6, 7])
+
+    def spy_fail_small(base, indices, determinants, vertices, audit, movement_limit):
+        calls.append((vertices, len(indices)))
+        if (vertices, len(indices)) == (1, 1):
+            return None, {"attempted": True, "status": 8, "success": False, "iterations": 150,
+                          "affected_cells": 1, "vertices": 1, "maximum_correction_mm": 0.0,
+                          "coordinate_movement_limit_mm": movement_limit, "optimized_cell_constraints": 1,
+                          "reduced_constraint_passes": 0, "maximum_active_components": 0}
+        return real_repair(base, indices, determinants, vertices, audit, movement_limit)
+
+    monkeypatch.setattr(defm, "_repair_displacement", spy_fail_small)
 
     repaired, stats = untangle_local(
         original, cells, det, candidate, fixed, _dummy_audit(), movement_limit=0.05,

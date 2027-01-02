@@ -347,7 +347,7 @@ class MaterialSupport:
         bulk = getattr(self.index, 'intersection_v', None)
         for start in range(0, len(low), 64):
             lows, highs = low[start:start+64], high[start:start+64]
-            if bulk is None or len(lows) < 16:
+            if bulk is None or len(lows) < 4:
                 for a, b in zip(lows, highs):
                     yield list(self.index.intersection(tuple(a)+tuple(b)))
             else:
@@ -365,6 +365,10 @@ class MaterialSupport:
         return self.planar_layers.items()
 
     def _visible_ids(self, ids):
+        if (self._bead_limit is None
+                and getattr(self, '_bead_range', None) is None
+                and getattr(self, '_bead_ranges', None) is None):
+            return ids
         if self._bead_limit is not None:
             ids = [j for j in ids if j < self._bead_limit]
         interval = getattr(self, '_bead_range', None)
@@ -473,10 +477,24 @@ class MaterialSupport:
                     candidates=np.flatnonzero((below | anchors) & possible)
                     for offset in range(0,len(candidates),64):
                         batch=candidates[offset:offset+64]
-                        box=_slab_lateral_distances(centers[batch],axes[batch],halves[batch],p,n,self.tolerance)
+                        bc, ba, bh = centers[batch], axes[batch], halves[batch]
+                        box=_slab_lateral_distances(bc,ba,bh,p,n,self.tolerance)
                         if np.any(box<=radius):supported[i]=True;break
-                        caps=_slab_lateral_distances(centers[batch],axes[batch],halves[batch],p,n,self.tolerance,capsule=True)
-                        if np.any(caps<=radius):supported[i]=True;break
+                        t_vec = ba[:, :, 0]
+                        cap_r = np.hypot(bh[:, 1], bh[:, 2])
+                        pad = 1e-9 + 64 * np.finfo(float).eps * (np.linalg.norm(bc - p, axis=1) + bh.sum(axis=1) + radius)
+                        c_pos = bc + bh[:, 0:1] * t_vec - p
+                        ax_p = c_pos @ n
+                        lat_p = np.linalg.norm(c_pos - ax_p[:, None] * n, axis=1)
+                        c_neg = bc - bh[:, 0:1] * t_vec - p
+                        ax_n = c_neg @ n
+                        lat_n = np.linalg.norm(c_neg - ax_n[:, None] * n, axis=1)
+                        lim_ax = cap_r + self.tolerance + pad
+                        lim_lat = cap_r + radius + self.tolerance + pad
+                        cap_mask = ((np.abs(ax_p) <= lim_ax) & (lat_p <= lim_lat)) | ((np.abs(ax_n) <= lim_ax) & (lat_n <= lim_lat))
+                        if cap_mask.any():
+                            caps=_slab_lateral_distances(bc[cap_mask],ba[cap_mask],bh[cap_mask],p,n,self.tolerance,capsule=True)
+                            if np.any(caps<=radius):supported[i]=True;break
         for mesh in self.substrates:
             missing = np.flatnonzero(~supported)
             if not len(missing):
