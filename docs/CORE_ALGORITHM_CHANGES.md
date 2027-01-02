@@ -1,3 +1,41 @@
+# 2027-01-01.456 — rigid_inverse_point and scalar interpolation inside segment_search
+
+## Previous behavior and exact evidence
+
+- On wave-4 `stress_15/12.stl` (`5,513.7 s`, `.436`) and wave-5 `15.stl`
+  (`5,168.0 s`, `.440`), `deposition.segment_search` took `1,428.33 s`
+  exclusive (`25.9%`) and `1,110.02 s` exclusive (`21.5%`). Inside the inner
+  candidate loop, line 3052 called `np.linalg.inv(end_pose.frames[bed])` and
+  line 3067 invoked `kinematics.part_poses(...)` plus `np.diff`/`np.linalg.norm`
+  on `[0.25, 0.5, 0.75]` for every candidate even when `instruction_math` was
+  disabled.
+
+## New behavior
+
+- **`sn_slicer/planner.py`**: replaced `np.linalg.inv` with
+  `rigid_inverse_point` in `_print_segment_with_budget`, and when
+  `samples is None` and `self.kinematics._head_euler_apply is not None`,
+  evaluated the quarter/mid/three-quarter points via `part_point_scalar` and
+  `math.sqrt` (retaining identical `error`, `coarse_length`, and `audit.emit`
+  payloads). Non-wrist topologies and `instruction_math=True` keep the general
+  `part_poses` path.
+
+## Files
+
+- `sn_slicer/planner.py`
+- `sn_slicer/algorithm.py`
+- `docs/CORE_ALGORITHM_CHANGES.md`
+
+## Validation
+
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=. python3 -m pytest -q tests/test_scalar_direct_interp_v454.py tests/test_hotpath_v447.py tests/test_deposition_recovery_v130.py tests/test_position_budget_v133.py` -> `29 passed` (`3.49 s`).
+
+## Remaining limitations
+
+- Does not eliminate `audit.emit("interpolation", level="DEBUG", ...)`
+  overhead in order to preserve lossless journal diagnostics.
+
+
 # 2027-01-01.455 — rigid_inverse and invariant-bed key cleanup in collision checks
 
 ## Previous behavior and exact evidence

@@ -3049,7 +3049,7 @@ class Planner:
                 if actual_start is None:
                     actual_start = self._actual_point()
                 end_pose=candidate.pose
-                actual_end=transform_points(np.linalg.inv(end_pose.frames[self.machine.bed]),end_pose.tip)
+                actual_end=rigid_inverse_point(end_pose.frames[self.machine.bed],end_pose.tip)
                 if length<=PATH_POSITION_EPSILON:continue
                 chord_minimum=float(np.linalg.norm(actual_end-actual_start))
                 if chord_minimum>1.05*expected_length+1e-10:
@@ -3062,17 +3062,53 @@ class Planner:
                     self.audit.emit('deposition_chord_rejected','Endpoint chord already exceeds the permitted source-motion length',
                                     level='DEBUG',data={'minimum_length_mm':chord_minimum,'source_length_mm':expected_length})
                     continue
-                trace = [actual_start]
-                error=max(float(np.linalg.norm(actual_start-start_point)),float(np.linalg.norm(actual_end-point)))
-                interpolated, _ = self.kinematics.part_poses(self.q+(q-self.q)*fractions[:, None])
-                for t, actual, expected in zip(fractions, interpolated, expected_quarters):
-                    deviation = float(np.linalg.norm(actual-expected))
-                    trace.append(actual)
-                    error = max(error, deviation)
-                    if samples is not None:
-                        samples.append({"u": t, "expected": expected, "tcp_part": actual, "error_mm": deviation})
-                trace.append(actual_end)
-                coarse_length = float(np.linalg.norm(np.diff(trace, axis=0), axis=1).sum())
+                if samples is None and getattr(self.kinematics, '_head_euler_apply', None) is not None:
+                    q0l = self.q.tolist()
+                    q1l = np.asarray(q, dtype=float).tolist()
+                    pt_fn = self.kinematics.part_point_scalar
+                    asx, asy, asz = float(actual_start[0]), float(actual_start[1]), float(actual_start[2])
+                    aex, aey, aez = float(actual_end[0]), float(actual_end[1]), float(actual_end[2])
+                    dsx, dsy, dsz = asx - float(start_point[0]), asy - float(start_point[1]), asz - float(start_point[2])
+                    dex, dey, dez = aex - float(point[0]), aey - float(point[1]), aez - float(point[2])
+                    error = math.sqrt(max(dsx*dsx + dsy*dsy + dsz*dsz, dex*dex + dey*dey + dez*dez))
+                    a1x, a1y, a1z = pt_fn((
+                        q0l[0]+0.25*(q1l[0]-q0l[0]), q0l[1]+0.25*(q1l[1]-q0l[1]), q0l[2]+0.25*(q1l[2]-q0l[2]),
+                        q0l[3]+0.25*(q1l[3]-q0l[3]), q0l[4]+0.25*(q1l[4]-q0l[4]), q0l[5]+0.25*(q1l[5]-q0l[5]),
+                        q0l[6]+0.25*(q1l[6]-q0l[6]), q0l[7]+0.25*(q1l[7]-q0l[7]), q0l[8]+0.25*(q1l[8]-q0l[8]),
+                    ))
+                    amx, amy, amz = pt_fn((
+                        0.5*(q0l[0]+q1l[0]), 0.5*(q0l[1]+q1l[1]), 0.5*(q0l[2]+q1l[2]),
+                        0.5*(q0l[3]+q1l[3]), 0.5*(q0l[4]+q1l[4]), 0.5*(q0l[5]+q1l[5]),
+                        0.5*(q0l[6]+q1l[6]), 0.5*(q0l[7]+q1l[7]), 0.5*(q0l[8]+q1l[8]),
+                    ))
+                    a3x, a3y, a3z = pt_fn((
+                        q0l[0]+0.75*(q1l[0]-q0l[0]), q0l[1]+0.75*(q1l[1]-q0l[1]), q0l[2]+0.75*(q1l[2]-q0l[2]),
+                        q0l[3]+0.75*(q1l[3]-q0l[3]), q0l[4]+0.75*(q1l[4]-q0l[4]), q0l[5]+0.75*(q1l[5]-q0l[5]),
+                        q0l[6]+0.75*(q1l[6]-q0l[6]), q0l[7]+0.75*(q1l[7]-q0l[7]), q0l[8]+0.75*(q1l[8]-q0l[8]),
+                    ))
+                    e1, em, e3 = expected_quarters
+                    d1 = (a1x-float(e1[0]))**2 + (a1y-float(e1[1]))**2 + (a1z-float(e1[2]))**2
+                    dm = (amx-float(em[0]))**2 + (amy-float(em[1]))**2 + (amz-float(em[2]))**2
+                    d3 = (a3x-float(e3[0]))**2 + (a3y-float(e3[1]))**2 + (a3z-float(e3[2]))**2
+                    error = max(error, math.sqrt(max(d1, dm, d3)))
+                    coarse_length = (
+                        math.sqrt((a1x-asx)**2 + (a1y-asy)**2 + (a1z-asz)**2)
+                        + math.sqrt((amx-a1x)**2 + (amy-a1y)**2 + (amz-a1z)**2)
+                        + math.sqrt((a3x-amx)**2 + (a3y-amy)**2 + (a3z-amz)**2)
+                        + math.sqrt((aex-a3x)**2 + (aey-a3y)**2 + (aez-a3z)**2)
+                    )
+                else:
+                    trace = [actual_start]
+                    error=max(float(np.linalg.norm(actual_start-start_point)),float(np.linalg.norm(actual_end-point)))
+                    interpolated, _ = self.kinematics.part_poses(self.q+(q-self.q)*fractions[:, None])
+                    for t, actual, expected in zip(fractions, interpolated, expected_quarters):
+                        deviation = float(np.linalg.norm(actual-expected))
+                        trace.append(actual)
+                        error = max(error, deviation)
+                        if samples is not None:
+                            samples.append({"u": t, "expected": expected, "tcp_part": actual, "error_mm": deviation})
+                    trace.append(actual_end)
+                    coarse_length = float(np.linalg.norm(np.diff(trace, axis=0), axis=1).sum())
                 length_ratio = coarse_length/max(expected_length, PATH_POSITION_EPSILON)
                 self.audit.emit("interpolation", "Checked joint interpolation against part-space segment", level="DEBUG", data={"error": error, "length_ratio": length_ratio, "depth": depth, "remaining_work": budget["remaining"]}, math={"q_start": self.q, "q_end": q, "point_start": start_point, "point_end": point, "tolerance": self.settings.chord_tolerance+self.settings.position_tolerance})
                 needs_alignment = not length_ok(self.settings, length_ratio) or error > trace_limit(self.settings, self.settings.chord_tolerance+self.settings.position_tolerance)
